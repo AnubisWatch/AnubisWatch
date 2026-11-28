@@ -228,6 +228,7 @@ func (c *HeartbeatChecker) applyAgentThresholds(ctx context.Context, soul *core.
 		return
 	}
 	j.Message = "agent sample received"
+	j.Details.Host = as.Sample.HostMetrics()
 	if status, msg := as.Evaluate(*soul.Agent, now); status != core.SoulAlive {
 		j.Status = status
 		j.Message = msg

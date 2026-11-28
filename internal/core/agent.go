@@ -230,3 +230,33 @@ func percent(used, total uint64) float64 {
 	}
 	return float64(used) / float64(total) * 100
 }
+
+// HostDisk is one mount's usage in a HostMetrics reading.
+type HostDisk struct {
+	Mount   string  `json:"m"`
+	Percent float64 `json:"p"`
+}
+
+// HostMetrics is the compact form of a sample stored on its judgment:
+// percentages and load, no byte counts, so a month of 15s history stays small.
+type HostMetrics struct {
+	CPU    float64    `json:"cpu"`
+	Memory float64    `json:"mem"`
+	Swap   float64    `json:"swap"`
+	Load1  float64    `json:"load1"`
+	Disks  []HostDisk `json:"disks,omitempty"`
+}
+
+// SwapPercent is the used share of swap, 0 when there is none.
+func (s AgentSample) SwapPercent() float64 { return percent(s.SwapUsed, s.SwapTotal) }
+
+// HostMetrics reduces the sample to what history keeps.
+func (s AgentSample) HostMetrics() *HostMetrics {
+	h := &HostMetrics{CPU: s.CPUPercent, Memory: s.MemoryPercent(), Swap: s.SwapPercent(), Load1: s.Load1}
+	for _, d := range s.Disks {
+		if d.Total > 0 {
+			h.Disks = append(h.Disks, HostDisk{Mount: d.Mount, Percent: d.Percent()})
+		}
+	}
+	return h
+}

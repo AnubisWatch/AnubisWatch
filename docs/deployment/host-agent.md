@@ -73,6 +73,15 @@ journalctl -u anubis-agent -f
 The unit runs as a dynamic unprivileged user with no capabilities and a
 read-only file system; the token reaches it as a systemd credential.
 
+## 4. Read the history
+
+The soul page shows CPU, memory and swap, disk per mount and load for the last
+1h, 6h, 24h or 7d (average line, with the peak dashed on CPU). The same data is
+at `GET /api/v1/souls/{id}/metrics?range=24h`: 120 buckets of average and peak,
+percentages except `load1`. History is kept as long as raw judgments are
+(`storage.timeseries.retention.raw`, 90 days by default); at a 15 s interval
+that is roughly 500,000 judgments per host, so use 60 s for large fleets.
+
 ## Behaviour worth knowing
 
 - The token is not accepted as a command-line flag (it would show in `ps`);

@@ -1,6 +1,6 @@
 # ADR-010: Host agent (server metrics) without becoming an APM
 
-- Status: Accepted (steps 1 and 2 implemented)
+- Status: Accepted (steps 1 to 3 implemented)
 - Date: 2026-11-28
 
 ## Context
@@ -46,11 +46,19 @@ unchanged because the result is an ordinary judgment.
 
 ### 4. Storage and cluster cost
 
-Latest sample per soul is replicated (small, one key). History is a 1-minute
-rollup (min/avg/max per metric) kept for a bounded window (default 14 days),
-exposed by `GET /api/v1/souls/:id/metrics?from=&to=` and charted on the soul
-page. Raw 15 s samples are not written through Raft; a fleet of 100 hosts must
-not turn into 400 consensus writes per minute.
+Latest sample per soul is replicated (small, one key). History is not a
+separate store: each sample's judgment carries a compact `host` reading
+(percentages and load, not byte counts), so history rides the judgments the
+soul already produces, with their retention (raw judgments, 90 days by
+default) and no new Raft writes. `GET /api/v1/souls/:id/metrics?range=` buckets
+those readings (1h, 6h, 24h, 7d; 120 buckets of average and peak) and the soul
+page charts them. A separate 1-minute rollup was the first idea; it would have
+added a writer to coordinate across nodes for no better answer.
+
+Known cost: one sample is three replicated writes (sample state, ping state,
+judgment). At 15 s that is about 12 writes a minute per host, which is fine for
+tens of hosts; a fleet of hundreds should raise the interval to 60 s. Merging
+the sample and ping records into one write is the obvious next saving.
 
 ### 5. No remote execution in v1 ("müdahale")
 

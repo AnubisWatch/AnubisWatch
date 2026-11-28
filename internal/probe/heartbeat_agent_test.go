@@ -45,10 +45,14 @@ func TestAgentSampleBreachJudgesDegradedThenDead(t *testing.T) {
 		return j
 	}
 
-	if j := push(40); j.Status != core.SoulAlive || j.Message != "agent sample received" {
+	j := push(40)
+	if j.Status != core.SoulAlive || j.Message != "agent sample received" {
 		t.Fatalf("healthy sample: %s %q", j.Status, j.Message)
 	}
-	if j := push(85); j.Status != core.SoulDegraded || !strings.Contains(j.Message, "disk / at 85.0%") {
+	if h := j.Details.Host; h == nil || len(h.Disks) != 1 || h.Disks[0].Mount != "/" || h.Disks[0].Percent != 40 {
+		t.Fatalf("the judgment must carry the host reading for history: %+v", j.Details.Host)
+	}
+	if j := push(85); j.Details.Host == nil || j.Status != core.SoulDegraded || !strings.Contains(j.Message, "disk / at 85.0%") {
 		t.Fatalf("warn sample: %s %q", j.Status, j.Message)
 	}
 	if j := push(97); j.Status != core.SoulDead || !strings.Contains(j.Message, "crit at 95%") {
