@@ -176,6 +176,11 @@ func (s *Soul) EnsureHeartbeatToken() error {
 }
 
 func (s Soul) validateHeartbeat(prefix string) error {
+	if s.Agent != nil {
+		if err := s.Agent.Validate(prefix); err != nil {
+			return err
+		}
+	}
 	if s.Heartbeat == nil {
 		return &ConfigError{Field: prefix + "heartbeat", Message: "heartbeat configuration is required for heartbeat souls"}
 	}

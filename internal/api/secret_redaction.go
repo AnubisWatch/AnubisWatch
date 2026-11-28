@@ -43,28 +43,29 @@ type soulMonitorDTO struct {
 }
 
 type redactedSoulDTO struct {
-	ID          string           `json:"id"`
-	WorkspaceID string           `json:"workspace_id"`
-	Name        string           `json:"name"`
-	Type        core.CheckType   `json:"type"`
-	Target      string           `json:"target"`
-	Weight      core.Duration    `json:"weight"`
-	Timeout     core.Duration    `json:"timeout"`
-	Enabled     bool             `json:"enabled"`
-	Tags        []string         `json:"tags,omitempty"`
-	Regions     []string         `json:"regions,omitempty"`
-	Region      string           `json:"region,omitempty"`
-	HTTP        map[string]any   `json:"http,omitempty"`
-	TCP         map[string]any   `json:"tcp,omitempty"`
-	UDP         map[string]any   `json:"udp,omitempty"`
-	DNS         *core.DNSConfig  `json:"dns,omitempty"`
-	SMTP        map[string]any   `json:"smtp,omitempty"`
-	IMAP        map[string]any   `json:"imap,omitempty"`
-	ICMP        *core.ICMPConfig `json:"icmp,omitempty"`
-	GRPC        map[string]any   `json:"grpc,omitempty"`
-	WebSocket   map[string]any   `json:"websocket,omitempty"`
-	TLS         *core.TLSConfig  `json:"tls,omitempty"`
-	Heartbeat   map[string]any   `json:"heartbeat,omitempty"`
+	ID          string            `json:"id"`
+	WorkspaceID string            `json:"workspace_id"`
+	Name        string            `json:"name"`
+	Type        core.CheckType    `json:"type"`
+	Target      string            `json:"target"`
+	Weight      core.Duration     `json:"weight"`
+	Timeout     core.Duration     `json:"timeout"`
+	Enabled     bool              `json:"enabled"`
+	Tags        []string          `json:"tags,omitempty"`
+	Regions     []string          `json:"regions,omitempty"`
+	Region      string            `json:"region,omitempty"`
+	HTTP        map[string]any    `json:"http,omitempty"`
+	TCP         map[string]any    `json:"tcp,omitempty"`
+	UDP         map[string]any    `json:"udp,omitempty"`
+	DNS         *core.DNSConfig   `json:"dns,omitempty"`
+	SMTP        map[string]any    `json:"smtp,omitempty"`
+	IMAP        map[string]any    `json:"imap,omitempty"`
+	ICMP        *core.ICMPConfig  `json:"icmp,omitempty"`
+	GRPC        map[string]any    `json:"grpc,omitempty"`
+	WebSocket   map[string]any    `json:"websocket,omitempty"`
+	TLS         *core.TLSConfig   `json:"tls,omitempty"`
+	Heartbeat   map[string]any    `json:"heartbeat,omitempty"`
+	Agent       *core.AgentConfig `json:"agent,omitempty"`
 	// Confirmation retries and flap detection (core/flap.go).
 	Retries       int                       `json:"retries,omitempty"`
 	RetryInterval core.Duration             `json:"retry_interval,omitzero"`
@@ -447,6 +448,7 @@ func redactedSoulDTOFromCore(soul *core.Soul) *redactedSoulDTO {
 		WebSocket:     wsCfg,
 		TLS:           soul.TLS,
 		Heartbeat:     hbCfg,
+		Agent:         cloneAgentConfig(soul.Agent),
 		Retries:       soul.Retries,
 		RetryInterval: soul.RetryInterval,
 		FlapDetection: cloneFlapDetection(soul.FlapDetection),
@@ -463,6 +465,14 @@ func redactedSoulMonitorResponse(soul *core.Soul, status string, lastCheck inter
 		LastCheck:       lastCheck,
 		Latency:         latency,
 	}
+}
+
+func cloneAgentConfig(a *core.AgentConfig) *core.AgentConfig {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	return &c
 }
 
 func cloneFlapDetection(f *core.FlapDetectionConfig) *core.FlapDetectionConfig {

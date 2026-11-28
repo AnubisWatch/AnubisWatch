@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Host agent, server side (ADR-010, step 1). A heartbeat soul with an `agent`
+  block (`cpu_percent`, `memory_percent`, `disk_percent`, each `warn`, `crit`
+  and `for`) accepts resource samples at `POST /api/v1/agent/:token`, using the
+  same token as a heartbeat. A sample counts as a ping, so a silent host is
+  judged dead like any heartbeat. A metric held at or above `warn` for `for`
+  makes the soul `degraded`, at or above `crit` makes it `dead`, with a message
+  naming the metric and mount; alert rules, channels and the status page work
+  unchanged. The collector (`anubis agent`) follows in the next release; until
+  then any script can push a sample with `curl`.
+
 ## [0.3.4] - 2026-11-26
 
 ### Added

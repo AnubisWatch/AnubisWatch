@@ -601,6 +601,7 @@ func (s *RESTServer) setupRoutes() {
 	// routes, and the public pings, authenticated by their token alone.
 	s.router.Handle("GET", "/api/v1/souls/:id/heartbeat", s.requireAuth(s.handleGetSoulHeartbeat))
 	s.router.Handle("POST", "/api/v1/souls/:id/heartbeat/rotate", s.requireRole(s.handleRotateHeartbeatToken, "souls:*"))
+	s.router.Handle("POST", "/api/v1/agent/:token", s.handleAgentPush)
 	s.router.Handle("GET", "/api/v1/heartbeat/:token", s.handleHeartbeatPing(core.HeartbeatSuccess))
 	s.router.Handle("POST", "/api/v1/heartbeat/:token", s.handleHeartbeatPing(core.HeartbeatSuccess))
 	s.router.Handle("GET", "/api/v1/heartbeat/:token/start", s.handleHeartbeatPing(core.HeartbeatStart))

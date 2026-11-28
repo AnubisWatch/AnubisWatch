@@ -3782,6 +3782,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The heartbeat soul's secret ping token. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Host agent sample
+         * @description Public, token-authenticated push from `anubis agent` (the same per-soul token as a heartbeat; the soul must have an `agent` block). The sample counts as a ping, so a silent agent is judged dead like any heartbeat, and the soul's thresholds turn the sample into degraded or dead. Body is one JSON sample (at most 16 KB, 64 disks). Shares the heartbeat limit of 30 requests per token per minute.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The heartbeat soul's secret ping token. */
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AgentSample"];
+                };
+            };
+            responses: {
+                /** @description Sample recorded */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+                /** @description Invalid sample, or the soul is not a host agent */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown token */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Sample too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Too many requests for this token */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Cluster leader unavailable; retry */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/souls/{id}/logs": {
         parameters: {
             query?: never;
@@ -5807,6 +5891,7 @@ export interface components {
             websocket?: components["schemas"]["WebSocketConfig"];
             tls?: components["schemas"]["TLSConfig"];
             heartbeat?: components["schemas"]["HeartbeatConfig"];
+            agent?: components["schemas"]["AgentConfig"];
             /** @description Confirmation retries before a failed check is recorded as dead. */
             retries?: number;
             retry_interval?: components["schemas"]["Duration"];
@@ -5836,6 +5921,46 @@ export interface components {
             threshold?: number;
             /** @description Sliding window; unset inherits (default 10m, explicit 10s-24h). */
             window?: components["schemas"]["Duration"];
+        };
+        /** @description A percentage metric that, held at or above warn (degraded) or crit (dead) for at least `for`, changes the soul's status. 0 disables a level; crit may not be below warn. */
+        AgentThreshold: {
+            warn?: number;
+            crit?: number;
+            /** @description How long the breach must last, 0 to 24h (default immediate). */
+            for?: components["schemas"]["Duration"];
+        };
+        /** @description Marks a heartbeat soul as a host agent and sets its thresholds. Only valid on heartbeat souls. The soul's weight is the expected sample interval. */
+        AgentConfig: {
+            cpu_percent?: components["schemas"]["AgentThreshold"];
+            memory_percent?: components["schemas"]["AgentThreshold"];
+            /** @description Applies to every mount in the sample. */
+            disk_percent?: components["schemas"]["AgentThreshold"];
+        };
+        AgentDisk: {
+            mount: string;
+            /** Format: int64 */
+            used: number;
+            /** Format: int64 */
+            total: number;
+        };
+        AgentSample: {
+            hostname?: string;
+            version?: string;
+            /** Format: int64 */
+            uptime_seconds?: number;
+            cpu_percent: number;
+            load1: number;
+            load5: number;
+            load15: number;
+            /** Format: int64 */
+            memory_used: number;
+            /** Format: int64 */
+            memory_total: number;
+            /** Format: int64 */
+            swap_used: number;
+            /** Format: int64 */
+            swap_total: number;
+            disks?: components["schemas"]["AgentDisk"][];
         };
         /** @description Push-monitor settings. The soul's weight is the expected ping interval (at most 31 days). */
         HeartbeatConfig: {
@@ -5897,6 +6022,7 @@ export interface components {
             websocket?: components["schemas"]["WebSocketConfig"];
             tls?: components["schemas"]["TLSConfig"];
             heartbeat?: components["schemas"]["HeartbeatConfig"];
+            agent?: components["schemas"]["AgentConfig"];
             /**
              * @description Re-run a failed check up to this many times, retry_interval apart, before recording it as dead. Exactly one judgment is recorded per scheduled check, with details.attempts. Ignored for heartbeat souls and manual checks.
              * @default 0

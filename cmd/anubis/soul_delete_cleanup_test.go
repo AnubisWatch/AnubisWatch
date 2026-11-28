@@ -31,6 +31,7 @@ func TestDeleteSoulRemovesHeartbeatStateAndVotes(t *testing.T) {
 				}
 				for _, key := range []string{
 					core.HeartbeatStateKey("default", id),
+					core.AgentStateKey("default", id),
 					voteKey("default", id, "jackal-a"),
 					voteKey("default", id, "jackal-b"),
 				} {
@@ -46,6 +47,7 @@ func TestDeleteSoulRemovesHeartbeatStateAndVotes(t *testing.T) {
 
 			for _, key := range []string{
 				core.HeartbeatStateKey("default", "soul-1"),
+				core.AgentStateKey("default", "soul-1"),
 				voteKey("default", "soul-1", "jackal-a"),
 				voteKey("default", "soul-1", "jackal-b"),
 			} {
@@ -55,6 +57,7 @@ func TestDeleteSoulRemovesHeartbeatStateAndVotes(t *testing.T) {
 			}
 			for _, key := range []string{
 				core.HeartbeatStateKey("default", "soul-10"),
+				core.AgentStateKey("default", "soul-10"),
 				voteKey("default", "soul-10", "jackal-a"),
 			} {
 				if _, err := db.Get(key); err != nil {

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
@@ -28,6 +29,9 @@ import (
 
 const (
 	heartbeatPingPrefix = "/api/v1/heartbeat/"
+	// agentPushPrefix is where host agents push samples; the token in the
+	// path is the same ping token as a heartbeat's.
+	agentPushPrefix = "/api/v1/agent/"
 	// heartbeatTokenRateLimit is the per-token ping budget per window, on top
 	// of the per-IP limit every route has.
 	heartbeatTokenRateLimit  = 30
@@ -81,9 +85,17 @@ func (s *RESTServer) SetHeartbeat(recorder HeartbeatRecorder, souls HeartbeatSou
 	}
 }
 
-// isHeartbeatPingPath reports whether path is a public ping URL.
+// isHeartbeatPingPath reports whether path is a public ping or agent push URL.
 func isHeartbeatPingPath(path string) bool {
-	return strings.HasPrefix(path, heartbeatPingPrefix)
+	return strings.HasPrefix(path, heartbeatPingPrefix) || strings.HasPrefix(path, agentPushPrefix)
+}
+
+// publicPingPrefix returns the secret-bearing prefix path starts with.
+func publicPingPrefix(path string) string {
+	if strings.HasPrefix(path, agentPushPrefix) {
+		return agentPushPrefix
+	}
+	return heartbeatPingPrefix
 }
 
 // redactHeartbeatRequest returns r, or a shallow copy whose path hides the
@@ -92,14 +104,15 @@ func redactHeartbeatRequest(r *http.Request) *http.Request {
 	if r == nil || r.URL == nil || !isHeartbeatPingPath(r.URL.Path) {
 		return r
 	}
-	rest := strings.TrimPrefix(r.URL.Path, heartbeatPingPrefix)
+	prefix := publicPingPrefix(r.URL.Path)
+	rest := strings.TrimPrefix(r.URL.Path, prefix)
 	suffix := ""
 	if i := strings.IndexByte(rest, '/'); i >= 0 {
 		suffix = rest[i:]
 	}
 	clone := r.WithContext(r.Context())
 	u := *r.URL
-	u.Path = heartbeatPingPrefix + redactedSecretValue + suffix
+	u.Path = prefix + redactedSecretValue + suffix
 	u.RawPath = ""
 	clone.URL = &u
 	return clone
@@ -273,6 +286,58 @@ func (s *RESTServer) handleHeartbeatPing(event core.HeartbeatEvent) Handler {
 		}
 		return writeHeartbeatText(ctx, http.StatusOK, "OK")
 	}
+}
+
+// AgentRecorder persists a host agent's sample (and counts it as a ping).
+type AgentRecorder interface {
+	RecordAgentSample(ctx context.Context, soul *core.Soul, sample core.AgentSample, source string) error
+}
+
+// handleAgentPush receives one resource sample from a host agent:
+// POST /api/v1/agent/:token with a JSON core.AgentSample. It shares the
+// heartbeat token index, per-token budget and plain-404 behaviour; a valid
+// token of a soul that is not a host agent gets a 400 (the caller already
+// holds that soul's secret, so nothing is revealed).
+func (s *RESTServer) handleAgentPush(ctx *Context) error {
+	token := ctx.Params["token"]
+	if s.heartbeat == nil {
+		return writeHeartbeatText(ctx, http.StatusNotFound, "not found")
+	}
+	soul := s.heartbeat.lookup(ctx.Request.Context(), token, s.currentStoredSoul)
+	if soul == nil {
+		return writeHeartbeatText(ctx, http.StatusNotFound, "not found")
+	}
+	if ok, retry := s.heartbeat.allow(token); !ok {
+		ctx.Response.Header().Set("Retry-After", strconv.Itoa(max(1, int(retry/time.Second))))
+		return writeHeartbeatText(ctx, http.StatusTooManyRequests, "rate limited")
+	}
+	rec, ok := s.heartbeat.recorder.(AgentRecorder)
+	if soul.Agent == nil || !ok {
+		return writeHeartbeatText(ctx, http.StatusBadRequest, "soul is not a host agent")
+	}
+
+	var sample core.AgentSample
+	body := io.LimitReader(ctx.Request.Body, core.MaxAgentSampleBytes+1)
+	raw, err := io.ReadAll(body)
+	if err != nil || len(raw) > core.MaxAgentSampleBytes {
+		return writeHeartbeatText(ctx, http.StatusRequestEntityTooLarge, "sample too large")
+	}
+	if err := json.Unmarshal(raw, &sample); err != nil {
+		return writeHeartbeatText(ctx, http.StatusBadRequest, "invalid sample")
+	}
+	if err := sample.Validate(); err != nil {
+		return writeHeartbeatText(ctx, http.StatusBadRequest, "invalid sample: "+err.Error())
+	}
+
+	if err := rec.RecordAgentSample(ctx.Request.Context(), soul, sample, s.realIP(ctx.Request)); err != nil {
+		if _, unavailable := core.LeaderUnavailable(err); unavailable {
+			ctx.Response.Header().Set("Retry-After", strconv.Itoa(leaderRetryAfterSeconds))
+			return writeHeartbeatText(ctx, http.StatusServiceUnavailable, "unavailable")
+		}
+		s.logger.Error("failed to record agent sample", "soul_id", soul.ID, "error", err)
+		return writeHeartbeatText(ctx, http.StatusInternalServerError, "error")
+	}
+	return writeHeartbeatText(ctx, http.StatusOK, "OK")
 }
 
 // heartbeatInfo is the reveal view of a heartbeat soul: its ping URLs (token
