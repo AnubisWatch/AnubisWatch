@@ -3047,6 +3047,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/souls/{id}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Host agent resource history
+         * @description CPU, memory, swap, load and per-mount disk usage of a host agent soul (a heartbeat soul with an `agent` block) over the last 1h, 6h, 24h or 7d, cut into 120 buckets of average and peak. The readings are the ones stored on the soul's judgments, so history lasts as long as raw judgments are retained. Buckets without a sample are omitted. A soul that is not a host agent answers 400; one of another workspace 403.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    range?: "1h" | "6h" | "24h" | "7d";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Resource history */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SoulMetrics"];
+                    };
+                };
+                /** @description Invalid range, or the soul is not a host agent */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Soul belongs to another workspace */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Soul not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/souls/{id}/locations": {
         parameters: {
             query?: never;
@@ -6220,6 +6286,39 @@ export interface components {
             /** @description Null when there were no checks in the period. */
             uptime_percent: number | null;
             avg_latency_ms: number;
+        };
+        MetricPoint: {
+            /**
+             * Format: int64
+             * @description Start of the bucket, Unix seconds.
+             */
+            t: number;
+            avg: number;
+            max: number;
+        };
+        DiskSeries: {
+            mount: string;
+            points: components["schemas"]["MetricPoint"][];
+        };
+        /** @description cpu, memory, swap and disks are percentages; load1 is the 1-minute load average. */
+        SoulMetrics: {
+            soul_id: string;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            /**
+             * Format: int64
+             * @description Width of one bucket.
+             */
+            step_seconds: number;
+            /** @description Host readings found in the window. */
+            samples: number;
+            cpu: components["schemas"]["MetricPoint"][];
+            memory: components["schemas"]["MetricPoint"][];
+            swap: components["schemas"]["MetricPoint"][];
+            load1: components["schemas"]["MetricPoint"][];
+            disks: components["schemas"]["DiskSeries"][];
         };
         SoulLocations: {
             soul_id: string;

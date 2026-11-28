@@ -1732,6 +1732,44 @@ paths:
           description: Soul belongs to another workspace
         '404':
           description: Soul not found
+  /api/v1/souls/{id}/metrics:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      tags:
+      - Judgments
+      summary: Host agent resource history
+      description: >-
+        CPU, memory, swap, load and per-mount disk usage of a host agent soul
+        (a heartbeat soul with an `agent` block) over the last 1h, 6h, 24h or
+        7d, cut into 120 buckets of average and peak. The readings are the ones
+        stored on the soul's judgments, so history lasts as long as raw
+        judgments are retained. Buckets without a sample are omitted. A soul
+        that is not a host agent answers 400; one of another workspace 403.
+      parameters:
+      - name: range
+        in: query
+        schema:
+          type: string
+          enum: [1h, 6h, 24h, 7d]
+          default: 24h
+      responses:
+        '200':
+          description: Resource history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SoulMetrics'
+        '400':
+          description: Invalid range, or the soul is not a host agent
+        '403':
+          description: Soul belongs to another workspace
+        '404':
+          description: Soul not found
   /api/v1/souls/{id}/locations:
     parameters:
     - name: id
@@ -4013,6 +4051,70 @@ components:
           description: Null when there were no checks in the period.
         avg_latency_ms:
           type: number
+    MetricPoint:
+      type: object
+      required: [t, avg, max]
+      properties:
+        t:
+          type: integer
+          format: int64
+          description: Start of the bucket, Unix seconds.
+        avg:
+          type: number
+        max:
+          type: number
+    DiskSeries:
+      type: object
+      required: [mount, points]
+      properties:
+        mount:
+          type: string
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+    SoulMetrics:
+      type: object
+      required: [soul_id, from, to, step_seconds, samples, cpu, memory, swap, load1, disks]
+      description: >-
+        cpu, memory, swap and disks are percentages; load1 is the 1-minute
+        load average.
+      properties:
+        soul_id:
+          type: string
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        step_seconds:
+          type: integer
+          format: int64
+          description: Width of one bucket.
+        samples:
+          type: integer
+          description: Host readings found in the window.
+        cpu:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+        memory:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+        swap:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+        load1:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+        disks:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiskSeries'
     SoulLocations:
       type: object
       required: [soul_id, locations]

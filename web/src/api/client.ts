@@ -606,6 +606,9 @@ export type SoulFlapDetection = Schemas['FlapDetection']
 export type HeartbeatState = NonNullable<Schemas['HeartbeatState']>
 /** GET /souls/:id/heartbeat and POST /souls/:id/heartbeat/rotate. */
 export type HeartbeatInfo = Schemas['HeartbeatInfo']
+/** GET /souls/:id/metrics: a host agent's resource history. */
+export type SoulMetrics = Schemas['SoulMetrics']
+export type MetricsRange = '1h' | '6h' | '24h' | '7d'
 
 /** UI status vocabulary for judgments (normalizeJudgmentStatus). */
 export type JudgmentDisplayStatus = 'passed' | 'failed' | 'degraded' | 'maintenance' | 'pending'

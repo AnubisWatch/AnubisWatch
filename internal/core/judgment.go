@@ -51,6 +51,10 @@ type JudgmentDetails struct {
 	// WebSocket
 	CloseCode int `json:"close_code,omitempty"`
 
+	// Host agent: the resource readings of the sample this judgment is for.
+	// They are the history GET /souls/:id/metrics draws from.
+	Host *HostMetrics `json:"host,omitempty"`
+
 	// Confirmation retries: how many attempts produced this judgment (set
 	// only for souls with retries > 0).
 	Attempts int `json:"attempts,omitempty"`

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Host resource history. Every agent sample's judgment now carries its CPU,
+  memory, swap, load and per-mount disk readings, and
+  `GET /api/v1/souls/:id/metrics?range=1h|6h|24h|7d` returns them as 120
+  average-and-peak buckets (gaps stay gaps). The soul page of a host agent shows
+  four charts (CPU, memory and swap, disk per mount, load) with a range picker
+  and a prompt to start the agent when no sample has arrived. History lasts as
+  long as raw judgments are kept (`storage.timeseries.retention.raw`, 90 days by
+  default) and adds no storage or Raft writes of its own.
 - Host agent, server side (ADR-010, step 1). A heartbeat soul with an `agent`
   block (`cpu_percent`, `memory_percent`, `disk_percent`, each `warn`, `crit`
   and `for`) accepts resource samples at `POST /api/v1/agent/:token`, using the
