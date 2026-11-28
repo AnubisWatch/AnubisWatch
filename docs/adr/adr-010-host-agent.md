@@ -1,6 +1,6 @@
 # ADR-010: Host agent (server metrics) without becoming an APM
 
-- Status: Proposed
+- Status: Accepted (step 1 implemented)
 - Date: 2026-11-28
 
 ## Context
@@ -13,9 +13,11 @@ beyond what it already is.
 
 ## Decision
 
-### 1. One more soul type, `agent`, built on the heartbeat path
+### 1. A heartbeat soul with an `agent` block, not a new soul type
 
-A soul of type `agent` is one server. The agent is the same binary
+A heartbeat soul that carries an `agent` block is one server. (A separate
+`agent` type was considered and dropped: about fifteen places already treat
+heartbeat souls specially, and every one would have needed the new type too.) The agent is the same binary
 (`anubis agent --server URL --token T`), runs as a service and **pushes**
 a sample every 15 s (configurable, 5 s to 5 min). It reuses what heartbeat
 already proved: a per-soul secret token (SHA-256 index, constant-time compare,
@@ -58,6 +60,16 @@ opt-in: the agent's own config file lists allowlisted actions (for example
 `systemctl restart nginx`) bound to its own thresholds. The server only sees
 that an action ran. Until a user asks for it, the answer to "intervene" is the
 alert channels we already have (webhook included).
+
+Pushing a sample by hand (step 1 has no collector yet):
+
+```bash
+curl -fsS -X POST https://anubis.example.com/api/v1/agent/TOKEN \
+  -H 'Content-Type: application/json' \
+  -d '{"cpu_percent":42,"load1":0.4,"load5":0.3,"load15":0.2,
+       "memory_used":4000,"memory_total":8000,"swap_used":0,"swap_total":0,
+       "disks":[{"mount":"/","used":50,"total":100}]}'
+```
 
 ## Build order (each step shippable alone)
 

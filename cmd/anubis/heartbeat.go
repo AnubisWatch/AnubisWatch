@@ -37,6 +37,10 @@ func (h heartbeatSource) GetHeartbeatState(_ context.Context, workspaceID, soulI
 	return loadHeartbeatState(h.store, workspaceID, soulID)
 }
 
+func (h heartbeatSource) GetAgentState(_ context.Context, workspaceID, soulID string) (*core.AgentState, error) {
+	return loadAgentState(h.store, workspaceID, soulID)
+}
+
 func (h heartbeatSource) LatestJudgment(ctx context.Context, workspaceID, soulID string) (*core.Judgment, error) {
 	j, err := h.store.GetLatestJudgment(ctx, workspaceID, soulID)
 	var nf *core.NotFoundError
@@ -62,7 +66,23 @@ func loadHeartbeatState(store *storage.CobaltDB, workspaceID, soulID string) (*c
 	return &st, nil
 }
 
-// heartbeatRecorder implements api.HeartbeatRecorder.
+func loadAgentState(store *storage.CobaltDB, workspaceID, soulID string) (*core.AgentState, error) {
+	data, err := store.Get(core.AgentStateKey(workspaceID, soulID))
+	if err != nil {
+		var nf *core.NotFoundError
+		if errors.As(err, &nf) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var st core.AgentState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, fmt.Errorf("decode agent state: %w", err)
+	}
+	return &st, nil
+}
+
+// heartbeatRecorder implements api.HeartbeatRecorder and api.AgentRecorder.
 type heartbeatRecorder struct {
 	store  *storage.CobaltDB
 	rest   *restStorageAdapter // replicates the record in cluster mode
@@ -78,6 +98,47 @@ type heartbeatRecorder struct {
 
 func (r *heartbeatRecorder) GetHeartbeatState(_ context.Context, workspaceID, soulID string) (*core.HeartbeatState, error) {
 	return loadHeartbeatState(r.store, workspaceID, soulID)
+}
+
+// write stores a record through Raft in cluster mode, locally otherwise.
+func (r *heartbeatRecorder) write(key string, data []byte) error {
+	if r.rest != nil && r.rest.replicator != nil {
+		return r.rest.applyMutation(core.FSMCommand{Op: core.FSMSet, Key: key, Value: data})
+	}
+	return r.store.Put(key, data)
+}
+
+// RecordAgentSample stores a host agent's sample and counts it as a ping. The
+// sample state is written first: the owner judges on the ping, and must find
+// the sample that came with it.
+func (r *heartbeatRecorder) RecordAgentSample(ctx context.Context, soul *core.Soul, sample core.AgentSample, source string) error {
+	now := time.Now
+	if r.now != nil {
+		now = r.now
+	}
+	cfg := core.AgentConfig{}
+	if soul.Agent != nil {
+		cfg = *soul.Agent
+	}
+	r.mu.Lock()
+	st, err := loadAgentState(r.store, soul.WorkspaceID, soul.ID)
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	if st == nil {
+		st = &core.AgentState{SoulID: soul.ID, WorkspaceID: soul.WorkspaceID}
+	}
+	st.Apply(cfg, sample, now().UTC())
+	data, err := json.Marshal(st)
+	if err == nil {
+		err = r.write(core.AgentStateKey(soul.WorkspaceID, soul.ID), data)
+	}
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return r.RecordHeartbeat(ctx, soul, core.HeartbeatSuccess, "", source)
 }
 
 func (r *heartbeatRecorder) RecordHeartbeat(_ context.Context, soul *core.Soul, event core.HeartbeatEvent, message, source string) error {
@@ -100,12 +161,7 @@ func (r *heartbeatRecorder) RecordHeartbeat(_ context.Context, soul *core.Soul, 
 		r.mu.Unlock()
 		return err
 	}
-	key := core.HeartbeatStateKey(soul.WorkspaceID, soul.ID)
-	if r.rest != nil && r.rest.replicator != nil {
-		err = r.rest.applyMutation(core.FSMCommand{Op: core.FSMSet, Key: key, Value: data})
-	} else {
-		err = r.store.Put(key, data)
-	}
+	err = r.write(core.HeartbeatStateKey(soul.WorkspaceID, soul.ID), data)
 	r.mu.Unlock()
 	if err != nil {
 		return err

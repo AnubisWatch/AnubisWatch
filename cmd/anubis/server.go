@@ -1176,13 +1176,16 @@ func (a *restStorageAdapter) DeleteSoul(ctx context.Context, id string) error {
 // orphan record behind, and the soul delete must not be reported as failed.
 func (a *restStorageAdapter) deleteSoulSideRecords(soul *core.Soul) {
 	hbKey := core.HeartbeatStateKey(soul.WorkspaceID, soul.ID)
+	agentKey := core.AgentStateKey(soul.WorkspaceID, soul.ID)
 	votePrefix := core.ProbeVotePrefix(soul.WorkspaceID, soul.ID)
 	if a.replicator != nil {
 		_ = a.applyMutation(core.FSMCommand{Op: core.FSMDelete, Key: hbKey})
+		_ = a.applyMutation(core.FSMCommand{Op: core.FSMDelete, Key: agentKey})
 		_ = a.applyMutation(core.FSMCommand{Op: core.FSMDeletePrefix, Key: votePrefix})
 		return
 	}
 	_ = a.store.Delete(hbKey)
+	_ = a.store.Delete(agentKey)
 	_ = a.store.DeletePrefix(votePrefix)
 }
 

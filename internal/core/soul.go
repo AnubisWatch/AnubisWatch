@@ -35,6 +35,8 @@ type Soul struct {
 	WebSocket   *WebSocketConfig `json:"websocket,omitempty" yaml:"websocket,omitempty"`
 	TLS         *TLSConfig       `json:"tls,omitempty" yaml:"tls,omitempty"`
 	Heartbeat   *HeartbeatConfig `json:"heartbeat,omitempty" yaml:"heartbeat,omitempty"`
+	// Agent marks a heartbeat soul as a host agent (CPU/RAM/disk samples).
+	Agent *AgentConfig `json:"agent,omitempty" yaml:"agent,omitempty"`
 	// Retries is how many times a failed check is re-run (retry_interval
 	// apart) before the soul is judged dead; 0..MaxSoulRetries, 0 = no
 	// confirmation. Only the final attempt is recorded. See flap.go.
@@ -232,6 +234,10 @@ func (s Soul) validateFields(prefix string) error {
 	}
 	if !validTypes[s.Type] {
 		return &ConfigError{Field: prefix + "type", Message: fmt.Sprintf("invalid type: %s", s.Type)}
+	}
+
+	if s.Agent != nil && s.Type != CheckHeartbeat {
+		return &ConfigError{Field: prefix + "agent", Message: "agent settings apply only to heartbeat souls"}
 	}
 
 	if err := s.validateTarget(prefix); err != nil {
