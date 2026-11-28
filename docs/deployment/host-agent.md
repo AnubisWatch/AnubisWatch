@@ -12,6 +12,11 @@ only.
 
 ## 1. Create the soul
 
+In the dashboard: **Add Soul**, type **Heartbeat**, tick *Watch this server's
+CPU, memory and disk*, set the thresholds and the sample interval, save. The
+soul page then shows the ping token (Heartbeat panel) and, once samples arrive,
+the resource charts. Through the API:
+
 A host is a heartbeat soul with an `agent` block. The soul's `weight` is the
 expected sample interval; `grace` is how late a sample may be before the host
 is judged `dead` (no sample at all means the host or the agent is down).
