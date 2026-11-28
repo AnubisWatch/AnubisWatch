@@ -16,8 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   judged dead like any heartbeat. A metric held at or above `warn` for `for`
   makes the soul `degraded`, at or above `crit` makes it `dead`, with a message
   naming the metric and mount; alert rules, channels and the status page work
-  unchanged. The collector (`anubis agent`) follows in the next release; until
-  then any script can push a sample with `curl`.
+  unchanged.
+- `anubis agent` (Linux): reads CPU, memory, swap, load and per-mount disk
+  usage from `/proc` and `statfs` (no cgo, no dependencies) and pushes a sample
+  every `--interval` (5s to 5m, default 15s) to the server. It makes outbound
+  HTTPS requests only, never exits on a network error (exponential backoff,
+  honours `Retry-After`) and takes its token from a file or the environment,
+  never a flag. `--print` shows one sample, `--once` checks connectivity.
+  Disk usage matches `df`. A hardened systemd unit is in
+  `deploy/systemd/anubis-agent.service`; see `docs/deployment/host-agent.md`.
 
 ## [0.3.4] - 2026-11-26
 

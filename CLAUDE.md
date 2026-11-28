@@ -123,6 +123,7 @@ anubis serve --single                    # Single node mode
 anubis serve --config ./configs/anubis.yaml      # Custom config
 anubis status                            # Show server status
 anubis health                            # Server liveness (used as the compose healthcheck)
+anubis agent --print|--once|...          # Host agent (Linux): push CPU/RAM/disk samples (internal/agent, ADR-010)
 anubis logs -n 100 --follow              # Tail the log file (needs logging.output: file|both)
 anubis config validate                   # Validate config
 anubis config show [--reveal]            # Show current config (secrets masked by default)

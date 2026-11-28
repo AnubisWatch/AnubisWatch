@@ -47,6 +47,8 @@ func main() {
 			showVersion()
 		case "health":
 			selfHealth()
+		case "agent":
+			runAgentMain()
 		case "verdict":
 			verdictCommand()
 		case "backup":
@@ -104,6 +106,7 @@ Commands:
   cluster-status  Alias for necropolis
   version         Show version information
   health          Self health check
+  agent           Push this host's CPU/memory/disk to AnubisWatch (Linux)
   backup          Create or manage backups
   restore         Restore from backup
   status          Show detailed system status
