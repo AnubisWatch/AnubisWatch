@@ -1,6 +1,6 @@
 # ADR-010: Host agent (server metrics) without becoming an APM
 
-- Status: Accepted (step 1 implemented)
+- Status: Accepted (steps 1 and 2 implemented)
 - Date: 2026-11-28
 
 ## Context
@@ -61,7 +61,7 @@ opt-in: the agent's own config file lists allowlisted actions (for example
 that an action ran. Until a user asks for it, the answer to "intervene" is the
 alert channels we already have (webhook included).
 
-Pushing a sample by hand (step 1 has no collector yet):
+The collector is `anubis agent` (see `docs/deployment/host-agent.md`). Any script can also push a sample by hand:
 
 ```bash
 curl -fsS -X POST https://anubis.example.com/api/v1/agent/TOKEN \
