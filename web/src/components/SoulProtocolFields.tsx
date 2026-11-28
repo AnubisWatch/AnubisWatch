@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { soulTypeOptions, type SoulFormData } from '../utils/soulForm'
 
 interface SoulProtocolFieldsProps {
@@ -333,6 +334,72 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
             How late a ping may be before the soul is judged dead. 0 uses half the interval.
             The interval below is how often the job is expected to ping.
           </p>
+
+          <div className="flex items-center gap-3 p-4 bg-gray-800/50 rounded-xl mt-4">
+            <input
+              type="checkbox"
+              id="agent-enabled"
+              checked={formData.agentEnabled}
+              onChange={(e) => setFormData({ ...formData, agentEnabled: e.target.checked })}
+              className="w-5 h-5 rounded border-gray-600 text-amber-500 focus:ring-amber-500/20"
+            />
+            <label htmlFor="agent-enabled" className="text-sm text-gray-300">
+              Watch this server's CPU, memory and disk (host agent)
+            </label>
+          </div>
+
+          {formData.agentEnabled && (
+            <fieldset className="space-y-3 mt-2" data-testid="agent-thresholds">
+              <legend className="text-sm font-medium text-gray-300 mb-1">Alert thresholds (% used, 0 turns a level off)</legend>
+              <p className="text-xs text-gray-500">
+                Over <strong>warn</strong> the soul turns degraded, over <strong>crit</strong> it is dead.
+                Run <code className="text-amber-300">anubis agent</code> on the server with this soul's ping token;
+                the interval below is how often it should send samples.
+              </p>
+              <div className="grid grid-cols-[6rem_1fr_1fr] gap-2 items-center text-sm">
+                <span />
+                <span className="text-gray-500">Warn</span>
+                <span className="text-gray-500">Crit</span>
+                {([
+                  ['CPU', 'agentCpuWarn', 'agentCpuCrit'],
+                  ['Memory', 'agentMemoryWarn', 'agentMemoryCrit'],
+                  ['Disk (each mount)', 'agentDiskWarn', 'agentDiskCrit'],
+                ] as const).map(([label, warnKey, critKey]) => (
+                  <Fragment key={label}>
+                    <span className="text-gray-300">{label}</span>
+                    {([[warnKey, 'warn'], [critKey, 'crit']] as const).map(([key, level]) => (
+                      <input
+                        key={key}
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="1"
+                        aria-label={`${label} ${level} percent`}
+                        value={formData[key]}
+                        onChange={(e) => setFormData({ ...formData, [key]: parseInt(e.target.value) || 0 })}
+                        className="w-full bg-gray-950 border border-gray-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500/50"
+                      />
+                    ))}
+                  </Fragment>
+                ))}
+              </div>
+              <div>
+                <label htmlFor="agent-for" className="block text-sm font-medium text-gray-300 mb-2">
+                  CPU and memory must stay over a level for (minutes)
+                </label>
+                <input
+                  id="agent-for"
+                  type="number"
+                  min="0"
+                  max="1440"
+                  value={formData.agentForMinutes}
+                  onChange={(e) => setFormData({ ...formData, agentForMinutes: parseInt(e.target.value) || 0 })}
+                  className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
+                />
+                <p className="text-xs text-gray-500 mt-1">So a short spike does not alert. Disk has no delay.</p>
+              </div>
+            </fieldset>
+          )}
         </div>
       )}
     </div>

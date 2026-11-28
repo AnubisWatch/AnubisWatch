@@ -1,0 +1,38 @@
+[Unit]
+Description=AnubisWatch host agent (CPU, memory and disk samples)
+Documentation=https://github.com/AnubisWatch/AnubisWatch/blob/main/docs/deployment/host-agent.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The agent needs no privileges: /proc and statfs are world-readable.
+DynamicUser=yes
+# Token file (mode 0600, root-owned) is handed in as a credential, so the
+# unprivileged service user never needs read access to /etc/anubis.
+LoadCredential=agent.token:/etc/anubis/agent.token
+Environment=ANUBIS_AGENT_SERVER=https://anubis.example.com
+Environment=ANUBIS_AGENT_TOKEN_FILE=%d/agent.token
+ExecStart=/usr/local/bin/anubis agent --interval 15s
+Restart=always
+RestartSec=10
+
+# Outbound HTTPS only; nothing to write, nothing to listen on.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target
