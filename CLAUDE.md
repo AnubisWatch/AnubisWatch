@@ -123,6 +123,7 @@ anubis serve --single                    # Single node mode
 anubis serve --config ./configs/anubis.yaml      # Custom config
 anubis status                            # Show server status
 anubis health                            # Server liveness (used as the compose healthcheck)
+anubis agent --print|--once|...          # Host agent (Linux): push CPU/RAM/disk samples (internal/agent, ADR-010)
 anubis logs -n 100 --follow              # Tail the log file (needs logging.output: file|both)
 anubis config validate                   # Validate config
 anubis config show [--reveal]            # Show current config (secrets masked by default)
@@ -182,7 +183,7 @@ In-memory B+Tree with configurable order (default 32, range 4–256), WAL for cr
 
 ### API Layer
 
-Custom router (no third-party library) with parameterized routes (`:param` syntax). Middleware chain: logging → security headers → CORS → recovery → JSON validation → path param validation → rate limiting. Auth via `requireAuth()` (token) and `requireRole()` (RBAC); per-user rate limits are charged inside `requireAuth`. Client IP comes from `internal/api/client_ip.go` (X-Forwarded-For read right-to-left, only through `trusted_proxies`, which accepts CIDRs). The SPA and status-page fallbacks also get the security-header middleware (CSP `script-src 'self'`). Live WS/SSE streams close on logout/password change and re-check their token every 30s. 135 `router.Handle` registrations in `rest.go` (12 are deprecated aliases that answer with `Deprecation` + `Link`), most under `/api/v1/`. SSE fallback at `/api/v1/events`.
+Custom router (no third-party library) with parameterized routes (`:param` syntax). Middleware chain: logging → security headers → CORS → recovery → JSON validation → path param validation → rate limiting. Auth via `requireAuth()` (token) and `requireRole()` (RBAC); per-user rate limits are charged inside `requireAuth`. Client IP comes from `internal/api/client_ip.go` (X-Forwarded-For read right-to-left, only through `trusted_proxies`, which accepts CIDRs). The SPA and status-page fallbacks also get the security-header middleware (CSP `script-src 'self'`). Live WS/SSE streams close on logout/password change and re-check their token every 30s. 137 `router.Handle` registrations in `rest.go` (12 are deprecated aliases that answer with `Deprecation` + `Link`), most under `/api/v1/`. SSE fallback at `/api/v1/events`.
 
 The OpenAPI spec is **`internal/api/openapi.yaml`** — a single document, embedded with `go:embed`, served as JSON at `/api/openapi.json`, as YAML at `/api/openapi.yaml`, and rendered by `/api/docs`. It covers every registered route; `TestOpenAPISpecCoversEveryRoute` and `TestOpenAPISpecHasNoPhantomOperations` fail the build if the spec and the router disagree in either direction. Add the operation in the same change that adds the route.
 

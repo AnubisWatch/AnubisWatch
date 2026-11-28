@@ -29,6 +29,14 @@ type HeartbeatStateSource interface {
 	LatestJudgment(ctx context.Context, workspaceID, soulID string) (*core.Judgment, error)
 }
 
+// AgentStateSource is implemented by a HeartbeatStateSource that also holds
+// host agent samples. The heartbeat checker uses it for souls with an Agent
+// block; a source without it judges them like plain heartbeats.
+type AgentStateSource interface {
+	// GetAgentState returns the soul's latest sample state, or nil.
+	GetAgentState(ctx context.Context, workspaceID, soulID string) (*core.AgentState, error)
+}
+
 // HeartbeatChecker judges push (heartbeat) souls. It never dials anything:
 // it compares the replicated ping state with the soul's deadline.
 //
@@ -169,6 +177,8 @@ func (c *HeartbeatChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Ju
 			if st.LastMessage != "" {
 				j.Message += ": " + st.LastMessage
 			}
+		} else if soul.Agent != nil {
+			c.applyAgentThresholds(ctx, soul, j, now)
 		}
 		return j, nil
 	}
@@ -202,6 +212,27 @@ func (c *HeartbeatChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Ju
 		Message:   msg,
 		Details:   &core.JudgmentDetails{},
 	}, nil
+}
+
+// applyAgentThresholds downgrades the judgment of a host agent's sample when a
+// threshold has been breached for its whole "for" duration. A source that
+// cannot supply the sample leaves the judgment alive: the sample arrived, and
+// a storage hiccup must not page anyone.
+func (c *HeartbeatChecker) applyAgentThresholds(ctx context.Context, soul *core.Soul, j *core.Judgment, now time.Time) {
+	src, ok := c.source.(AgentStateSource)
+	if !ok {
+		return
+	}
+	as, err := src.GetAgentState(ctx, soul.WorkspaceID, soul.ID)
+	if err != nil || as == nil {
+		return
+	}
+	j.Message = "agent sample received"
+	j.Details.Host = as.Sample.HostMetrics()
+	if status, msg := as.Evaluate(*soul.Agent, now); status != core.SoulAlive {
+		j.Status = status
+		j.Message = msg
+	}
 }
 
 // heartbeatEvalInterval is how often the engine evaluates a heartbeat soul's

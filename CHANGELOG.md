@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard can create and edit host agent souls. On a heartbeat soul, a
+  "Watch this server's CPU, memory and disk" box reveals warn and crit
+  thresholds for CPU, memory and disk and how long CPU and memory must stay over
+  a level. Unticking it on an existing soul removes the agent block; settings
+  only the API can set (a per-metric `for` on disk) survive an edit.
+- Host resource history. Every agent sample's judgment now carries its CPU,
+  memory, swap, load and per-mount disk readings, and
+  `GET /api/v1/souls/:id/metrics?range=1h|6h|24h|7d` returns them as 120
+  average-and-peak buckets (gaps stay gaps). The soul page of a host agent shows
+  four charts (CPU, memory and swap, disk per mount, load) with a range picker
+  and a prompt to start the agent when no sample has arrived. History lasts as
+  long as raw judgments are kept (`storage.timeseries.retention.raw`, 90 days by
+  default) and adds no storage or Raft writes of its own.
+- Host agent, server side (ADR-010, step 1). A heartbeat soul with an `agent`
+  block (`cpu_percent`, `memory_percent`, `disk_percent`, each `warn`, `crit`
+  and `for`) accepts resource samples at `POST /api/v1/agent/:token`, using the
+  same token as a heartbeat. A sample counts as a ping, so a silent host is
+  judged dead like any heartbeat. A metric held at or above `warn` for `for`
+  makes the soul `degraded`, at or above `crit` makes it `dead`, with a message
+  naming the metric and mount; alert rules, channels and the status page work
+  unchanged.
+- `anubis agent` (Linux): reads CPU, memory, swap, load and per-mount disk
+  usage from `/proc` and `statfs` (no cgo, no dependencies) and pushes a sample
+  every `--interval` (5s to 5m, default 15s) to the server. It makes outbound
+  HTTPS requests only, never exits on a network error (exponential backoff,
+  honours `Retry-After`) and takes its token from a file or the environment,
+  never a flag. `--print` shows one sample, `--once` checks connectivity.
+  Disk usage matches `df`. A hardened systemd unit is in
+  `deploy/systemd/anubis-agent.service`; see `docs/deployment/host-agent.md`.
+
 ## [0.3.4] - 2026-11-26
 
 ### Added

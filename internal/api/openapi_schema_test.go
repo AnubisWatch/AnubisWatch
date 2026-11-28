@@ -75,6 +75,9 @@ var specResponseTypes = map[string]reflect.Type{
 	"HeartbeatState":     reflect.TypeOf(core.HeartbeatState{}),
 	"SoulUptime":         reflect.TypeOf(SoulUptimeSummary{}),
 	"SoulLocations":      reflect.TypeOf(SoulLocationsResponse{}),
+	"SoulMetrics":        reflect.TypeOf(SoulMetrics{}),
+	"DiskSeries":         reflect.TypeOf(DiskSeries{}),
+	"MetricPoint":        reflect.TypeOf(MetricPoint{}),
 	"SoulLocation":       reflect.TypeOf(SoulLocation{}),
 	"UptimeWindow":       reflect.TypeOf(UptimeWindow{}),
 	"UptimePoint":        reflect.TypeOf(UptimePoint{}),
@@ -157,6 +160,9 @@ var requiredNeverNull = map[string]bool{
 	"SLAResponse.souls":       true, // built with make
 	"SoulUptime.windows":      true, // built as a literal map
 	"SoulLocations.locations": true, // handleSoulLocations starts from an empty, non-nil slice
+	// buildSoulMetrics always returns non-nil series.
+	"SoulMetrics.cpu": true, "SoulMetrics.memory": true, "SoulMetrics.swap": true,
+	"SoulMetrics.load1": true, "SoulMetrics.disks": true, "DiskSeries.points": true,
 	"CustomDashboard.widgets": true, // dashboard handlers replace nil with [] (dashboardWithWidgets)
 }
 

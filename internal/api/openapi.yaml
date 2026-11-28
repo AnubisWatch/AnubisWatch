@@ -1732,6 +1732,44 @@ paths:
           description: Soul belongs to another workspace
         '404':
           description: Soul not found
+  /api/v1/souls/{id}/metrics:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      tags:
+      - Judgments
+      summary: Host agent resource history
+      description: >-
+        CPU, memory, swap, load and per-mount disk usage of a host agent soul
+        (a heartbeat soul with an `agent` block) over the last 1h, 6h, 24h or
+        7d, cut into 120 buckets of average and peak. The readings are the ones
+        stored on the soul's judgments, so history lasts as long as raw
+        judgments are retained. Buckets without a sample are omitted. A soul
+        that is not a host agent answers 400; one of another workspace 403.
+      parameters:
+      - name: range
+        in: query
+        schema:
+          type: string
+          enum: [1h, 6h, 24h, 7d]
+          default: 24h
+      responses:
+        '200':
+          description: Resource history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SoulMetrics'
+        '400':
+          description: Invalid range, or the soul is not a host agent
+        '403':
+          description: Soul belongs to another workspace
+        '404':
+          description: Soul not found
   /api/v1/souls/{id}/locations:
     parameters:
     - name: id
@@ -2068,6 +2106,45 @@ paths:
               type: string
               maxLength: 1024
       responses: *id_hb_responses
+  /api/v1/agent/{token}:
+    parameters:
+    - *id_hb_token
+    post:
+      tags:
+      - Souls
+      summary: Host agent sample
+      description: >-
+        Public, token-authenticated push from `anubis agent` (the same
+        per-soul token as a heartbeat; the soul must have an `agent` block).
+        The sample counts as a ping, so a silent agent is judged dead like
+        any heartbeat, and the soul's thresholds turn the sample into degraded
+        or dead. Body is one JSON sample (at most 16 KB, 64 disks). Shares the
+        heartbeat limit of 30 requests per token per minute.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentSample'
+      responses:
+        '200':
+          description: Sample recorded
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: OK
+        '400':
+          description: Invalid sample, or the soul is not a host agent
+        '404':
+          description: Unknown token
+        '413':
+          description: Sample too large
+        '429':
+          description: Too many requests for this token
+        '503':
+          description: Cluster leader unavailable; retry
   /api/v1/souls/{id}/logs:
     get:
       parameters:
@@ -3322,6 +3399,8 @@ components:
           $ref: '#/components/schemas/TLSConfig'
         heartbeat:
           $ref: '#/components/schemas/HeartbeatConfig'
+        agent:
+          $ref: '#/components/schemas/AgentConfig'
         retries:
           type: integer
           minimum: 0
@@ -3374,6 +3453,103 @@ components:
           allOf:
           - $ref: '#/components/schemas/Duration'
           description: Sliding window; unset inherits (default 10m, explicit 10s-24h).
+    AgentThreshold:
+      type: object
+      description: >-
+        A percentage metric that, held at or above warn (degraded) or crit
+        (dead) for at least `for`, changes the soul's status. 0 disables a
+        level; crit may not be below warn.
+      properties:
+        warn:
+          type: number
+          minimum: 0
+          maximum: 100
+        crit:
+          type: number
+          minimum: 0
+          maximum: 100
+        for:
+          allOf:
+          - $ref: '#/components/schemas/Duration'
+          description: How long the breach must last, 0 to 24h (default immediate).
+    AgentConfig:
+      type: object
+      description: >-
+        Marks a heartbeat soul as a host agent and sets its thresholds.
+        Only valid on heartbeat souls. The soul's weight is the expected
+        sample interval.
+      properties:
+        cpu_percent:
+          $ref: '#/components/schemas/AgentThreshold'
+        memory_percent:
+          $ref: '#/components/schemas/AgentThreshold'
+        disk_percent:
+          allOf:
+          - $ref: '#/components/schemas/AgentThreshold'
+          description: Applies to every mount in the sample.
+    AgentDisk:
+      type: object
+      required: [mount, used, total]
+      properties:
+        mount:
+          type: string
+          maxLength: 256
+        used:
+          type: integer
+          format: int64
+          minimum: 0
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    AgentSample:
+      type: object
+      required: [cpu_percent, load1, load5, load15, memory_used, memory_total, swap_used, swap_total]
+      properties:
+        hostname:
+          type: string
+          maxLength: 256
+        version:
+          type: string
+          maxLength: 256
+        uptime_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+        cpu_percent:
+          type: number
+          minimum: 0
+          maximum: 100
+        load1:
+          type: number
+          minimum: 0
+        load5:
+          type: number
+          minimum: 0
+        load15:
+          type: number
+          minimum: 0
+        memory_used:
+          type: integer
+          format: int64
+          minimum: 0
+        memory_total:
+          type: integer
+          format: int64
+          minimum: 0
+        swap_used:
+          type: integer
+          format: int64
+          minimum: 0
+        swap_total:
+          type: integer
+          format: int64
+          minimum: 0
+        disks:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/AgentDisk'
     HeartbeatConfig:
       type: object
       description: >-
@@ -3500,6 +3676,8 @@ components:
           $ref: '#/components/schemas/TLSConfig'
         heartbeat:
           $ref: '#/components/schemas/HeartbeatConfig'
+        agent:
+          $ref: '#/components/schemas/AgentConfig'
         retries:
           type: integer
           minimum: 0
@@ -3873,6 +4051,70 @@ components:
           description: Null when there were no checks in the period.
         avg_latency_ms:
           type: number
+    MetricPoint:
+      type: object
+      required: [t, avg, max]
+      properties:
+        t:
+          type: integer
+          format: int64
+          description: Start of the bucket, Unix seconds.
+        avg:
+          type: number
+        max:
+          type: number
+    DiskSeries:
+      type: object
+      required: [mount, points]
+      properties:
+        mount:
+          type: string
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+    SoulMetrics:
+      type: object
+      required: [soul_id, from, to, step_seconds, samples, cpu, memory, swap, load1, disks]
+      description: >-
+        cpu, memory, swap and disks are percentages; load1 is the 1-minute
+        load average.
+      properties:
+        soul_id:
+          type: string
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        step_seconds:
+          type: integer
+          format: int64
+          description: Width of one bucket.
+        samples:
+          type: integer
+          description: Host readings found in the window.
+        cpu:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+        memory:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+        swap:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+        load1:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricPoint'
+        disks:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiskSeries'
     SoulLocations:
       type: object
       required: [soul_id, locations]

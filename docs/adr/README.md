@@ -15,6 +15,7 @@ This directory contains Architecture Decision Records (ADRs) for AnubisWatch. Ea
 | [ADR-007](./adr-007-mcp-integration.md) | MCP Protocol for AI Integration | Accepted | 2026-03-01 |
 | [ADR-008](./adr-008-zero-external-deps.md) | Zero External Dependencies Policy | Accepted | 2026-01-20 |
 | [ADR-009](./adr-009-redundant-probing.md) | Redundant Probing (`distribution.redundancy`) | Accepted | 2026-10-31 |
+| [ADR-010](./adr-010-host-agent.md) | Host agent (server metrics) | Accepted | 2026-11-28 |
 
 ---
 

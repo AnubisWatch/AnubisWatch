@@ -592,6 +592,7 @@ func (s *RESTServer) setupRoutes() {
 	s.router.Handle("POST", "/api/v1/souls/:id/check", s.requireRole(s.handleForceCheck, "souls:*"))
 	s.router.Handle("GET", "/api/v1/souls/:id/judgments", s.requireAuth(s.handleListJudgments))
 	s.router.Handle("GET", "/api/v1/souls/:id/uptime", s.requireAuth(s.handleSoulUptime))
+	s.router.Handle("GET", "/api/v1/souls/:id/metrics", s.requireAuth(s.handleSoulMetrics))
 	s.router.Handle("GET", "/api/v1/souls/:id/locations", s.requireAuth(s.handleSoulLocations))
 	s.router.Handle("GET", "/api/v1/souls/:id/judgments/export", s.requireRole(s.handleExportJudgments, "judgments:read"))
 	// SLA reports (reports.go)
@@ -601,6 +602,7 @@ func (s *RESTServer) setupRoutes() {
 	// routes, and the public pings, authenticated by their token alone.
 	s.router.Handle("GET", "/api/v1/souls/:id/heartbeat", s.requireAuth(s.handleGetSoulHeartbeat))
 	s.router.Handle("POST", "/api/v1/souls/:id/heartbeat/rotate", s.requireRole(s.handleRotateHeartbeatToken, "souls:*"))
+	s.router.Handle("POST", "/api/v1/agent/:token", s.handleAgentPush)
 	s.router.Handle("GET", "/api/v1/heartbeat/:token", s.handleHeartbeatPing(core.HeartbeatSuccess))
 	s.router.Handle("POST", "/api/v1/heartbeat/:token", s.handleHeartbeatPing(core.HeartbeatSuccess))
 	s.router.Handle("GET", "/api/v1/heartbeat/:token/start", s.handleHeartbeatPing(core.HeartbeatStart))
