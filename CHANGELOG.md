@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The dashboard can create and edit host agent souls. On a heartbeat soul, a
+  "Watch this server's CPU, memory and disk" box reveals warn and crit
+  thresholds for CPU, memory and disk and how long CPU and memory must stay over
+  a level. Unticking it on an existing soul removes the agent block; settings
+  only the API can set (a per-metric `for` on disk) survive an edit.
 - Host resource history. Every agent sample's judgment now carries its CPU,
   memory, swap, load and per-mount disk readings, and
   `GET /api/v1/souls/:id/metrics?range=1h|6h|24h|7d` returns them as 120

@@ -35,6 +35,17 @@ export type SoulFormData = {
   tlsExpiryCriticalDays: number
   /** Heartbeat grace in seconds; 0 = server default (half the interval). */
   heartbeatGrace: number
+  /** Heartbeat soul is a host agent: watch the server's CPU, memory and disk. */
+  agentEnabled: boolean
+  /** Percent thresholds; 0 turns a level off. */
+  agentCpuWarn: number
+  agentCpuCrit: number
+  agentMemoryWarn: number
+  agentMemoryCrit: number
+  agentDiskWarn: number
+  agentDiskCrit: number
+  /** Minutes CPU and memory must stay over a level before it counts. */
+  agentForMinutes: number
   /** Confirmation retries before a failure is recorded (0-5). */
   retries: number
   /** Seconds between retries. */
@@ -84,6 +95,14 @@ export const defaultSoulFormData: SoulFormData = {
   tlsExpiryWarnDays: 30,
   tlsExpiryCriticalDays: 7,
   heartbeatGrace: 0,
+  agentEnabled: false,
+  agentCpuWarn: 85,
+  agentCpuCrit: 98,
+  agentMemoryWarn: 90,
+  agentMemoryCrit: 97,
+  agentDiskWarn: 85,
+  agentDiskCrit: 95,
+  agentForMinutes: 5,
   retries: 0,
   retryInterval: DEFAULT_RETRY_INTERVAL_SECONDS,
   flapMode: 'inherit',
@@ -211,6 +230,31 @@ export const nextSoulFormDataForType = (current: SoulFormData, type: SoulType): 
   flapWindowMinutes: current.flapWindowMinutes,
 })
 
+/** The host agent fields of a soul; a soul without one keeps the defaults. */
+function agentFormFields(soul: Soul): Pick<SoulFormData,
+  'agentEnabled' | 'agentCpuWarn' | 'agentCpuCrit' | 'agentMemoryWarn' | 'agentMemoryCrit' | 'agentDiskWarn' | 'agentDiskCrit' | 'agentForMinutes'> {
+  const agent = soul.agent
+  if (!agent) {
+    const d = defaultSoulFormData
+    return {
+      agentEnabled: false, agentCpuWarn: d.agentCpuWarn, agentCpuCrit: d.agentCpuCrit,
+      agentMemoryWarn: d.agentMemoryWarn, agentMemoryCrit: d.agentMemoryCrit,
+      agentDiskWarn: d.agentDiskWarn, agentDiskCrit: d.agentDiskCrit, agentForMinutes: d.agentForMinutes,
+    }
+  }
+  const sustained = agent.cpu_percent?.for ?? agent.memory_percent?.for
+  return {
+    agentEnabled: true,
+    agentCpuWarn: agent.cpu_percent?.warn ?? 0,
+    agentCpuCrit: agent.cpu_percent?.crit ?? 0,
+    agentMemoryWarn: agent.memory_percent?.warn ?? 0,
+    agentMemoryCrit: agent.memory_percent?.crit ?? 0,
+    agentDiskWarn: agent.disk_percent?.warn ?? 0,
+    agentDiskCrit: agent.disk_percent?.crit ?? 0,
+    agentForMinutes: sustained ? Math.round(parseIntervalSeconds(sustained) / 60) : 0,
+  }
+}
+
 export function soulFormDataFromSoul(soul: Soul): SoulFormData {
   const http = soul.http ?? soul.http_config
   const tcp = soul.tcp ?? soul.tcp_config
@@ -249,6 +293,7 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     tlsExpiryWarnDays: soul.tls?.expiry_warn_days ?? 30,
     tlsExpiryCriticalDays: soul.tls?.expiry_critical_days ?? 7,
     heartbeatGrace: soul.heartbeat?.grace ? parseIntervalSeconds(soul.heartbeat.grace) : 0,
+    ...agentFormFields(soul),
     retries: soul.retries ?? 0,
     retryInterval: soul.retry_interval ? parseIntervalSeconds(soul.retry_interval) : DEFAULT_RETRY_INTERVAL_SECONDS,
     flapMode: soul.flap_detection ? (soul.flap_detection.enabled ? 'enabled' : 'disabled') : 'inherit',
@@ -344,11 +389,28 @@ export function buildSoulPayload(
       payload.target = ''
       const grace = parseNumber(formData.heartbeatGrace, 0)
       payload.heartbeat = grace > 0 ? { grace: `${grace}s` } : {}
+      if (formData.agentEnabled) payload.agent = buildAgentConfig(formData)
       break
     }
   }
 
   return payload
+}
+
+/**
+ * Thresholds of a host agent soul. CPU and memory share one sustained
+ * duration (a short spike must not page); disk has none, it only grows. Every
+ * metric is always sent, zeros included, so an edit that clears a level
+ * overrides the stored one.
+ */
+function buildAgentConfig(formData: SoulFormData): NonNullable<Soul['agent']> {
+  const level = (v: number) => Math.min(Math.max(parseNumber(v, 0), 0), 100)
+  const sustained = `${Math.max(Math.trunc(parseNumber(formData.agentForMinutes, 0)), 0) * 60}s`
+  return {
+    cpu_percent: { warn: level(formData.agentCpuWarn), crit: level(formData.agentCpuCrit), for: sustained },
+    memory_percent: { warn: level(formData.agentMemoryWarn), crit: level(formData.agentMemoryCrit), for: sustained },
+    disk_percent: { warn: level(formData.agentDiskWarn), crit: level(formData.agentDiskCrit) },
+  }
 }
 
 /**
@@ -403,6 +465,10 @@ export function mergeSoulEdit(
 ): ReturnType<typeof buildSoulPayload> {
   const base: SoulRecord = { ...(original as unknown as SoulRecord) }
   for (const key of serverManagedSoulKeys) delete base[key]
+  // The form owns the agent block: switching it off must not bring the
+  // stored one back. Fields it does not edit (a per-metric "for" set through
+  // the API) are layered back below.
+  delete base.agent
   const legacy: SoulRecord = {
     http: base.http ?? base.http_config,
     tcp: base.tcp ?? base.tcp_config,
@@ -414,6 +480,16 @@ export function mergeSoulEdit(
   }
 
   const merged: SoulRecord = { ...base, ...(payload as unknown as SoulRecord) }
+  const agentBefore = (original as unknown as SoulRecord).agent
+  if (isRecord(merged.agent) && isRecord(agentBefore)) {
+    const agent: SoulRecord = { ...merged.agent }
+    for (const metric of Object.keys(agent)) {
+      const before = agentBefore[metric]
+      const now = agent[metric]
+      if (isRecord(before) && isRecord(now)) agent[metric] = { ...before, ...now }
+    }
+    merged.agent = agent
+  }
   const key = payload.type
   const previous = original.type === payload.type ? (legacy[key] ?? base[key]) : undefined
   const next = (payload as unknown as SoulRecord)[key]
