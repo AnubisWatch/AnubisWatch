@@ -173,10 +173,10 @@ func (st *AgentState) Apply(cfg AgentConfig, sample AgentSample, now time.Time) 
 	next := map[string]time.Time{}
 	for _, r := range cfg.readings(sample) {
 		for _, lv := range []struct {
-			name string
-			min  float64
+			name  string
+			floor float64
 		}{{"warn", r.th.Warn}, {"crit", r.th.Crit}} {
-			if lv.min <= 0 || r.value < lv.min {
+			if lv.floor <= 0 || r.value < lv.floor {
 				continue
 			}
 			key := r.key + "|" + lv.name
@@ -199,8 +199,8 @@ func (st *AgentState) Apply(cfg AgentConfig, sample AgentSample, now time.Time) 
 func (st *AgentState) Evaluate(cfg AgentConfig, now time.Time) (SoulStatus, string) {
 	var crit, warn []string
 	for _, r := range cfg.readings(st.Sample) {
-		sustained := func(level string, min float64) bool {
-			if min <= 0 || r.value < min {
+		sustained := func(level string, floor float64) bool {
+			if floor <= 0 || r.value < floor {
 				return false
 			}
 			since, ok := st.Breach[r.key+"|"+level]
