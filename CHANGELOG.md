@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-11-29
+
 ### Added
 
 - The dashboard can create and edit host agent souls. On a heartbeat soul, a
@@ -38,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never a flag. `--print` shows one sample, `--once` checks connectivity.
   Disk usage matches `df`. A hardened systemd unit is in
   `deploy/systemd/anubis-agent.service`; see `docs/deployment/host-agent.md`.
+
+### Dependencies
+
+- `lucide-react` 1.79.0, `react-router-dom` 7.18.7, `recharts` 3.11.1,
+  `typescript-eslint` 8.74.0, `@types/react` 19.3.1, and
+  `github/codeql-action` 4.39.5.
 
 ## [0.3.4] - 2026-11-26
 
