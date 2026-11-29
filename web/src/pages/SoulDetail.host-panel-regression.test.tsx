@@ -13,6 +13,9 @@ vi.mock("../api/hooks", () => ({
 vi.mock("../components/HostMetricsPanel", () => ({
 	HostMetricsPanel: ({ soulId }: { soulId: string }) => <div data-testid="host-metrics">{soulId}</div>,
 }));
+vi.mock("../components/LocationsPanel", () => ({
+	LocationsPanel: () => <div data-testid="locations" />,
+}));
 vi.mock("../components/HeartbeatPanel", () => ({
 	HeartbeatPanel: () => <div data-testid="heartbeat-panel" />,
 }));
@@ -48,5 +51,13 @@ describe("SoulDetail host resources panel", () => {
 		cleanup();
 		renderWith({ ...base, type: "http", target: "https://example.com", agent: {} });
 		expect(screen.queryByTestId("host-metrics")).not.toBeInTheDocument();
+	});
+
+	it("shows the locations panel for probed souls, not for heartbeat souls", () => {
+		renderWith({ ...base, type: "http", target: "https://example.com" });
+		expect(screen.getByTestId("locations")).toBeInTheDocument();
+		cleanup();
+		renderWith({ ...base, type: "heartbeat", target: "" });
+		expect(screen.queryByTestId("locations")).not.toBeInTheDocument();
 	});
 });
