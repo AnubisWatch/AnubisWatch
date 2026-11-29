@@ -100,26 +100,62 @@ func (r *heartbeatRecorder) GetHeartbeatState(_ context.Context, workspaceID, so
 	return loadHeartbeatState(r.store, workspaceID, soulID)
 }
 
-// write stores a record through Raft in cluster mode, locally otherwise.
-func (r *heartbeatRecorder) write(key string, data []byte) error {
+// writeAll stores records together: in cluster mode as one Raft log entry (a
+// single set, or an FSMBatch applied in order), locally one put each. A host
+// agent sample is therefore one consensus round, not one per record.
+func (r *heartbeatRecorder) writeAll(cmds ...core.FSMCommand) error {
 	if r.rest != nil && r.rest.replicator != nil {
-		return r.rest.applyMutation(core.FSMCommand{Op: core.FSMSet, Key: key, Value: data})
+		if len(cmds) == 1 {
+			return r.rest.applyMutation(cmds[0])
+		}
+		value, err := json.Marshal(cmds)
+		if err != nil {
+			return err
+		}
+		return r.rest.applyMutation(core.FSMCommand{Op: core.FSMBatch, Value: value})
 	}
-	return r.store.Put(key, data)
+	for _, c := range cmds {
+		if err := r.store.Put(c.Key, c.Value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// RecordAgentSample stores a host agent's sample and counts it as a ping. The
-// sample state is written first: the owner judges on the ping, and must find
-// the sample that came with it.
-func (r *heartbeatRecorder) RecordAgentSample(ctx context.Context, soul *core.Soul, sample core.AgentSample, source string) error {
-	now := time.Now
-	if r.now != nil {
-		now = r.now
+// nextHeartbeat folds one ping into the soul's stored ping state and returns
+// the command that stores it. The caller holds r.mu.
+func (r *heartbeatRecorder) nextHeartbeat(soul *core.Soul, event core.HeartbeatEvent, message, source string, at time.Time) (core.FSMCommand, error) {
+	st, err := loadHeartbeatState(r.store, soul.WorkspaceID, soul.ID)
+	if err != nil {
+		return core.FSMCommand{}, err
 	}
+	if st == nil {
+		st = &core.HeartbeatState{SoulID: soul.ID, WorkspaceID: soul.WorkspaceID}
+	}
+	st.Apply(event, at, message, source, r.nodeID)
+	data, err := json.Marshal(st)
+	if err != nil {
+		return core.FSMCommand{}, err
+	}
+	return core.FSMCommand{Op: core.FSMSet, Key: core.HeartbeatStateKey(soul.WorkspaceID, soul.ID), Value: data}, nil
+}
+
+func (r *heartbeatRecorder) clock() time.Time {
+	if r.now != nil {
+		return r.now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// RecordAgentSample stores a host agent's sample and counts it as a ping, in
+// one write. The sample state goes first in the batch: the owner judges on the
+// ping and must find the sample that came with it.
+func (r *heartbeatRecorder) RecordAgentSample(_ context.Context, soul *core.Soul, sample core.AgentSample, source string) error {
 	cfg := core.AgentConfig{}
 	if soul.Agent != nil {
 		cfg = *soul.Agent
 	}
+	at := r.clock()
 	r.mu.Lock()
 	st, err := loadAgentState(r.store, soul.WorkspaceID, soul.ID)
 	if err != nil {
@@ -129,39 +165,35 @@ func (r *heartbeatRecorder) RecordAgentSample(ctx context.Context, soul *core.So
 	if st == nil {
 		st = &core.AgentState{SoulID: soul.ID, WorkspaceID: soul.WorkspaceID}
 	}
-	st.Apply(cfg, sample, now().UTC())
+	st.Apply(cfg, sample, at)
 	data, err := json.Marshal(st)
-	if err == nil {
-		err = r.write(core.AgentStateKey(soul.WorkspaceID, soul.ID), data)
+	if err != nil {
+		r.mu.Unlock()
+		return err
 	}
+	ping, err := r.nextHeartbeat(soul, core.HeartbeatSuccess, "", source, at)
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	err = r.writeAll(core.FSMCommand{Op: core.FSMSet, Key: core.AgentStateKey(soul.WorkspaceID, soul.ID), Value: data}, ping)
 	r.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return r.RecordHeartbeat(ctx, soul, core.HeartbeatSuccess, "", source)
+	if r.wake != nil {
+		r.wake(soul.ID)
+	}
+	return nil
 }
 
 func (r *heartbeatRecorder) RecordHeartbeat(_ context.Context, soul *core.Soul, event core.HeartbeatEvent, message, source string) error {
-	now := time.Now
-	if r.now != nil {
-		now = r.now
-	}
+	at := r.clock()
 	r.mu.Lock()
-	st, err := loadHeartbeatState(r.store, soul.WorkspaceID, soul.ID)
-	if err != nil {
-		r.mu.Unlock()
-		return err
+	cmd, err := r.nextHeartbeat(soul, event, message, source, at)
+	if err == nil {
+		err = r.writeAll(cmd)
 	}
-	if st == nil {
-		st = &core.HeartbeatState{SoulID: soul.ID, WorkspaceID: soul.WorkspaceID}
-	}
-	st.Apply(event, now().UTC(), message, source, r.nodeID)
-	data, err := json.Marshal(st)
-	if err != nil {
-		r.mu.Unlock()
-		return err
-	}
-	err = r.write(core.HeartbeatStateKey(soul.WorkspaceID, soul.ID), data)
 	r.mu.Unlock()
 	if err != nil {
 		return err

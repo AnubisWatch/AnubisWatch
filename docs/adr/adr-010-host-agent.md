@@ -55,10 +55,11 @@ those readings (1h, 6h, 24h, 7d; 120 buckets of average and peak) and the soul
 page charts them. A separate 1-minute rollup was the first idea; it would have
 added a writer to coordinate across nodes for no better answer.
 
-Known cost: one sample is three replicated writes (sample state, ping state,
-judgment). At 15 s that is about 12 writes a minute per host, which is fine for
-tens of hosts; a fleet of hundreds should raise the interval to 60 s. Merging
-the sample and ping records into one write is the obvious next saving.
+Cost: one sample is two replicated writes: a single log entry that stores the
+sample state and the ping record together (an `FSMBatch`, applied in order so
+the owner finds the sample when it judges the ping), and the judgment. At 15 s
+that is about 8 writes a minute per host; a fleet of hundreds should still use
+a 60 s interval.
 
 ### 5. No remote execution in v1 ("müdahale")
 

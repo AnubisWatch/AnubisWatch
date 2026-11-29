@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A host agent sample is now stored with one replicated write instead of two:
+  the sample state and the ping record travel in a single Raft log entry. With
+  the judgment that is two writes a sample (it was three), which lowers the
+  consensus load of large agent fleets by a third.
+
 ## [0.3.5] - 2026-11-29
 
 ### Added
