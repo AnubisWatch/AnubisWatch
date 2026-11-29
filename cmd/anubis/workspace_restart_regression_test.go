@@ -192,7 +192,9 @@ func loginAsAdmin(t *testing.T, baseURL, email, password string) (*http.Client, 
 	body := fmt.Sprintf(`{"email":%q,"password":%q}`, email, password)
 
 	// A freshly booted cluster follower can answer 401 until the replicated
-	// user directory reaches it, so retry that one status for a few seconds.
+	// user directory reaches it, or 503 "authentication is temporarily
+	// unavailable; retry" while the cluster is still electing, so retry those
+	// two statuses for a few seconds.
 	var raw []byte
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -205,7 +207,8 @@ func loginAsAdmin(t *testing.T, baseURL, email, password string) (*http.Client, 
 		if resp.StatusCode == http.StatusOK {
 			break
 		}
-		if resp.StatusCode != http.StatusUnauthorized || time.Now().After(deadline) {
+		retriable := resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusServiceUnavailable
+		if !retriable || time.Now().After(deadline) {
 			t.Fatalf("login failed with %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 		}
 		time.Sleep(250 * time.Millisecond)
