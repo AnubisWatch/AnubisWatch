@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The soul page shows a Locations table when more than one prober reports
+  (`necropolis.distribution.redundancy` above 1): each prober's result, latency,
+  region, whether it is the primary and whether its result is stale, with a note
+  when the probers disagree. Completes the per-location view requested in #32.
+
 ### Changed
 
 - A host agent sample is now stored with one replicated write instead of two:

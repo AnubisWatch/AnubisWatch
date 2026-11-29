@@ -2,6 +2,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { HeartbeatPanel } from '../components/HeartbeatPanel'
 import { HostMetricsPanel } from '../components/HostMetricsPanel'
+import { LocationsPanel } from '../components/LocationsPanel'
 import { FlappingBadge } from '../components/SoulReliabilityFields'
 import {
   ArrowLeft,
@@ -319,6 +320,7 @@ export function SoulDetail() {
         </div>
       </div>
 
+      {soul.type !== 'heartbeat' && <LocationsPanel soulId={soul.id} />}
       {soul.type === 'heartbeat' && soul.agent && <HostMetricsPanel soulId={soul.id} />}
       {soul.type === 'heartbeat' && <HeartbeatPanel soulId={soul.id} canManage={can('souls:write')} />}
 
