@@ -3759,6 +3759,12 @@ components:
           type: string
         expect_regex:
           type: string
+        protocol:
+          type: string
+          enum: [postgres, mysql]
+          description: >-
+            Runs a credential-free database handshake instead of send/expect.
+            Cannot be combined with banner_match, send or expect_regex.
     UDPConfig:
       type: object
       properties:

@@ -44,12 +44,26 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
 
       {formData.type === 'tcp' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="sm:col-span-2">
+            <label htmlFor="tcp-protocol" className="block text-sm font-medium text-gray-300 mb-2">Handshake</label>
+            <select
+              id="tcp-protocol"
+              value={formData.tcpProtocol}
+              onChange={(e) => setFormData({ ...formData, tcpProtocol: e.target.value as typeof formData.tcpProtocol })}
+              className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
+            >
+              <option value="">None (plain connect, or send/expect below)</option>
+              <option value="postgres">PostgreSQL (no credentials needed)</option>
+              <option value="mysql">MySQL (no credentials needed)</option>
+            </select>
+          </div>
           <div>
             <label htmlFor="tcp-send" className="block text-sm font-medium text-gray-300 mb-2">Send Text</label>
             <input
               id="tcp-send"
               type="text"
               value={formData.tcpSend}
+              disabled={formData.tcpProtocol !== ''}
               onChange={(e) => setFormData({ ...formData, tcpSend: e.target.value })}
               placeholder="Optional payload"
               className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-600 focus:outline-none focus:border-amber-500/50"
@@ -61,6 +75,7 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
               id="tcp-expect"
               type="text"
               value={formData.tcpExpectRegex}
+              disabled={formData.tcpProtocol !== ''}
               onChange={(e) => setFormData({ ...formData, tcpExpectRegex: e.target.value })}
               placeholder="^220"
               className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-600 focus:outline-none focus:border-amber-500/50"

@@ -14,6 +14,7 @@ export type SoulFormData = {
   httpValidStatus: string
   tcpSend: string
   tcpExpectRegex: string
+  tcpProtocol: '' | 'postgres' | 'mysql'
   udpSendHex: string
   udpExpectContains: string
   dnsRecordType: string
@@ -75,6 +76,7 @@ export const defaultSoulFormData: SoulFormData = {
   httpValidStatus: '200',
   tcpSend: '',
   tcpExpectRegex: '',
+  tcpProtocol: '',
   udpSendHex: '',
   udpExpectContains: '',
   dnsRecordType: 'A',
@@ -273,6 +275,7 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     httpValidStatus: http?.valid_status?.join(', ') || '200',
     tcpSend: tcp?.send || '',
     tcpExpectRegex: tcp?.expect_regex || '',
+    tcpProtocol: tcp?.protocol === 'postgres' || tcp?.protocol === 'mysql' ? tcp.protocol : '',
     udpSendHex: soul.udp?.send_hex || '',
     udpExpectContains: soul.udp?.expect_contains || '',
     dnsRecordType: dns?.record_type || 'A',
@@ -327,9 +330,17 @@ export function buildSoulPayload(
       }
       break
     case 'tcp':
+      // A database handshake replaces send/expect and the server rejects both
+      // together. All keys are always present (undefined clears) so that
+      // mergeSoulEdit cannot layer a stored send/expect over a newly chosen
+      // handshake, or a stored handshake over new send/expect.
       payload.tcp = {
-        send: formData.tcpSend || undefined,
-        expect_regex: formData.tcpExpectRegex || undefined,
+        protocol: formData.tcpProtocol || undefined,
+        send: formData.tcpProtocol ? undefined : formData.tcpSend || undefined,
+        expect_regex: formData.tcpProtocol ? undefined : formData.tcpExpectRegex || undefined,
+        // banner_match has no form field: clear a stored one only when a
+        // handshake is chosen, otherwise leave it alone.
+        ...(formData.tcpProtocol ? { banner_match: undefined } : {}),
       }
       break
     case 'udp':

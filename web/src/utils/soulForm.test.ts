@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	buildSoulPayload,
 	defaultSoulFormData,
+	mergeSoulEdit,
 	nextSoulFormDataForType,
 	soulFormDataFromSoul,
 } from "./soulForm";
@@ -250,3 +251,29 @@ describe("soulForm helpers", () => {
 		expect(buildSoulPayload({ ...invalid, type: "tls", tlsExpiryWarnDays: Number.NaN, tlsExpiryCriticalDays: Number.NaN }, "ops")).toMatchObject({ workspace_id: "ops", tls: { expiry_warn_days: 30, expiry_critical_days: 7 } });
 	});
 });
+
+describe("tcp handshake", () => {
+	const base = { ...defaultSoulFormData, name: "db", type: "tcp" as const, target: "db:5432" };
+
+	it("sends only the protocol when a handshake is chosen", () => {
+		const payload = buildSoulPayload({ ...base, tcpProtocol: "postgres", tcpSend: "x", tcpExpectRegex: "y" });
+		expect(payload.tcp).toEqual({ protocol: "postgres" });
+	});
+
+	it("round-trips the protocol through the edit form", () => {
+		expect(soulFormDataFromSoul({ id: "1", name: "db", type: "tcp", target: "db:3306", tcp: { protocol: "mysql" } } as never).tcpProtocol).toBe("mysql");
+	});
+
+	it("switching a stored handshake to send/expect drops the protocol on edit", () => {
+		const original = { id: "1", name: "db", type: "tcp", target: "db:3306", tcp: { protocol: "mysql" } } as never;
+		const merged = mergeSoulEdit(original, buildSoulPayload({ ...base, tcpSend: "PING\r\n", tcpExpectRegex: "PONG" }));
+		expect(JSON.parse(JSON.stringify(merged.tcp))).toEqual({ send: "PING\r\n", expect_regex: "PONG" });
+	});
+
+	it("switching stored send/expect to a handshake drops them on edit", () => {
+		const original = { id: "1", name: "db", type: "tcp", target: "db:5432", tcp: { send: "x", expect_regex: "y", banner_match: "z" } } as never;
+		const merged = mergeSoulEdit(original, buildSoulPayload({ ...base, tcpProtocol: "postgres" }));
+		expect(JSON.parse(JSON.stringify(merged.tcp))).toEqual({ protocol: "postgres" });
+	});
+});
+

@@ -6130,6 +6130,11 @@ export interface components {
             banner_match?: string;
             send?: string;
             expect_regex?: string;
+            /**
+             * @description Runs a credential-free database handshake instead of send/expect. Cannot be combined with banner_match, send or expect_regex.
+             * @enum {string}
+             */
+            protocol?: "postgres" | "mysql";
         };
         UDPConfig: {
             send_hex?: string;

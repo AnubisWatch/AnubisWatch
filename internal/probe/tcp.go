@@ -41,6 +41,15 @@ func (c *TCPChecker) Validate(soul *core.Soul) error {
 		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
 	}
 
+	if cfg := soul.TCP; cfg != nil && cfg.Protocol != "" {
+		if !validTCPProtocol(cfg.Protocol) {
+			return configError("tcp.protocol", "protocol must be one of: postgres, mysql")
+		}
+		if cfg.Send != "" || cfg.ExpectRegex != "" || cfg.BannerMatch != "" {
+			return configError("tcp.protocol", "protocol cannot be combined with send, expect_regex or banner_match")
+		}
+	}
+
 	return nil
 }
 
@@ -85,6 +94,31 @@ func (c *TCPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 		Duration:   duration,
 		StatusCode: 0,
 		Details:    &core.JudgmentDetails{},
+	}
+
+	// Database handshake (tcp.protocol)
+	if cfg.Protocol != "" {
+		stopDeadline, deadlineErr := bindConnDeadline(ctx, conn, 5*time.Second)
+		if deadlineErr != nil {
+			return failJudgment(soul, fmt.Errorf("TCP I/O deadline failed: %w", deadlineErr)), nil
+		}
+		defer stopDeadline()
+		ok, detail := runTCPProtocol(conn, cfg.Protocol)
+		judgment.Duration = time.Since(start)
+		judgment.Details.Banner = detail
+		judgment.Details.Assertions = append(judgment.Details.Assertions, core.AssertionResult{
+			Type:     "protocol",
+			Expected: cfg.Protocol,
+			Actual:   detail,
+			Passed:   ok,
+		})
+		judgment.Message = detail
+		if ok {
+			judgment.Status = core.SoulAlive
+		} else {
+			judgment.Status = core.SoulDead
+		}
+		return judgment, nil
 	}
 
 	// Banner grab / send-expect
