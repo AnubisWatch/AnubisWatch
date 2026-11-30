@@ -419,6 +419,10 @@ type TCPConfig struct {
 	BannerMatch string `json:"banner_match" yaml:"banner_match"`
 	Send        string `json:"send" yaml:"send"`
 	ExpectRegex string `json:"expect_regex" yaml:"expect_regex"`
+	// Protocol runs a credential-free database handshake instead of
+	// send/expect: "postgres" or "mysql". It cannot be combined with
+	// banner_match, send or expect_regex.
+	Protocol string `json:"protocol,omitempty" yaml:"protocol,omitempty"`
 }
 
 // UDPConfig defines UDP check settings

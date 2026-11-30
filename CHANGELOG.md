@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- TCP souls can run a credential-free PostgreSQL or MySQL handshake
+  (`tcp.protocol: postgres | mysql`, a "Handshake" selector in the dashboard)
+  instead of only checking that the port is open. No credentials are stored and
+  no query is run. Verified against real PostgreSQL 19 and MySQL 8.4
+  containers; see `docs/service-checks.md` for what it proves and its small
+  side effects on a MySQL server.
+
 ### Documentation
 
 - `docs/service-checks.md`: checking Redis (and other one-line services) with the TCP `send`/`expect_regex` fields, with the Redis recipe verified against a real container.
