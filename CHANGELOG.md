@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- `docs/service-checks.md`: checking Redis (and other one-line services) with the TCP `send`/`expect_regex` fields, with the Redis recipe verified against a real container.
+
 ## [0.3.6] - 2026-11-29
 
 ### Added
