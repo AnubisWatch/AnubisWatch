@@ -15,6 +15,7 @@
 | **ARCHITECTURE.md** | System architecture and design | [Root](../ARCHITECTURE.md) |
 | **deployment/binary-and-docker.md** | Supported standalone binary and Docker installation | [docs/deployment/](deployment/binary-and-docker.md) |
 | **deployment/host-agent.md** | `anubis agent`: CPU/memory/disk monitoring of a server | [docs/deployment/](deployment/host-agent.md) |
+| **service-checks.md** | Redis, Memcached and other one-line services with TCP `send`/`expect_regex` | [docs/](service-checks.md) |
 | **deployment/guide.md** | Historical deployment examples (Docker, K8s, systemd) | [docs/deployment/](deployment/guide.md) |
 | **deployment/production-runbook.md** | Production deploy, smoke, and rollback runbook | [docs/deployment/](deployment/production-runbook.md) |
 
