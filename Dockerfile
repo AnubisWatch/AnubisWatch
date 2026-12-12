@@ -46,7 +46,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # pick up whatever musl version Docker Hub is currently serving,
 # which is the kind of drift that turns "I just rebuilt" into
 # "now my Go binary segfaults on startup because musl changed".
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Apply the base image's pending security updates before anything else.
 # alpine:3.24 is pinned for reproducibility (see the note above), but a pinned
