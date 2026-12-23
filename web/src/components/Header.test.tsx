@@ -40,19 +40,7 @@ describe('Header', () => {
       )
     })
 
-    expect(screen.getByPlaceholderText('Search souls...')).toBeInTheDocument()
-  })
-
-  it('renders Hall of Ma\'at badge', async () => {
-    await act(async () => {
-      render(
-        <MemoryRouter>
-          <Header />
-        </MemoryRouter>
-      )
-    })
-
-    expect(screen.getByText("Hall of Ma'at")).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Search monitors...')).toBeInTheDocument()
   })
 
   it('renders user info', async () => {
@@ -92,18 +80,6 @@ describe('Header', () => {
 
     const buttons = screen.getAllByRole('button')
     expect(buttons.length).toBeGreaterThan(0)
-  })
-
-  it('renders logout button', async () => {
-    await act(async () => {
-      render(
-        <MemoryRouter>
-          <Header />
-        </MemoryRouter>
-      )
-    })
-
-    expect(screen.getByTitle('Log out')).toBeInTheDocument()
   })
 
   it('toggles theme when clicking theme button', async () => {

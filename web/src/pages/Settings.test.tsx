@@ -87,7 +87,7 @@ describe("Settings", () => {
 			</MemoryRouter>,
 		);
 
-		await screen.findByText("Pharaoh's Chamber");
+		await screen.findByText("Settings");
 		expect(mockGet).toHaveBeenCalledWith("/config");
 
 		// Security switches used to save to an in-memory map and change nothing.

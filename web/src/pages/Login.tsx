@@ -97,7 +97,7 @@ export function Login() {
 						{branding.title}
 					</h1>
 					<p className="mt-2 text-sm text-[var(--text-secondary)]">
-						Monitor your realm with a calmer, clearer command center.
+						Uptime and performance monitoring
 					</p>
 				</div>
 
@@ -141,7 +141,7 @@ export function Login() {
 									type="email"
 									value={email}
 									onChange={(e) => setEmail(e.target.value)}
-									placeholder="priest@anubis.watch"
+									placeholder="you@example.com"
 									className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] px-11 py-3 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:outline-none focus:border-[var(--border-strong)]"
 									required
 								/>

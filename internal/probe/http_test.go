@@ -137,6 +137,9 @@ func TestHTTPChecker_Judge_StatusMismatch(t *testing.T) {
 	if judgment.Status != core.SoulDead {
 		t.Errorf("Expected status Dead, got %s", judgment.Status)
 	}
+	if want := "HTTP 500, expected 200"; judgment.Message != want {
+		t.Errorf("Message = %q, want %q", judgment.Message, want)
+	}
 }
 
 func TestHTTPChecker_Judge_BodyContains(t *testing.T) {

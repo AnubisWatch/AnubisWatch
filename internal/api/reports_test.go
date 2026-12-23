@@ -137,6 +137,27 @@ func TestSLAReportPerSoulAndWorkspace(t *testing.T) {
 	}
 }
 
+// A failing check stands for its whole hour, so a soul that failed since it was
+// added ten minutes before the end was reported as down for the hour before.
+func TestSLAReportStartsWithTheSoul(t *testing.T) {
+	store := newMockStorage()
+	end := time.Now().UTC().Truncate(time.Hour)
+	created := end.Add(-10 * time.Minute)
+	store.souls["new"] = &core.Soul{ID: "new", Name: "new", WorkspaceID: "default", CreatedAt: created}
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf("new-%d", i)
+		store.judgments[id] = &core.Judgment{ID: id, SoulID: "new", Status: core.SoulDead, Timestamp: created.Add(time.Duration(i) * time.Minute)}
+	}
+	rec := reportGet(reportServer(store, nil), "role-viewer", "/api/v1/reports/sla?"+rangeQuery(end.Add(-24*time.Hour), end))
+	var resp SLAResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Souls) != 1 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if got := resp.Souls[0]; got.Checks != 10 || got.DowntimeSeconds != 600 {
+		t.Fatalf("checks = %d, downtime = %vs; want 10 and 600s", got.Checks, got.DowntimeSeconds)
+	}
+}
+
 func TestSLAReportValidationAndIsolation(t *testing.T) {
 	store, base := reportFixture()
 	s := reportServer(store, nil)

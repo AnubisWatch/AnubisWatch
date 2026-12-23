@@ -35,6 +35,7 @@ import type { Judgment, UptimeRange } from '../api/client'
 import type { LucideIcon } from 'lucide-react'
 import { useCan } from '../utils/permissions'
 import { formatDate, formatInterval, formatTime, useDisplayTimeZone } from '../utils/date'
+import { getStatusColor, getStatusLabel, getStatusText } from '../utils/statusUtils'
 
 interface UptimeData {
   key: string
@@ -130,7 +131,7 @@ export function SoulDetail() {
    await deleteSoul()
    navigate('/souls')
    } catch (err) {
-   alert('Failed to delete soul: ' + (err instanceof Error ? err.message : 'Unknown error'))
+   alert('Failed to delete monitor: ' + (err instanceof Error ? err.message : 'Unknown error'))
    } finally {
    setIsDeleting(false)
    }
@@ -208,12 +209,12 @@ export function SoulDetail() {
     return (
       <div className="text-center py-16">
         <AlertTriangle className="w-12 h-12 text-rose-500 mx-auto mb-4" />
-        <p className="text-gray-400">{soulError || 'Soul not found'}</p>
+        <p className="text-gray-400">{soulError || 'Monitor not found'}</p>
         <button
           onClick={() => navigate('/souls')}
           className="mt-4 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg transition-colors"
         >
-          Back to Souls
+          Back to Monitors
         </button>
       </div>
     )
@@ -227,7 +228,7 @@ export function SoulDetail() {
           onClick={() => navigate('/souls')}
           className="hover:text-amber-400 transition-colors"
         >
-          Souls
+          Monitors
         </button>
         <ChevronRight className="w-4 h-4" />
         <span className="text-gray-300">{soul.name}</span>
@@ -239,17 +240,18 @@ export function SoulDetail() {
           <button
             onClick={() => navigate('/souls')}
             className="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all"
-            aria-label="Back to souls"
+            aria-label="Back to monitors"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-3xl font-bold text-white">{soul.name}</h1>
-              <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
-                soul.enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-800 text-gray-500'
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="text-2xl sm:text-3xl font-bold text-white">{soul.name}</h1>
+              <span className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-800 ${
+                soul.enabled ? getStatusText(soul.status) : 'text-gray-500'
               }`}>
-                {soul.enabled ? 'Active' : 'Disabled'}
+                <span className={`w-2 h-2 rounded-full ${soul.enabled ? getStatusColor(soul.status) : 'bg-gray-500'}`} />
+                {soul.enabled ? getStatusLabel(soul.status) : 'Paused'}
               </span>
               <FlappingBadge flapping={soul.flapping} />
             </div>
@@ -306,14 +308,14 @@ export function SoulDetail() {
             className="flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl transition-all shadow-lg shadow-amber-600/20"
           >
             {isChecking ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            Test Now
+            Check Now
           </button>
           <button
             onClick={handleDelete}
             hidden={!can('souls:write')}
             disabled={isDeleting}
             className="p-2.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-xl transition-all disabled:opacity-50"
-            aria-label="Delete soul"
+            aria-label="Delete monitor"
           >
             {isDeleting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trash2 className="w-5 h-5" />}
           </button>
@@ -331,9 +333,7 @@ export function SoulDetail() {
           value={stats.uptime24h === null ? '—' : `${stats.uptime24h}%`}
           subValue={stats.uptime24h === null ? 'No checks yet' : stats.uptime24h >= 99.9 ? 'Excellent' : stats.uptime24h >= 99 ? 'Good' : 'Needs Attention'}
           icon={Activity}
-          gradient="from-emerald-500/20 to-emerald-600/10"
-          iconColor="text-emerald-400"
-          borderColor="border-emerald-500/20"
+          {...uptimeCardColors(stats.uptime24h)}
         />
         <StatCard
           label="Avg Response"
@@ -366,7 +366,7 @@ export function SoulDetail() {
 
       {/* Tabs */}
       <div className="border-b border-gray-700/50">
-        <nav className="flex gap-6" role="tablist" aria-label="Soul detail sections">
+        <nav className="flex gap-6" role="tablist" aria-label="Monitor detail sections">
           {TABS.map((tab) => (
             <button
               key={tab}
@@ -412,12 +412,12 @@ export function SoulDetail() {
               </div>
             </div>
 
-            {/* Recent Judgments summary */}
+            {/* Recent Checks summary */}
             <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl overflow-hidden">
               <div className="p-5 border-b border-gray-700/50 flex items-center justify-between">
                 <h3 className="text-lg font-semibold text-white flex items-center gap-2">
                   <Clock className="w-5 h-5 text-amber-400" />
-                  Recent Judgments
+                  Recent Checks
                 </h3>
                 <button
                   onClick={() => setActiveTab('history')}
@@ -432,7 +432,7 @@ export function SoulDetail() {
                 error={judgmentsError}
                 getStatusIcon={getStatusIcon}
                 getStatusTextColor={getStatusTextColor}
-                emptyHint={`Click "Test Now" to run the first check`}
+                emptyHint={`Click "Check Now" to run the first check`}
               />
             </div>
           </div>
@@ -469,7 +469,7 @@ export function SoulDetail() {
               </h3>
               <div className="space-y-3 text-sm">
                 <div className="flex items-center justify-between">
-                  <span className="text-gray-400">Soul ID</span>
+                  <span className="text-gray-400">Monitor ID</span>
                   <span className="text-gray-300 font-mono text-xs">{soul.id}</span>
                 </div>
                 <div className="flex items-center justify-between">
@@ -562,7 +562,7 @@ export function SoulDetail() {
                   <div className="text-center">
                     <Activity className="w-12 h-12 text-gray-600 mx-auto mb-3" />
                     <p className="text-gray-400">No data available yet</p>
-                    <p className="text-sm text-gray-500 mt-1">Judgments will appear here after checks run</p>
+                    <p className="text-sm text-gray-500 mt-1">Results appear here after checks run</p>
                   </div>
                 </div>
               )}
@@ -597,13 +597,13 @@ export function SoulDetail() {
             <div className="p-5 border-b border-gray-700/50 flex items-center justify-between">
               <h3 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Clock className="w-5 h-5 text-amber-400" />
-                Judgment History
+                Check History
               </h3>
               <button
                 onClick={() => navigate('/judgments')}
                 className="text-sm text-amber-400 hover:text-amber-300 transition-colors"
               >
-                Global Judgments
+                All Monitors' Checks
               </button>
             </div>
             <JudgmentsList
@@ -612,7 +612,7 @@ export function SoulDetail() {
               error={judgmentsError}
               getStatusIcon={getStatusIcon}
               getStatusTextColor={getStatusTextColor}
-              emptyHint={`Click "Test Now" to run the first check`}
+              emptyHint={`Click "Check Now" to run the first check`}
             />
           </div>
         </div>
@@ -680,8 +680,8 @@ export function SoulDetail() {
                     </p>
                     <p className="text-sm text-gray-400">
                       {soul.enabled
-                        ? 'Temporarily stop checks for this soul'
-                        : 'Resume checks for this soul'}
+                        ? 'Temporarily stop checks for this monitor'
+                        : 'Resume checks for this monitor'}
                     </p>
                   </div>
                   <button
@@ -695,8 +695,8 @@ export function SoulDetail() {
                 </div>
                 <div className="flex items-center justify-between p-3 bg-gray-900/50 rounded-xl">
                   <div>
-                    <p className="text-white font-medium">Delete Soul</p>
-                    <p className="text-sm text-gray-400">Permanently remove this soul and all its data</p>
+                    <p className="text-white font-medium">Delete Monitor</p>
+                    <p className="text-sm text-gray-400">Permanently remove this monitor and all its data</p>
                   </div>
                   <button
                     onClick={handleDelete}
@@ -721,7 +721,7 @@ export function SoulDetail() {
               </h3>
               <div className="space-y-3 text-sm">
                 <div className="flex items-center justify-between">
-                  <span className="text-gray-400">Soul ID</span>
+                  <span className="text-gray-400">Monitor ID</span>
                   <span className="text-gray-300 font-mono text-xs">{soul.id}</span>
                 </div>
                 <div className="flex items-center justify-between">
@@ -750,8 +750,8 @@ export function SoulDetail() {
 
       <ConfirmDialog
         open={showDeleteDialog}
-        title="Delete Soul"
-        message={<>Are you sure you want to delete <strong className="text-[var(--text-primary)]">{soul?.name || 'this soul'}</strong>? This action cannot be undone. All associated judgments and alert history will be permanently removed.</>}
+        title="Delete Monitor"
+        message={<>Are you sure you want to delete <strong className="text-[var(--text-primary)]">{soul?.name || 'this monitor'}</strong>? This action cannot be undone. All its check results and alert history will be permanently removed.</>}
         confirmLabel="Delete"
         onConfirm={handleConfirmDelete}
         onCancel={() => setShowDeleteDialog(false)}
@@ -819,6 +819,20 @@ function bucketLabel(start: string, range: UptimeRange): string {
   }
 }
 
+/** Colours by uptime, so 0% does not look healthy. */
+function uptimeTone(value: number | null): { text: string; bar: string } {
+  if (value === null) return { text: 'text-gray-400', bar: 'bg-gray-500' }
+  if (value >= 99) return { text: 'text-emerald-400', bar: 'bg-emerald-500' }
+  if (value >= 95) return { text: 'text-amber-400', bar: 'bg-amber-500' }
+  return { text: 'text-rose-400', bar: 'bg-rose-500' }
+}
+
+function uptimeCardColors(value: number | null): Pick<StatCardProps, 'gradient' | 'iconColor' | 'borderColor'> {
+  if (value === null || value >= 99) return { gradient: 'from-emerald-500/20 to-emerald-600/10', iconColor: 'text-emerald-400', borderColor: 'border-emerald-500/20' }
+  if (value >= 95) return { gradient: 'from-amber-500/20 to-amber-600/10', iconColor: 'text-amber-400', borderColor: 'border-amber-500/20' }
+  return { gradient: 'from-rose-500/20 to-rose-600/10', iconColor: 'text-rose-400', borderColor: 'border-rose-500/20' }
+}
+
 function AvailabilityBar({ label, value }: { label: string; value: number | null }) {
   return (
     <div>
@@ -826,11 +840,11 @@ function AvailabilityBar({ label, value }: { label: string; value: number | null
         <span className="text-gray-400">{label}</span>
         {value === null
           ? <span className="text-gray-500">No checks</span>
-          : <span className="text-emerald-400 font-semibold">{value}%</span>}
+          : <span className={`${uptimeTone(value).text} font-semibold`}>{value}%</span>}
       </div>
       <div className="h-2 bg-gray-700 rounded-full overflow-hidden">
         <div
-          className="h-full bg-gradient-to-r from-emerald-500 to-emerald-400 rounded-full"
+          className={`h-full rounded-full ${uptimeTone(value).bar}`}
           style={{ width: `${Math.min(value ?? 0, 100)}%` }}
         />
       </div>
@@ -880,7 +894,7 @@ function JudgmentsList({ judgments, loading, error, getStatusIcon, getStatusText
     return (
       <div className="text-center py-8">
         <Activity className="w-12 h-12 text-gray-600 mx-auto mb-3" />
-        <p className="text-gray-400">No judgments yet</p>
+        <p className="text-gray-400">No checks yet</p>
         <p className="text-sm text-gray-500 mt-1">{emptyHint}</p>
       </div>
     )
@@ -905,12 +919,14 @@ function JudgmentsList({ judgments, loading, error, getStatusIcon, getStatusText
                 {judgment.status}
               </p>
               {judgment.error && (
-                <p className="text-sm text-rose-400">{judgment.error}</p>
+                <p className={`text-sm ${judgment.status === 'failed' ? 'text-rose-400' : 'text-gray-400'}`}>{judgment.error}</p>
               )}
-              <p className="text-sm text-gray-500 flex items-center gap-2">
-                <MapPin className="w-3 h-3" />
-                {judgment.region || 'unknown'}
-              </p>
+              {judgment.region && (
+                <p className="text-sm text-gray-500 flex items-center gap-2">
+                  <MapPin className="w-3 h-3" />
+                  {judgment.region}
+                </p>
+              )}
             </div>
           </div>
           <div className="text-right">

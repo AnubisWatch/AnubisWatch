@@ -20,14 +20,14 @@ describe('ConfirmDialog', () => {
     render(
       <ConfirmDialog
         open={true}
-        title="Delete Soul"
+        title="Delete Monitor"
         message="This will permanently remove the soul."
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
       />,
     )
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText('Delete Soul')).toBeInTheDocument()
+    expect(screen.getByText('Delete Monitor')).toBeInTheDocument()
     expect(screen.getByText('This will permanently remove the soul.')).toBeInTheDocument()
   })
 

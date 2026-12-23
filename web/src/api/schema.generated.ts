@@ -4002,6 +4002,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check activity of the workspace
+         * @description Checks of all souls in equal buckets over the requested range: 5-minute buckets for 1h, hourly for 24h, calendar days for 7d, 30d, 90d and 1y. uptime_percent is null for a bucket with no checks.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Period the series covers. */
+                    range?: "1h" | "24h" | "7d" | "30d" | "90d" | "1y";
+                    /** @description Caller's offset from UTC in minutes (east positive), used to align buckets. Defaults to 0. */
+                    tz_offset_minutes?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Activity series */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UptimeSeries"];
+                    };
+                };
+                /** @description Invalid range or tz_offset_minutes */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stats/overview": {
         parameters: {
             query?: never;
@@ -6354,13 +6405,14 @@ export interface components {
         SoulUptime: {
             soul_id: string;
             windows: components["schemas"]["UptimeWindows"];
-            series: {
-                /** @enum {string} */
-                range: "1h" | "24h" | "7d" | "30d" | "90d" | "1y";
-                step_seconds: number;
-                /** @description Equal buckets, oldest first. */
-                points: components["schemas"]["UptimePoint"][];
-            };
+            series: components["schemas"]["UptimeSeries"];
+        };
+        UptimeSeries: {
+            /** @enum {string} */
+            range: "1h" | "24h" | "7d" | "30d" | "90d" | "1y";
+            step_seconds: number;
+            /** @description Equal buckets, oldest first. */
+            points: components["schemas"]["UptimePoint"][];
         };
         /** @description The fixed trailing periods, keyed by "24h", "7d" and "30d". */
         UptimeWindows: {
@@ -6501,7 +6553,7 @@ export interface components {
         };
         AlertCondition: {
             /** @enum {string} */
-            type: "consecutive_failures" | "threshold" | "percentage" | "anomaly" | "compound" | "status_change" | "status_for" | "failure_rate";
+            type: "consecutive_failures" | "threshold" | "percentage" | "anomaly" | "compound" | "status_change" | "status_for" | "failure_rate" | "degraded" | "recovery";
             threshold?: number;
             /** @description For threshold: latency, latency_ms, duration, status_code or tls_expiry_days. For anomaly: the same without tls_expiry_days. */
             metric?: string;

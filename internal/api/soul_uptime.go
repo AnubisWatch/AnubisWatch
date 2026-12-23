@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
@@ -103,15 +104,10 @@ func (s *RESTServer) handleSoulUptime(ctx *Context) error {
 		return ctx.Error(http.StatusForbidden, "access denied: soul belongs to another workspace")
 	}
 
-	offsetMinutes := 0
-	if raw := ctx.Request.URL.Query().Get("tz_offset_minutes"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < -14*60 || n > 14*60 {
-			return ctx.Error(http.StatusBadRequest, "tz_offset_minutes must be an integer between -840 and 840")
-		}
-		offsetMinutes = n
+	zone, err := callerZone(ctx)
+	if err != nil {
+		return ctx.Error(http.StatusBadRequest, err.Error())
 	}
-	zone := time.FixedZone("", offsetMinutes*60)
 
 	rangeName := ctx.Request.URL.Query().Get("range")
 	if rangeName == "" {
@@ -163,6 +159,67 @@ func (s *RESTServer) handleSoulUptime(ctx *Context) error {
 		}
 	}
 	return ctx.JSON(http.StatusOK, summary)
+}
+
+// callerZone reads tz_offset_minutes, the caller's offset east of UTC.
+func callerZone(ctx *Context) (*time.Location, error) {
+	raw := ctx.Request.URL.Query().Get("tz_offset_minutes")
+	if raw == "" {
+		return time.UTC, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < -14*60 || n > 14*60 {
+		return nil, errors.New("tz_offset_minutes must be an integer between -840 and 840")
+	}
+	return time.FixedZone("", n*60), nil
+}
+
+// handleStatsActivity returns the checks of all the workspace's souls as one
+// series of equal buckets (range as for handleSoulUptime, default 24h). The
+// dashboard's chart was built from GET /judgments, which holds the newest 100
+// checks of each soul: about 100 minutes for one checked every minute.
+func (s *RESTServer) handleStatsActivity(ctx *Context) error {
+	zone, err := callerZone(ctx)
+	if err != nil {
+		return ctx.Error(http.StatusBadRequest, err.Error())
+	}
+	rangeName := ctx.Request.URL.Query().Get("range")
+	if rangeName == "" {
+		rangeName = "24h"
+	}
+	first, step, buckets, ok := uptimeSeriesLayout(rangeName, time.Now(), zone)
+	if !ok {
+		return ctx.Error(http.StatusBadRequest, "range must be one of 1h, 24h, 7d, 30d, 90d, 1y")
+	}
+	ranges := make([]core.TimeRange, buckets)
+	for i := range ranges {
+		start := first.Add(time.Duration(i) * step)
+		ranges[i] = core.TimeRange{Start: start, End: start.Add(step)}
+	}
+	souls, err := s.store.ListSoulsNoCtx(contextWorkspace(ctx), 0, 1000)
+	if err != nil {
+		return s.internalError(ctx, err, "failed to list souls")
+	}
+	totals := make([]uptimeTally, buckets)
+	for _, soul := range souls {
+		if soul == nil {
+			continue
+		}
+		tallies, err := s.tallyChecks(soul.ID, ranges)
+		if err != nil {
+			return s.internalError(ctx, err, "failed to load judgments")
+		}
+		for i, t := range tallies {
+			totals[i].checks += t.checks
+			totals[i].up += t.up
+			totals[i].latencySumMs += t.latencySumMs
+		}
+	}
+	series := UptimeSeries{Range: rangeName, StepSeconds: int(step / time.Second), Points: make([]UptimePoint, buckets)}
+	for i, t := range totals {
+		series.Points[i] = UptimePoint{Start: ranges[i].Start, UptimeWindow: t.window()}
+	}
+	return ctx.JSON(http.StatusOK, series)
 }
 
 // checkTallier is implemented by storage that can count checks from its

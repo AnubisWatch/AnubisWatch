@@ -14,9 +14,9 @@ export function NotFound() {
           </div>
         </div>
 
-        <h1 className="text-3xl font-cinzel font-bold text-white mb-3">Lost in the Duat</h1>
+        <h1 className="text-3xl font-cinzel font-bold text-white mb-3">Page not found</h1>
         <p className="text-gray-400 mb-8 font-cormorant italic">
-          The page you seek has drifted into the realm of shadows. Even Thoth cannot find what is lost.
+          This page does not exist or has moved.
         </p>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4">

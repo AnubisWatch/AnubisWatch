@@ -140,14 +140,14 @@ describe("SoulDetail", () => {
 		mockUseSoul.mockReturnValueOnce({
 			soul: null,
 			loading: false,
-			error: "Soul not found",
+			error: "Monitor not found",
 			refetch: mockRefetchSoul,
 			updateSoul: mockUpdateSoul,
 			deleteSoul: mockDeleteSoul,
 			forceCheck: mockForceCheck,
 		});
 		renderDetail();
-		expect(screen.getByText("Soul not found")).toBeInTheDocument();
+		expect(screen.getByText("Monitor not found")).toBeInTheDocument();
 	});
 
 	it("copies target, toggles enabled state, and navigates to edit/history tabs", async () => {
@@ -186,7 +186,7 @@ describe("SoulDetail", () => {
 	it("runs a force check, refreshes data, and deletes after confirmation", async () => {
 		renderDetail();
 
-		fireEvent.click(screen.getByRole("button", { name: /test now/i }));
+		fireEvent.click(screen.getByRole("button", { name: /check now/i }));
 		await waitFor(() => {
 			expect(mockForceCheck).toHaveBeenCalled();
 		});
@@ -199,7 +199,7 @@ describe("SoulDetail", () => {
 			screen.getByText(/Check passed! Latency: 88ms/i),
 		).toBeInTheDocument();
 
-		fireEvent.click(screen.getByLabelText("Delete soul"));
+		fireEvent.click(screen.getByLabelText("Delete monitor"));
 		// Confirm dialog should now be open — click the confirm button
 		await screen.findByRole("dialog");
 		fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
@@ -213,14 +213,14 @@ describe("SoulDetail", () => {
 		mockForceCheck.mockRejectedValueOnce(new Error("network down"));
 		renderDetail();
 
-		fireEvent.click(screen.getByRole("button", { name: /test now/i }));
+		fireEvent.click(screen.getByRole("button", { name: /check now/i }));
 		await waitFor(() => {
 			expect(
 				screen.getByText(/Check failed: network down/i),
 			).toBeInTheDocument();
 		});
 
-		fireEvent.click(screen.getByLabelText("Delete soul"));
+		fireEvent.click(screen.getByLabelText("Delete monitor"));
 		// Dialog opens — click Cancel to verify cancellation
 		await screen.findByRole("dialog");
 		fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
@@ -241,9 +241,9 @@ describe("SoulDetail", () => {
 
 		mockUseSoulJudgments.mockReturnValueOnce({ data: [], loading: false, error: null, refetch: mockRefetchJudgments });
 		renderDetail();
-		expect(screen.getByText("No judgments yet")).toBeInTheDocument();
-		// Per render: the 24h uptime card and the failures card.
-		expect(screen.getAllByText("No checks yet")).toHaveLength(6);
+		// Per render: the 24h uptime card and the failures card. The last one
+		// also has the empty list of recent checks.
+		expect(screen.getAllByText("No checks yet")).toHaveLength(7);
 	});
 
 	it("renders performance data, changes range, and navigates from secondary controls", () => {
@@ -253,10 +253,10 @@ describe("SoulDetail", () => {
 			loading: false, error: null, refetch: mockRefetchJudgments,
 		});
 		renderDetail();
-		fireEvent.click(screen.getByRole("button", { name: "Souls" }));
-		fireEvent.click(screen.getByLabelText("Back to souls"));
+		fireEvent.click(screen.getByRole("button", { name: "Monitors" }));
+		fireEvent.click(screen.getByLabelText("Back to monitors"));
 		fireEvent.click(screen.getByRole("button", { name: "View All" }));
-		fireEvent.click(screen.getByRole("button", { name: "Global Judgments" }));
+		fireEvent.click(screen.getByRole("button", { name: "All Monitors' Checks" }));
 		expect(mockNavigate).toHaveBeenCalledWith("/judgments");
 		fireEvent.click(screen.getByRole("tab", { name: /performance/i }));
 		fireEvent.change(screen.getByDisplayValue("Last 24 Hours"), { target: { value: "7d" } });
@@ -304,7 +304,7 @@ describe("SoulDetail", () => {
 	])("handles non-passing force-check results %#", async (result, expected) => {
 		mockForceCheck.mockResolvedValueOnce(result);
 		renderDetail();
-		fireEvent.click(screen.getByRole("button", { name: /test now/i }));
+		fireEvent.click(screen.getByRole("button", { name: /check now/i }));
 		expect(await screen.findByText(expected)).toBeInTheDocument();
 	});
 
@@ -313,19 +313,19 @@ describe("SoulDetail", () => {
 		mockForceCheck.mockRejectedValueOnce("offline");
 		mockDeleteSoul.mockRejectedValueOnce("delete failed");
 		renderDetail();
-		fireEvent.click(screen.getByRole("button", { name: /test now/i }));
+		fireEvent.click(screen.getByRole("button", { name: /check now/i }));
 		expect(await screen.findByText("Check failed: Unknown error")).toBeInTheDocument();
-		fireEvent.click(screen.getByLabelText("Delete soul"));
+		fireEvent.click(screen.getByLabelText("Delete monitor"));
 		await screen.findByRole("dialog");
 		fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
-		await waitFor(() => expect(globalThis.alert).toHaveBeenCalledWith("Failed to delete soul: Unknown error"));
+		await waitFor(() => expect(globalThis.alert).toHaveBeenCalledWith("Failed to delete monitor: Unknown error"));
 	});
 
 	it("uses not-found fallback navigation when no error message exists", () => {
 		mockUseSoul.mockReturnValue({ soul: null, loading: false, error: null, refetch: mockRefetchSoul, updateSoul: mockUpdateSoul, deleteSoul: mockDeleteSoul, forceCheck: mockForceCheck });
 		renderDetail();
-		expect(screen.getByText("Soul not found")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Back to Souls" }));
+		expect(screen.getByText("Monitor not found")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Back to Monitors" }));
 		expect(mockNavigate).toHaveBeenCalledWith("/souls");
 	});
 
@@ -403,5 +403,18 @@ describe("SoulDetail", () => {
 		// Only every fourth of 30 bars is labelled, as month/day.
 		const labels = screen.getAllByText(/^\d{1,2}\/\d{1,2}$/);
 		expect(labels).toHaveLength(8);
+	});
+
+	it("shows the monitor's real status and does not colour 0% as healthy", () => {
+		mockUseSoulUptime.mockReturnValue({ ...uptimeFixture(noChecks, noChecks, noChecks, noChecks), data: {
+			windows: { "24h": { checks: 10, up: 0, failures: 10, uptime_percent: 0, avg_latency_ms: 1 } }, series: { points: [] } } });
+		mockUseSoul.mockReturnValue({
+			soul: { ...soul, enabled: true, status: "unhealthy" },
+			loading: false, error: null, refetch: mockRefetchSoul, updateSoul: mockUpdateSoul, deleteSoul: mockDeleteSoul, forceCheck: mockForceCheck,
+		});
+		renderDetail();
+		expect(screen.getByText("Down")).toHaveClass("text-rose-400");
+		expect(screen.queryByText("Active")).not.toBeInTheDocument();
+		expect(screen.getAllByText("0%").some((el) => el.classList.contains("text-rose-400"))).toBe(true);
 	});
 });

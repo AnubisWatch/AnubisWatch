@@ -7,12 +7,12 @@ describe('NotFound', () => {
   it('renders 404 page with Egyptian theme', () => {
     render(<MemoryRouter><NotFound /></MemoryRouter>)
     expect(screen.getByText('404')).toBeInTheDocument()
-    expect(screen.getByText('Lost in the Duat')).toBeInTheDocument()
+    expect(screen.getByText('Page not found')).toBeInTheDocument()
   })
 
-  it('shows thematic message about Thoth', () => {
+  it('says what happened in plain words', () => {
     render(<MemoryRouter><NotFound /></MemoryRouter>)
-    expect(screen.getByText(/Thoth cannot find/i)).toBeInTheDocument()
+    expect(screen.getByText(/does not exist or has moved/i)).toBeInTheDocument()
   })
 
   it('renders return home link', () => {

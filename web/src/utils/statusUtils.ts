@@ -7,7 +7,7 @@ export type ClusterStatus = 'healthy' | 'unhealthy' | 'offline'
 export const statusColors: Record<DisplayStatus, { bg: string; text: string; label: string }> = {
   healthy: { bg: 'bg-emerald-500', text: 'text-emerald-400', label: 'Healthy' },
   up: { bg: 'bg-emerald-500', text: 'text-emerald-400', label: 'Up' },
-  unhealthy: { bg: 'bg-rose-500', text: 'text-rose-400', label: 'Unhealthy' },
+  unhealthy: { bg: 'bg-rose-500', text: 'text-rose-400', label: 'Down' },
   down: { bg: 'bg-rose-500', text: 'text-rose-400', label: 'Down' },
   checking: { bg: 'bg-amber-400 animate-pulse', text: 'text-amber-400', label: 'Checking' },
   check_failed: { bg: 'bg-rose-500', text: 'text-rose-400', label: 'Check failed' },

@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+### Changed
+
+- The dashboard names its pages plainly: Overview, Monitors, Checks, Alerts,
+  Incidents, Maintenance, Reports, Journeys, Dashboards, Cluster, Status Pages,
+  Settings. The Egyptian names stay beside them as decoration. Addresses, the
+  API, the CLI and configuration files are unchanged.
+- A new installation shows three steps: add a monitor, add a notification
+  channel, choose when to be alerted.
+- The overview lists monitors with problems first.
+- The alert rule form asks only for what the chosen condition needs, in its own
+  unit. A new rule starts as "Monitor is down, 2 checks in a row".
+- Incidents show the cause, the rule's name and how long they lasted, link to
+  the monitor, and update by themselves.
+- The Cluster page shows the commands that set up a cluster. Clustering remains
+  experimental.
+- A failed HTTP check says "HTTP 503, expected 200" instead of
+  "status_code: expected [200]".
+- Tables and forms fit phones, and the light theme is readable throughout.
+
+### Added
+
+- `GET /api/v1/stats/activity`: checks, failures and response time per hour for
+  the whole workspace. The overview's charts use it and cover 24 hours; they
+  covered only the most recent results.
+
+### Fixed
+
+- Switching a rule on or off, or editing it, in the dashboard replaced any
+  condition the form cannot show (such as a status change or recovery) with
+  "response slower than 0 ms", which alerted on every check. Such conditions are
+  now shown and kept. Check rules you switched or edited in the dashboard that
+  were created through the API or configuration.
+- Certificate rules created in the dashboard started from a threshold of 5000
+  days.
+- SLA reports counted time before a monitor was added as downtime when its
+  first checks failed.
+- A monitor's page showed "Active" while it was down, and 0% uptime in green.
+- The Checks page offered 7 and 30 days, but only ever had the last 24 hours.
+
 ## [0.4.1] - 2026-12-23
 
 ### Fixed

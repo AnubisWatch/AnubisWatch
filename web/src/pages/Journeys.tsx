@@ -27,6 +27,7 @@ import { fetchAllArrayPages } from '../api/pagination'
 import { useCan } from '../utils/permissions'
 import { formatDateTime, formatTime, useDisplayTimeZone } from '../utils/date'
 import { describeApiError } from '../utils/quota'
+import { PageHeader } from '../components/PageHeader'
 
 // What the form sends: the journey minus server-assigned fields, with the
 // edited steps (stored step fields kept, see stepBase) and the list
@@ -132,8 +133,8 @@ function JourneyRunModal({ journeyId, journeyName, onClose }: JourneyRunModalPro
       <div className="bg-gray-900 border border-gray-700 rounded-2xl w-full max-w-3xl max-h-[80vh] overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="p-6 border-b border-gray-700 flex items-center justify-between">
           <div>
-            <h2 className="text-xl font-semibold text-white">Voyage History: {journeyName}</h2>
-            <p className="text-sm text-gray-400 mt-1">Recent executions of this sacred voyage</p>
+            <h2 className="text-xl font-semibold text-white">Run History: {journeyName}</h2>
+            <p className="text-sm text-gray-400 mt-1">Recent runs of this journey</p>
           </div>
           <button onClick={onClose} className="p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg">
             <X className="w-5 h-5" />
@@ -156,7 +157,7 @@ function JourneyRunModal({ journeyId, journeyName, onClose }: JourneyRunModalPro
           ) : runs.length === 0 ? (
             <div className="text-center py-12">
               <Clock className="w-12 h-12 text-gray-600 mx-auto mb-4" />
-              <p className="text-gray-400">No voyages have been charted yet</p>
+              <p className="text-gray-400">This journey has not run yet</p>
             </div>
           ) : (
             <div className="space-y-4">
@@ -499,12 +500,7 @@ export function Journeys() {
   return (<>
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Voyages</h1>
-          <p className="text-gray-400 mt-1 font-cormorant italic">Multi-step sacred monitoring journeys</p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader title="Journeys" lore="Voyages" description="Checks with several steps, such as signing in and placing an order.">
           <button
             onClick={handleRefresh}
             className="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all"
@@ -520,8 +516,7 @@ export function Journeys() {
             <Plus className="w-4 h-4" />
             Create Journey
           </button>
-        </div>
-      </div>
+      </PageHeader>
 
       {loading ? (
         <div className="flex items-center justify-center py-32" role="status" aria-label="Loading journeys">
@@ -530,11 +525,11 @@ export function Journeys() {
       ) : (
         <>
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-400 text-sm font-medium">Total Voyages</p>
+              <p className="text-gray-400 text-sm font-medium">Journeys</p>
               <p className="text-2xl font-bold text-white mt-1">{stats.total}</p>
             </div>
             <div className="w-10 h-10 bg-gray-800 rounded-xl flex items-center justify-center">
@@ -558,7 +553,7 @@ export function Journeys() {
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-400 text-sm font-medium">Pathogens</p>
+              <p className="text-gray-400 text-sm font-medium">Failing</p>
               <p className="text-2xl font-bold text-rose-400 mt-1">{stats.issues}</p>
             </div>
             <div className="w-10 h-10 bg-rose-500/10 rounded-xl flex items-center justify-center">
@@ -806,31 +801,31 @@ export function Journeys() {
         /* Empty State */
         <div className="text-center py-16">
           <Route className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-          <h3 className="text-xl font-semibold text-white mb-2">No sacred voyages charted</h3>
+          <h3 className="text-xl font-semibold text-white mb-2">No journeys yet</h3>
           <p className="text-gray-400 mb-6 max-w-md mx-auto font-cormorant italic">
-            Embark on your first voyage to traverse the digital dunes
+            A journey checks several steps in a row, such as signing in and placing an order
           </p>
           <button
             onClick={handleOpenCreateModal}
             hidden={!can('souls:write')}
             className="px-6 py-3 bg-amber-600 hover:bg-amber-500 text-white rounded-xl transition-colors"
           >
-            Chart First Voyage
+            Create First Journey
           </button>
         </div>
       ) : !error && filteredJourneys.length === 0 ? (
         /* Filtered Empty State */
         <div className="text-center py-16">
           <Route className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-          <h3 className="text-xl font-semibold text-white mb-2">No voyages match your sacred filters</h3>
+          <h3 className="text-xl font-semibold text-white mb-2">No journeys match your filters</h3>
           <p className="text-gray-400 mb-6 max-w-md mx-auto">
-            Adjust your search or ritual to find what you seek
+            Try adjusting your search or filters
           </p>
           <button
             onClick={() => { setSearch(''); setFilter('all') }}
             className="px-6 py-3 bg-amber-600 hover:bg-amber-500 text-white rounded-xl transition-colors"
           >
-            Clear Sacred Filters
+            Clear Filters
           </button>
         </div>
       ) : null}

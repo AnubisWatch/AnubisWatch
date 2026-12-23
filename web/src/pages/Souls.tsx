@@ -33,10 +33,11 @@ import { FlappingBadge } from '../components/SoulReliabilityFields'
 import { quotaErrorMessage } from '../utils/quota'
 import { useCan } from '../utils/permissions'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
+import { PageHeader } from '../components/PageHeader'
 
 type SoulDisplayStatus = 'healthy' | 'unhealthy' | 'degraded' | 'maintenance' | 'unknown' | 'checking' | 'check_failed'
 
-// Extended Soul type with UI-specific properties
+// Extended Monitor type with UI-specific properties
 interface SoulWithStatus extends Soul {
   status?: 'healthy' | 'unhealthy' | 'degraded' | 'maintenance' | 'unknown'
   last_check?: string
@@ -68,7 +69,8 @@ export function Souls() {
   const [filter, setFilter] = useState('all')
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list')
   const [refreshing, setRefreshing] = useState(false)
-  const [showModal, setShowModal] = useState(false)
+  // Links elsewhere open the form with ?new=1.
+  const [showModal, setShowModal] = useState(() => searchParams.get('new') === '1')
   const [loading, setLoading] = useState(false)
   const createGeneration = useRef(0)
 
@@ -139,7 +141,7 @@ export function Souls() {
       if (quotaMessage) {
         setFormErrors({ submit: quotaMessage })
       } else {
-        alert('Failed to create soul: ' + (err instanceof Error ? err.message : 'Unknown error'))
+        alert('Failed to create monitor: ' + (err instanceof Error ? err.message : 'Unknown error'))
       }
     } finally {
       if (generation === createGeneration.current) setLoading(false)
@@ -157,7 +159,7 @@ export function Souls() {
     try {
       await deleteSoul(id)
     } catch (err) {
-      alert('Failed to delete soul: ' + (err instanceof Error ? err.message : 'Unknown error'))
+      alert('Failed to delete monitor: ' + (err instanceof Error ? err.message : 'Unknown error'))
     }
   }
 
@@ -165,7 +167,7 @@ export function Souls() {
     try {
       await updateSoul(soul.id, { enabled: !soul.enabled })
     } catch (err) {
-      alert('Failed to update soul: ' + (err instanceof Error ? err.message : 'Unknown error'))
+      alert('Failed to update monitor: ' + (err instanceof Error ? err.message : 'Unknown error'))
     }
   }
 
@@ -191,8 +193,7 @@ export function Souls() {
     total: souls.length,
     active: souls.filter(s => s.enabled && s.status === 'healthy').length,
     disabled: souls.filter(s => !s.enabled).length,
-    issues: souls.filter(s => s.status === 'unhealthy' || s.status === 'degraded').length,
-    types: new Set(souls.map(s => s.type)).size
+    issues: souls.filter(s => s.enabled && (s.status === 'unhealthy' || s.status === 'degraded')).length,
   }), [souls])
 
   const getDisplayStatus = (soul: SoulWithStatus): SoulDisplayStatus => {
@@ -205,16 +206,11 @@ export function Souls() {
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Essence</h1>
-          <p className="text-gray-400 mt-1 font-cormorant italic">The souls that dwell in your realm</p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader title="Monitors" lore="Essence" description="Everything AnubisWatch checks, and how it is doing now.">
           <button
             onClick={handleRefresh}
             className={`p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all ${refreshing ? 'animate-spin' : ''}`}
-            aria-label="Refresh souls"
+            aria-label="Refresh monitors"
           >
             <RefreshCw className="w-5 h-5" />
           </button>
@@ -224,10 +220,9 @@ export function Souls() {
             className="flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl transition-all font-medium shadow-lg shadow-amber-600/20"
           >
             <Plus className="w-4 h-4" />
-            Add Soul
+            Add Monitor
           </button>
-        </div>
-      </div>
+      </PageHeader>
 
       {/* Stats Grid */}
       <SoulStatsCards stats={stats} />
@@ -244,11 +239,11 @@ export function Souls() {
 
       {/* Content */}
       {viewMode === 'list' ? (
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-hidden">
+        <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-x-auto">
           <table className="w-full">
             <thead className="bg-gray-800/50">
               <tr>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Soul</th>
+                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Monitor</th>
                 <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Status</th>
                 <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Type</th>
                 <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Target</th>
@@ -270,7 +265,7 @@ export function Souls() {
                           <TypeIcon className={`w-5 h-5 ${soul.enabled ? typeInfo.color : 'text-gray-500'}`} />
                         </div>
                         <div>
-                          <p className="font-semibold text-white">{soul.name}</p>
+                          <Link to={`/souls/${soul.id}`} className="font-semibold text-white whitespace-nowrap hover:text-amber-400 transition-colors">{soul.name}</Link>
                           <div className="flex gap-1.5 mt-1.5">
                             {(soul.tags ?? []).slice(0, 2).map(tag => (
                               <span key={tag} className="text-[10px] uppercase tracking-wider bg-gray-800 text-gray-400 px-2 py-0.5 rounded-md font-medium">
@@ -328,7 +323,7 @@ export function Souls() {
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center justify-end gap-1">
-                        <Link to={`/souls/${soul.id}`} className="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors" aria-label={`View soul ${soul.name || soul.target}`}>
+                        <Link to={`/souls/${soul.id}`} className="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors" aria-label={`View monitor ${soul.name || soul.target}`}>
                           <Eye className="w-4 h-4" />
                         </Link>
                         <button
@@ -343,7 +338,7 @@ export function Souls() {
                           onClick={() => handleDelete(soul.id)}
                           hidden={!can('souls:write')}
                           className="p-2 text-gray-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors"
-                          aria-label={`Delete soul ${soul.name || soul.target}`}
+                          aria-label={`Delete monitor ${soul.name || soul.target}`}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -410,7 +405,7 @@ export function Souls() {
                 </div>
 
                 <div className="flex gap-1 pt-4 border-t border-gray-700/50">
-                  <Link to={`/souls/${soul.id}`} className="flex-1 p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors" aria-label={`View soul ${soul.name || soul.target}`}>
+                  <Link to={`/souls/${soul.id}`} className="flex-1 p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors" aria-label={`View monitor ${soul.name || soul.target}`}>
                     <Eye className="w-4 h-4 mx-auto" />
                   </Link>
                   <button
@@ -425,7 +420,7 @@ export function Souls() {
                     onClick={() => handleDelete(soul.id)}
                     hidden={!can('souls:write')}
                     className="flex-1 p-2 text-gray-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors"
-                    aria-label={`Delete soul ${soul.name || soul.target}`}
+                    aria-label={`Delete monitor ${soul.name || soul.target}`}
                   >
                     <Trash2 className="w-4 h-4 mx-auto" />
                   </button>
@@ -444,8 +439,8 @@ export function Souls() {
           </div>
           {search || filter !== 'all' ? (
             <>
-              <h3 className="text-lg font-semibold text-white mb-2">No essence matches your search</h3>
-              <p className="text-gray-400 text-sm mb-4">Try adjusting your search or sacred filters</p>
+              <h3 className="text-lg font-semibold text-white mb-2">No monitors match your search</h3>
+              <p className="text-gray-400 text-sm mb-4">Try adjusting your search or filters</p>
               <button
                 onClick={() => { setSearch(''); setFilter('all') }}
                 className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg transition-colors"
@@ -455,21 +450,21 @@ export function Souls() {
             </>
           ) : souls.length === 0 ? (
             <>
-              <h3 className="text-lg font-semibold text-white mb-2">No essence in the realm</h3>
-              <p className="text-gray-400 text-sm mb-4">Summon your first soul to begin the eternal watch</p>
+              <h3 className="text-lg font-semibold text-white mb-2">No monitors yet</h3>
+              <p className="text-gray-400 text-sm mb-4">Add a website, server or service and AnubisWatch starts checking it right away</p>
               <button
                 onClick={() => setCreateModalOpen(true)}
                 hidden={!can('souls:write')}
                 className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg transition-colors"
               >
-                Summon First Soul
+                Add First Monitor
               </button>
             </>
           ) : null}
         </div>
       )}
 
-      {/* Add Soul Modal */}
+      {/* Add Monitor Modal */}
       <SoulCreateModal
         open={showModal}
         formData={formData}
@@ -484,14 +479,14 @@ export function Souls() {
       {/* Delete confirmation dialog */}
       <ConfirmDialog
         open={deletingSoul !== null}
-        title="Delete Soul"
+        title="Delete Monitor"
         message={
           <>
             Are you sure you want to delete{' '}
             <strong className="text-[var(--text-primary)]">
-              {souls.find((s) => s.id === deletingSoul)?.name || 'this soul'}
+              {souls.find((s) => s.id === deletingSoul)?.name || 'this monitor'}
             </strong>
-            ? This action cannot be undone. All associated judgments and alert
+            ? This action cannot be undone. All its check results and alert
             history will be permanently removed.
           </>
         }

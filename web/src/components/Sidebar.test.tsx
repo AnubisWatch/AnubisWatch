@@ -30,7 +30,6 @@ describe('Sidebar', () => {
 
     expect(screen.getByText('Anubis')).toBeInTheDocument()
     expect(screen.getByText('Watch')).toBeInTheDocument()
-    expect(screen.getByText('"The Judgment Never Sleeps"')).toBeInTheDocument()
   })
 
   it('renders all navigation items', () => {
@@ -40,17 +39,17 @@ describe('Sidebar', () => {
       </MemoryRouter>
     )
 
-    const navItems = ['Hall of Judgment', 'Essence', 'Weighings', 'Divine Warnings', 'Cries of Chaos', 'Sacred Rest', 'Voyages', 'Sacred Charts', 'Necropolis', 'Temple Squares', 'Pharaoh\'s Chamber']
+    const navItems = ['Overview', 'Monitors', 'Checks', 'Alerts', 'Incidents', 'Maintenance', 'Journeys', 'Dashboards', 'Cluster', 'Status Pages', 'Settings']
     navItems.forEach(item => {
       expect(screen.getByText(item)).toBeInTheDocument()
     })
   })
 
   it.each([
-    [souls({ healthy: 2 }), "Ma'at Balanced", '2 of 2 healthy'],
-    [souls({ healthy: 1, dead: 1 }), 'Chaos Stirs', '1 of 2 healthy'],
-    [souls({ healthy: 1, degraded: 1 }), 'Scales Trembling', '1 of 2 healthy'],
-    [souls({ total: 0 }), 'Awaiting Judgment', 'No souls yet'],
+    [souls({ healthy: 2 }), "All systems healthy", '2 of 2 healthy'],
+    [souls({ healthy: 1, dead: 1 }), '1 monitor is down', '1 of 2 healthy'],
+    [souls({ healthy: 1, degraded: 1 }), '1 monitor is degraded', '1 of 2 healthy'],
+    [souls({ total: 0 }), 'No monitors yet', 'Add one to start'],
   ])('shows the real overall state %#', async (stats, title, detail) => {
     mockGet.mockResolvedValue(stats)
     render(
@@ -71,8 +70,8 @@ describe('Sidebar', () => {
       </MemoryRouter>
     )
 
-    expect(await screen.findByText('Status unknown')).toBeInTheDocument()
-    expect(screen.queryByText("Ma'at Balanced")).not.toBeInTheDocument()
+    expect(await screen.findByText('No results yet')).toBeInTheDocument()
+    expect(screen.queryByText("All systems healthy")).not.toBeInTheDocument()
   })
 
   it('renders logout button', () => {
@@ -82,17 +81,19 @@ describe('Sidebar', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByText('Leave the Temple')).toBeInTheDocument()
+    expect(screen.getByText('Log out')).toBeInTheDocument()
   })
 
-  it('renders Hall of Ma\'at section header', () => {
+  it('names pages plainly and keeps the Egyptian name beside them', () => {
     render(
       <MemoryRouter>
         <Sidebar />
       </MemoryRouter>
     )
 
-    expect(screen.getByText("Hall of Ma'at")).toBeInTheDocument()
+    // The accessible name is the plain one only.
+    expect(screen.getByRole('link', { name: 'Monitors' })).toHaveAttribute('href', '/souls')
+    expect(screen.getByText('Essence')).toBeInTheDocument()
   })
 
   describe('mobile drawer', () => {
@@ -188,7 +189,7 @@ describe('Sidebar', () => {
         </MemoryRouter>
       )
 
-      fireEvent.click(screen.getByText('Essence'))
+      fireEvent.click(screen.getByText('Monitors'))
       expect(onClose).toHaveBeenCalledTimes(1)
     })
   })

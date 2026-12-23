@@ -76,7 +76,7 @@ test.describe.serial("Status Page journey", () => {
 		// --- Navigate to Status Pages management UI ---
 		await loginAndNavigate(page, server, "/status-pages");
 		await expect(
-			page.getByRole("heading", { name: "Temple Squares" }),
+			page.getByRole("heading", { name: "Status Pages", exact: true }),
 		).toBeVisible();
 
 		// --- Open the create modal ---

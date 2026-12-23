@@ -70,7 +70,7 @@ describe("Souls page", () => {
 	it("changes target hints and protocol fields when the soul type changes", () => {
 		renderSouls();
 
-		fireEvent.click(screen.getByRole("button", { name: /add soul/i }));
+		fireEvent.click(screen.getByRole("button", { name: /add monitor/i }));
 
 		expect(screen.getByLabelText("HTTP URL")).toHaveAttribute(
 			"placeholder",
@@ -78,7 +78,7 @@ describe("Souls page", () => {
 		);
 		expect(screen.getByLabelText("HTTP Method")).toBeInTheDocument();
 
-		fireEvent.change(screen.getByLabelText("Soul type"), {
+		fireEvent.change(screen.getByLabelText("Monitor type"), {
 			target: { value: "dns" },
 		});
 
@@ -89,7 +89,7 @@ describe("Souls page", () => {
 		expect(screen.getByLabelText("DNS Record Type")).toBeInTheDocument();
 		expect(screen.queryByLabelText("HTTP Method")).not.toBeInTheDocument();
 
-		fireEvent.change(screen.getByLabelText("Soul type"), {
+		fireEvent.change(screen.getByLabelText("Monitor type"), {
 			target: { value: "tcp" },
 		});
 
@@ -104,12 +104,12 @@ describe("Souls page", () => {
 	it("submits a DNS soul with DNS-specific config instead of HTTP config", async () => {
 		renderSouls();
 
-		fireEvent.click(screen.getByRole("button", { name: /add soul/i }));
+		fireEvent.click(screen.getByRole("button", { name: /add monitor/i }));
 
 		fireEvent.change(screen.getByPlaceholderText("e.g., Production API"), {
 			target: { value: "DNS Check" },
 		});
-		fireEvent.change(screen.getByLabelText("Soul type"), {
+		fireEvent.change(screen.getByLabelText("Monitor type"), {
 			target: { value: "dns" },
 		});
 		fireEvent.change(screen.getByLabelText("DNS Name"), {
@@ -122,7 +122,7 @@ describe("Souls page", () => {
 			target: { value: "2001:db8::1" },
 		});
 
-		fireEvent.click(screen.getByRole("button", { name: /create soul/i }));
+		fireEvent.click(screen.getByRole("button", { name: /create monitor/i }));
 
 		await waitFor(() => {
 			expect(mockCreateSoul).toHaveBeenCalledWith(
@@ -180,22 +180,22 @@ describe("Souls page", () => {
 		expect(screen.getByText("Checking")).toBeInTheDocument();
 
 		fireEvent.change(
-			screen.getByPlaceholderText("Search souls by name or target..."),
+			screen.getByPlaceholderText("Search monitors by name or target..."),
 			{ target: { value: "payments" } },
 		);
 		expect(screen.getByText("Payments API")).toBeInTheDocument();
 		expect(screen.queryByText("Billing Worker")).not.toBeInTheDocument();
 
-		fireEvent.change(screen.getByDisplayValue("All Souls"), {
+		fireEvent.change(screen.getByDisplayValue("All Monitors"), {
 			target: { value: "issues" },
 		});
 		expect(screen.queryByText("Payments API")).not.toBeInTheDocument();
 		expect(
-			screen.getByText("No essence matches your search"),
+			screen.getByText("No monitors match your search"),
 		).toBeInTheDocument();
 
 		fireEvent.change(
-			screen.getByPlaceholderText("Search souls by name or target..."),
+			screen.getByPlaceholderText("Search monitors by name or target..."),
 			{ target: { value: "" } },
 		);
 
@@ -216,8 +216,8 @@ describe("Souls page", () => {
 
 	it("shows both empty states and clears filters", () => {
 		renderSouls();
-		expect(screen.getByText("No essence in the realm")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: /summon first soul/i }));
+		expect(screen.getByText("No monitors yet")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /add first monitor/i }));
 		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 
 		cleanup();
@@ -234,11 +234,11 @@ describe("Souls page", () => {
 		];
 		renderSouls();
 		fireEvent.change(
-			screen.getByPlaceholderText("Search souls by name or target..."),
+			screen.getByPlaceholderText("Search monitors by name or target..."),
 			{ target: { value: "zzz" } },
 		);
 		expect(
-			screen.getByText("No essence matches your search"),
+			screen.getByText("No monitors match your search"),
 		).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /clear filters/i }));
 		expect(screen.getByText("Payments API")).toBeInTheDocument();
@@ -246,12 +246,12 @@ describe("Souls page", () => {
 
 	it("validates create fields and clears individual errors while editing", () => {
 		renderSouls();
-		fireEvent.click(screen.getByRole("button", { name: /add soul/i }));
+		fireEvent.click(screen.getByRole("button", { name: /add monitor/i }));
 		const name = screen.getByPlaceholderText("e.g., Production API");
 		const target = screen.getByTestId("soul-target");
 		fireEvent.change(name, { target: { value: "x" } });
 		fireEvent.change(target, { target: { value: "not-a-url" } });
-		fireEvent.click(screen.getByRole("button", { name: /create soul/i }));
+		fireEvent.click(screen.getByRole("button", { name: /create monitor/i }));
 		expect(screen.getByText("Name must be at least 2 characters")).toBeInTheDocument();
 		expect(screen.getByText(/HTTP target must start/)).toBeInTheDocument();
 		fireEvent.change(name, { target: { value: "API" } });
@@ -266,12 +266,12 @@ describe("Souls page", () => {
 	});
 
 	it.each([
-		[new Error("create failed"), "Failed to create soul: create failed"],
-		["bad create", "Failed to create soul: Unknown error"],
+		[new Error("create failed"), "Failed to create monitor: create failed"],
+		["bad create", "Failed to create monitor: Unknown error"],
 	])("reports create failures %#", async (reason, expected) => {
 		mockCreateSoul.mockRejectedValueOnce(reason);
 		renderSouls();
-		fireEvent.click(screen.getByRole("button", { name: /add soul/i }));
+		fireEvent.click(screen.getByRole("button", { name: /add monitor/i }));
 		fireEvent.change(screen.getByPlaceholderText("e.g., Production API"), { target: { value: "API" } });
 		fireEvent.change(screen.getByTestId("soul-target"), { target: { value: "https://example.com" } });
 		// Interval and timeout: the last number inputs outside the Advanced disclosure.
@@ -279,7 +279,7 @@ describe("Souls page", () => {
 		fireEvent.change(numericInputs[numericInputs.length - 2], { target: { value: "30" } });
 		fireEvent.change(numericInputs[numericInputs.length - 1], { target: { value: "5" } });
 		fireEvent.click(screen.getByLabelText("Enable monitoring immediately"));
-		fireEvent.click(screen.getByRole("button", { name: /create soul/i }));
+		fireEvent.click(screen.getByRole("button", { name: /create monitor/i }));
 		await waitFor(() => expect(window.alert).toHaveBeenCalledWith(expected));
 	});
 
@@ -287,10 +287,10 @@ describe("Souls page", () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		mockSouls = [{ id: "soul-1", name: "API", type: "http", target: "https://api", enabled: true, status: "unhealthy", latency: 1500 }];
 		renderSouls();
-		fireEvent.click(screen.getByLabelText("Refresh souls"));
+		fireEvent.click(screen.getByLabelText("Refresh monitors"));
 		await waitFor(() => expect(mockFetchSouls).toHaveBeenCalledTimes(2));
 		// Click delete → dialog opens
-		fireEvent.click(screen.getByLabelText(/delete soul api/i));
+		fireEvent.click(screen.getByLabelText(/delete monitor api/i));
 		await waitFor(() => {
 			expect(screen.getByRole('dialog')).toBeInTheDocument()
 		})
@@ -302,15 +302,15 @@ describe("Souls page", () => {
 		expect(mockDeleteSoul).not.toHaveBeenCalled()
 		// Click delete again → confirm this time
 		mockDeleteSoul.mockRejectedValueOnce(new Error("delete failed"));
-		fireEvent.click(screen.getByLabelText(/delete soul api/i));
+		fireEvent.click(screen.getByLabelText(/delete monitor api/i));
 		await waitFor(() => {
 			expect(screen.getByRole('dialog')).toBeInTheDocument()
 		})
 		fireEvent.click(screen.getByRole('button', { name: /confirm/i }))
-		await waitFor(() => expect(window.alert).toHaveBeenCalledWith("Failed to delete soul: delete failed"));
+		await waitFor(() => expect(window.alert).toHaveBeenCalledWith("Failed to delete monitor: delete failed"));
 		mockUpdateSoul.mockRejectedValueOnce("toggle failed");
 		fireEvent.click(screen.getByLabelText(/pause api/i));
-		await waitFor(() => expect(window.alert).toHaveBeenCalledWith("Failed to update soul: Unknown error"));
+		await waitFor(() => expect(window.alert).toHaveBeenCalledWith("Failed to update monitor: Unknown error"));
 		await act(async () => { await vi.runAllTimersAsync(); });
 		vi.useRealTimers();
 	});
@@ -330,14 +330,14 @@ describe("Souls page", () => {
 		fireEvent.click(screen.getByLabelText("Grid view"));
 		fireEvent.click(screen.getByLabelText("List view"));
 		fireEvent.click(screen.getByLabelText("Grid view"));
-		fireEvent.click(screen.getByLabelText(/delete soul fallback/i));
+		fireEvent.click(screen.getByLabelText(/delete monitor fallback/i));
 		// ConfirmDialog should appear — click the confirm button
 		await waitFor(() => {
 			expect(screen.getByRole('dialog')).toBeInTheDocument()
 		})
 		fireEvent.click(screen.getByRole('button', { name: /confirm/i }))
 		await waitFor(() => expect(mockDeleteSoul).toHaveBeenCalledWith("1"));
-		fireEvent.click(screen.getByRole("button", { name: /add soul/i }));
+		fireEvent.click(screen.getByRole("button", { name: /add monitor/i }));
 		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 	});

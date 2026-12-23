@@ -152,7 +152,7 @@ describe('EventsFeed', () => {
     expect(screen.getAllByText('Health check passed')).toHaveLength(2)
     expect(screen.getByText('Incident updated')).toBeInTheDocument()
     expect(screen.getAllByText('Alert triggered')).toHaveLength(2)
-    expect(screen.getAllByText('Soul updated')).toHaveLength(2)
+    expect(screen.getAllByText('Monitor updated')).toHaveLength(2)
     expect(screen.queryByText('ignored-time')).not.toBeInTheDocument()
     vi.useRealTimers()
   })

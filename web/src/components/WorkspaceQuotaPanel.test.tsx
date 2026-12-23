@@ -28,7 +28,7 @@ describe('WorkspaceQuotaPanel', () => {
     expect(mockGet).toHaveBeenCalledWith('/quota')
     expect(screen.getByText('1 (unlimited)')).toBeInTheDocument()
     expect(screen.getByText('4 / 5')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: 'Souls quota' })).toHaveAttribute('aria-valuenow', '5')
+    expect(screen.getByRole('progressbar', { name: 'Monitors quota' })).toHaveAttribute('aria-valuenow', '5')
     expect(screen.queryByRole('progressbar', { name: 'Journeys quota' })).not.toBeInTheDocument()
     expect(screen.getByText('30s')).toBeInTheDocument()
     expect(screen.getByText('90 days')).toBeInTheDocument()

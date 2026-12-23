@@ -229,29 +229,29 @@ async function loginAndOpenSouls(page: Page) {
 
   await page.goto(`${server.baseURL}/souls`)
   await page.waitForURL('**/souls')
-  await expect(page.getByRole('heading', { name: 'Essence', exact: true })).toBeVisible({ timeout: 30000 })
+  await expect(page.getByRole('heading', { name: 'Monitors', exact: true })).toBeVisible({ timeout: 30000 })
   // The connection status indicator always renders once the WebSocket
   // provider mounts. We only assert that the indicator itself is present —
   // its Live/Offline state is gated on the per-IP WS rate limit, which
   // earlier tests in this suite can exhaust for the loopback interface.
   // Production traffic is distributed across real client IPs and is not
   // subject to this artifact.
-  await expect(page.locator('div.fixed.bottom-4.right-4')).toBeVisible({ timeout: 10000 })
+  await expect(page.getByTitle(/This page updates by itself|Live updates are not connected/)).toBeVisible({ timeout: 10000 })
 }
 
 async function createSoulViaUI(page: Page, soul: { name: string; type: string; target: string }): Promise<CreatedSoul> {
-  await page.getByRole('button', { name: /Add Soul/i }).click()
+  await page.getByRole('button', { name: /Add Monitor/i }).click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'Add New Soul' })).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'Add New Monitor' })).toBeVisible()
 
   await dialog.getByPlaceholder('e.g., Production API').fill(soul.name)
-  await dialog.getByLabel('Soul type').selectOption(soul.type)
+  await dialog.getByLabel('Monitor type').selectOption(soul.type)
   await dialog.locator('[data-testid="soul-target"]').fill(soul.target)
 
   const createPromise = page.waitForResponse(
     (res) => res.url().endsWith('/api/v1/souls') && res.request().method() === 'POST'
   )
-  await page.getByRole('button', { name: /Create Soul/i }).click()
+  await page.getByRole('button', { name: /Create Monitor/i }).click()
   const createRes = await createPromise
   expect(createRes.status()).toBe(201)
   const createdSoul = await createRes.json() as CreatedSoul
@@ -260,7 +260,7 @@ async function createSoulViaUI(page: Page, soul: { name: string; type: string; t
   expect(createdSoul.type).toBe(soul.type)
   expect(createdSoul.target).toBe(soul.target)
 
-  await expect(page.getByRole('heading', { name: 'Add New Soul' })).not.toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Add New Monitor' })).not.toBeVisible()
   await expect(page.getByText(soul.name)).toBeVisible({ timeout: 10000 })
   return createdSoul
 }
@@ -270,12 +270,12 @@ async function submitDisabledSoulViaModal(
   soul: { name: string; type: string; target: string },
   fillProtocolFields: (dialog: Locator) => Promise<void>
 ): Promise<SoulCreatePayload> {
-  await page.getByRole('button', { name: /Add Soul/i }).click()
+  await page.getByRole('button', { name: /Add Monitor/i }).click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'Add New Soul' })).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'Add New Monitor' })).toBeVisible()
 
   await dialog.getByPlaceholder('e.g., Production API').fill(soul.name)
-  await dialog.getByLabel('Soul type').selectOption(soul.type)
+  await dialog.getByLabel('Monitor type').selectOption(soul.type)
   await dialog.locator('[data-testid="soul-target"]').fill(soul.target)
   await fillProtocolFields(dialog)
   await dialog.getByLabel('Enable monitoring immediately').uncheck()
@@ -283,7 +283,7 @@ async function submitDisabledSoulViaModal(
   const createPromise = page.waitForResponse(
     (res) => res.url().endsWith('/api/v1/souls') && res.request().method() === 'POST'
   )
-  await page.getByRole('button', { name: /Create Soul/i }).click()
+  await page.getByRole('button', { name: /Create Monitor/i }).click()
   const createRes = await createPromise
   expect(createRes.status()).toBe(201)
 
@@ -294,7 +294,7 @@ async function submitDisabledSoulViaModal(
   expect(payload.enabled).toBe(false)
   expect(payload.http).toBeUndefined()
 
-  await expect(page.getByRole('heading', { name: 'Add New Soul' })).not.toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Add New Monitor' })).not.toBeVisible()
   await expect(page.getByText(soul.name)).toBeVisible({ timeout: 10000 })
   return payload
 }
@@ -308,15 +308,15 @@ async function submitSoulEditProtocolPayload(
   // SoulEdit renders a spinner until useSoul(id) resolves. waitUntil:
   // 'networkidle' gives the bundle parse + auth round-trip + soul GET
   // a chance to settle before we assert on the heading. Either the form
-  // or the "Soul not found" fallback must be present — assert on the
+  // or the "Monitor not found" fallback must be present — assert on the
   // form's Save button rather than the bare h1 to surface a meaningful
   // failure if useSoul errored.
   await page.goto(`${server.baseURL}/souls/${soulID}/edit`, { waitUntil: 'networkidle' })
   await expect(page.getByRole('button', { name: /Save Changes/i })).toBeVisible({ timeout: 60000 })
-  await expect(page.getByRole('heading', { name: 'Edit Soul' })).toBeVisible({ timeout: 5000 })
+  await expect(page.getByRole('heading', { name: 'Edit Monitor' })).toBeVisible({ timeout: 5000 })
 
   const form = page.locator('form').filter({ has: page.getByRole('button', { name: /Save Changes/i }) })
-  await form.getByLabel('Soul type').selectOption(soul.type)
+  await form.getByLabel('Monitor type').selectOption(soul.type)
   await form.getByLabel(soulTargetHintsForType(soul.type).label).fill(soul.target)
   await fillProtocolFields(form)
 
@@ -351,17 +351,17 @@ function soulTargetHintsForType(type: string): { label: string } {
 }
 
 const lightModePages = [
-  { path: '/', heading: 'Hall of Judgment' },
-  { path: '/souls', heading: 'Essence' },
-  { path: '/judgments', heading: 'Weighings' },
-  { path: '/alerts', heading: 'Divine Warnings' },
-  { path: '/incidents', heading: 'Cries of Chaos' },
-  { path: '/maintenance', heading: 'Sacred Rest' },
-  { path: '/journeys', heading: 'Voyages' },
-  { path: '/cluster', heading: 'Necropolis' },
-  { path: '/status-pages', heading: 'Temple Squares' },
-  { path: '/dashboards', heading: 'Custom Dashboards' },
-  { path: '/settings', heading: "Pharaoh's Chamber" },
+  { path: '/', heading: 'Overview' },
+  { path: '/souls', heading: 'Monitors' },
+  { path: '/judgments', heading: 'Checks' },
+  { path: '/alerts', heading: 'Alerts' },
+  { path: '/incidents', heading: 'Incidents' },
+  { path: '/maintenance', heading: 'Maintenance' },
+  { path: '/journeys', heading: 'Journeys' },
+  { path: '/cluster', heading: 'Cluster' },
+  { path: '/status-pages', heading: 'Status Pages' },
+  { path: '/dashboards', heading: 'Dashboards' },
+  { path: '/settings', heading: "Settings" },
 ]
 
 async function expectReadableLightPage(page: Page, path: string, headingName: string) {
@@ -437,7 +437,7 @@ test.describe('AnubisWatch E2E Smoke', () => {
     await expect(page.getByLabel('Switch to dark mode')).toBeVisible()
 
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Essence', exact: true })).toBeVisible({ timeout: 10000 })
+    await expect(page.getByRole('heading', { name: 'Monitors', exact: true })).toBeVisible({ timeout: 10000 })
     await expect(root).toHaveClass(/light/)
     await expect(root).toHaveCSS('color-scheme', 'light')
   })
@@ -477,7 +477,7 @@ test.describe('AnubisWatch E2E Smoke', () => {
   }> = [
     ...lightModePages.map((route) => ({ name: route.path, resolve: () => route })),
     { name: 'soul details', resolve: (soul) => ({ path: `/souls/${soul.id}`, heading: soul.name }) },
-    { name: 'soul edit', resolve: (soul) => ({ path: `/souls/${soul.id}/edit`, heading: 'Edit Soul' }) },
+    { name: 'soul edit', resolve: (soul) => ({ path: `/souls/${soul.id}/edit`, heading: 'Edit Monitor' }) },
     { name: 'new dashboard', resolve: () => ({ path: '/dashboards/new', heading: 'New Dashboard' }) },
     { name: 'dashboard details', resolve: (_, dashboard) => ({ path: `/dashboards/${dashboard.id}`, heading: dashboard.name }) },
   ]
@@ -532,8 +532,8 @@ test.describe('AnubisWatch E2E Smoke', () => {
     label: string
   }> = [
     { name: 'dashboard overview', path: () => '/', label: 'Refresh dashboard' },
-    { name: 'souls', path: () => '/souls', label: 'Refresh souls' },
-    { name: 'judgments', path: () => '/judgments', label: 'Refresh judgments' },
+    { name: 'souls', path: () => '/souls', label: 'Refresh monitors' },
+    { name: 'judgments', path: () => '/judgments', label: 'Refresh checks' },
     { name: 'alerts', path: () => '/alerts', label: 'Refresh' },
     { name: 'maintenance', path: () => '/maintenance', label: 'Refresh maintenance windows' },
     { name: 'journeys', path: () => '/journeys', label: 'Refresh journeys' },
@@ -605,13 +605,13 @@ test.describe('AnubisWatch E2E Smoke', () => {
     for (const monitor of monitorCases) {
       const createdSoul = await createSoulViaUI(page, monitor)
 
-      await page.getByLabel(`View soul ${monitor.name}`).click()
+      await page.getByLabel(`View monitor ${monitor.name}`).click()
       await expect(page.getByRole('heading', { name: monitor.name })).toBeVisible({ timeout: 10000 })
 
       const checkPromise = page.waitForResponse(
         (res) => res.url().endsWith(`/api/v1/souls/${createdSoul.id}/check`) && res.request().method() === 'POST'
       )
-      await page.getByRole('button', { name: /Test Now/i }).click()
+      await page.getByRole('button', { name: /Check Now/i }).click()
       const checkRes = await checkPromise
       expect(checkRes.status()).toBe(200)
       const judgment = await checkRes.json() as { soul_id: string; status: string }
@@ -620,7 +620,7 @@ test.describe('AnubisWatch E2E Smoke', () => {
 
       await expect(page.getByText(/Check passed|Check failed/i)).toBeVisible({ timeout: 10000 })
       await page.goto(`${server.baseURL}/souls`)
-      await expect(page.getByRole('heading', { name: 'Essence', exact: true })).toBeVisible({ timeout: 10000 })
+      await expect(page.getByRole('heading', { name: 'Monitors', exact: true })).toBeVisible({ timeout: 10000 })
     }
   })
 
@@ -855,7 +855,7 @@ test.describe('AnubisWatch E2E Smoke', () => {
       const created = await createDisabledHTTPSoulViaAPI(
         page,
         token,
-        `E2E ${soulCase.type.toUpperCase()} Edit Soul ${runID}`,
+        `E2E ${soulCase.type.toUpperCase()} Edit Monitor ${runID}`,
         `${server.baseURL}/health`
       )
       const payload = await submitSoulEditProtocolPayload(

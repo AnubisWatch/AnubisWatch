@@ -367,8 +367,8 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
             <fieldset className="space-y-3 mt-2" data-testid="agent-thresholds">
               <legend className="text-sm font-medium text-gray-300 mb-1">Alert thresholds (% used, 0 turns a level off)</legend>
               <p className="text-xs text-gray-500">
-                Over <strong>warn</strong> the soul turns degraded, over <strong>crit</strong> it is dead.
-                Run <code className="text-amber-300">anubis agent</code> on the server with this soul's ping token;
+                Over <strong>warn</strong> the monitor turns degraded, over <strong>crit</strong> it is down.
+                Run <code className="text-amber-300">anubis agent</code> on the server with this monitor's ping token;
                 the interval below is how often it should send samples.
               </p>
               <div className="grid grid-cols-[6rem_1fr_1fr] gap-2 items-center text-sm">

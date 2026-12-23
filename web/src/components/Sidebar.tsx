@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from 'react-router-dom'
-import { LayoutDashboard, Ghost, Scale, Bell, Route, Network, Globe, Settings, LogOut, LayoutGrid, AlertOctagon, Wrench, X, ScrollText } from 'lucide-react'
+import { LayoutDashboard, Radar, ListChecks, Bell, Route, Network, Globe, Settings, LogOut, LayoutGrid, AlertOctagon, Wrench, X, ScrollText } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api, type Stats } from '../api/client'
 import { useAuth } from '../api/hooks'
@@ -12,30 +12,24 @@ interface SidebarProps {
 }
 
 const navItems = [
-  { path: '/', icon: LayoutDashboard, label: 'Hall of Judgment' },
-  { path: '/souls', icon: Ghost, label: 'Essence' },
-  { path: '/judgments', icon: Scale, label: 'Weighings' },
-  { path: '/alerts', icon: Bell, label: 'Divine Warnings' },
-  { path: '/incidents', icon: AlertOctagon, label: 'Cries of Chaos' },
-  { path: '/maintenance', icon: Wrench, label: 'Sacred Rest' },
-  { path: '/reports', icon: ScrollText, label: "Scrolls of Ma'at" },
-  { path: '/journeys', icon: Route, label: 'Voyages' },
-  { path: '/dashboards', icon: LayoutGrid, label: 'Sacred Charts' },
-  { path: '/cluster', icon: Network, label: 'Necropolis' },
-  { path: '/status-pages', icon: Globe, label: 'Temple Squares' },
-  { path: '/settings', icon: Settings, label: 'Pharaoh\'s Chamber' },
+  { path: '/', icon: LayoutDashboard, label: 'Overview', lore: 'Hall of Judgment' },
+  { path: '/souls', icon: Radar, label: 'Monitors', lore: 'Essence' },
+  { path: '/judgments', icon: ListChecks, label: 'Checks', lore: 'Weighings' },
+  { path: '/alerts', icon: Bell, label: 'Alerts', lore: 'Divine Warnings' },
+  { path: '/incidents', icon: AlertOctagon, label: 'Incidents', lore: 'Cries of Chaos' },
+  { path: '/maintenance', icon: Wrench, label: 'Maintenance', lore: 'Sacred Rest' },
+  { path: '/reports', icon: ScrollText, label: 'Reports', lore: "Scrolls of Ma'at" },
+  { path: '/journeys', icon: Route, label: 'Journeys', lore: 'Voyages' },
+  { path: '/dashboards', icon: LayoutGrid, label: 'Dashboards', lore: 'Sacred Charts' },
+  { path: '/cluster', icon: Network, label: 'Cluster', lore: 'Necropolis' },
+  { path: '/status-pages', icon: Globe, label: 'Status Pages', lore: 'Temple Squares' },
+  { path: '/settings', icon: Settings, label: 'Settings', lore: 'Pharaoh\'s Chamber' },
 ]
 
 // Ancient Egypt themed decorative component
 const AnkhDecoration = () => (
   <svg className="w-4 h-4 text-[#D4AF37] opacity-60" viewBox="0 0 24 24" fill="currentColor">
     <path d="M12 2C10 2 8.5 3.5 8.5 5.5C8.5 6.5 9 7.5 10 8.2V22H14V8.2C15 7.5 15.5 6.5 15.5 5.5C15.5 3.5 14 2 12 2ZM8 12V10H16V12H8Z"/>
-  </svg>
-)
-
-const LotusDecoration = () => (
-  <svg className="w-5 h-5 text-[#40E0D0] opacity-40" viewBox="0 0 24 24" fill="currentColor">
-    <path d="M12 22C12 22 20 16 20 10C20 6 17 3 12 3C7 3 4 6 4 10C4 16 12 22 12 22ZM12 5C15 5 17 7 17 10C17 14 12 18 12 18C12 18 7 14 7 10C7 7 9 5 12 5Z"/>
   </svg>
 )
 
@@ -64,35 +58,36 @@ function RealmStatus() {
     }
   }, [])
 
-  let title = 'Awaiting Judgment'
-  let detail = 'Status unknown'
+  let title = 'Waiting for checks'
+  let detail = 'No results yet'
   let dot = 'bg-gray-500'
   let text = 'text-gray-400'
   if (counts) {
-    detail = counts.total === 0 ? 'No souls yet' : `${counts.healthy} of ${counts.total} healthy`
+    if (counts.total === 0) title = 'No monitors yet'
+    detail = counts.total === 0 ? 'Add one to start' : `${counts.healthy} of ${counts.total} healthy`
     if (counts.dead > 0) {
-      title = 'Chaos Stirs'
+      title = counts.dead === 1 ? '1 monitor is down' : `${counts.dead} monitors are down`
       dot = 'bg-rose-500'
       text = 'text-rose-400'
     } else if (counts.degraded > 0) {
-      title = 'Scales Trembling'
+      title = counts.degraded === 1 ? '1 monitor is degraded' : `${counts.degraded} monitors are degraded`
       dot = 'bg-amber-500'
       text = 'text-amber-400'
     } else if (counts.healthy > 0) {
-      title = "Ma'at Balanced"
+      title = 'All systems healthy'
       dot = 'bg-[#40E0D0]'
       text = 'text-[#40E0D0]'
     }
   }
 
   return (
-    <div role="status" className="relative p-4 bg-gradient-to-r from-[#1E4D2B]/20 to-[#1E4D2B]/5 rounded-xl border border-[#40E0D0]/20 overflow-hidden">
+    <div role="status" className="relative px-3 py-2.5 bg-gradient-to-r from-[#1E4D2B]/20 to-[#1E4D2B]/5 rounded-xl border border-[#40E0D0]/20 overflow-hidden">
       <div className="absolute inset-0 nile-wave opacity-30" />
       <div className="relative flex items-center gap-3">
         <div className={`w-3 h-3 rounded-full ${dot}`} />
         <div className="flex-1">
-          <p className="text-sm font-cinzel font-semibold text-white">{title}</p>
-          <p className={`text-xs font-cormorant ${text}`}>{detail}</p>
+          <p className="text-sm font-semibold text-white">{title}</p>
+          <p className={`text-xs ${text}`}>{detail}</p>
         </div>
       </div>
     </div>
@@ -146,17 +141,15 @@ export function Sidebar({ open = false, onClose }: SidebarProps = {}) {
       <div className="h-1 bg-gradient-to-r from-transparent via-[#D4AF37] to-transparent" />
 
       {/* Logo - Ancient Egypt themed */}
-      <div className="p-6 border-b border-[#D4AF37]/20">
+      <div className="px-5 py-3 border-b border-[#D4AF37]/20">
         <div className="flex items-center gap-4">
           {/* Jackal Logo */}
-          <div className="relative w-14 h-14">
+          <div className="relative w-11 h-11 shrink-0">
             <div className="absolute inset-0 bg-[#D4AF37]/30 rounded-full blur-lg animate-pulse" />
-            <div className="relative w-14 h-14 rounded-full bg-gradient-to-br from-[#1a1a2e] to-[#0a0a15] flex items-center justify-center
+            <div className="relative w-11 h-11 rounded-full bg-gradient-to-br from-[#1a1a2e] to-[#0a0a15] flex items-center justify-center
                           border-2 border-[#D4AF37] shadow-lg shadow-[#D4AF37]/30 glow-gold">
-              <img src={branding.logo || DEFAULT_LOGO} alt={branding.title} className="w-10 h-10 object-contain" />
+              <img src={branding.logo || DEFAULT_LOGO} alt={branding.title} className="w-8 h-8 object-contain" />
             </div>
-            {/* Decorative dots */}
-            <div className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#40E0D0] border border-[#1a1a2e]" />
           </div>
 
           {customTitle ? (
@@ -175,21 +168,11 @@ export function Sidebar({ open = false, onClose }: SidebarProps = {}) {
           )}
         </div>
 
-        {/* Tagline */}
-        <p className="mt-2 text-xs text-gray-500 font-cormorant italic text-center">
-          "The Judgment Never Sleeps"
-        </p>
       </div>
 
       {/* Nav - Ancient Egypt themed */}
-      <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
-        <div className="flex items-center justify-center gap-2 px-4 py-3">
-          <div className="h-px flex-1 bg-gradient-to-r from-transparent to-[#D4AF37]/30" />
-          <span className="text-xs font-cinzel text-[#D4AF37]/60 tracking-[0.15em] uppercase">Hall of Ma'at</span>
-          <div className="h-px flex-1 bg-gradient-to-l from-transparent to-[#D4AF37]/30" />
-        </div>
-
-        {navItems.map((item, index) => {
+      <nav className="flex-1 min-h-0 px-3 py-2 space-y-0.5 overflow-y-auto">
+        {navItems.map((item) => {
           const IconComponent = item.icon
           const isActive = currentPath === item.path || (item.path !== '/' && currentPath.startsWith(`${item.path}/`))
 
@@ -198,7 +181,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps = {}) {
               key={item.path}
               to={item.path}
               onClick={onClose}
-              className={`group flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-300 relative overflow-hidden
+              className={`group flex items-center gap-3 px-3 py-2 rounded-lg transition-all duration-300 relative overflow-hidden
                 ${isActive
                   ? 'bg-gradient-to-r from-[#D4AF37]/20 via-[#D4AF37]/10 to-transparent text-[#F4D03F] border-l-2 border-[#D4AF37]'
                   : 'text-gray-400 hover:text-[#D4AF37] hover:bg-[#D4AF37]/5 border-l-2 border-transparent'
@@ -214,50 +197,28 @@ export function Sidebar({ open = false, onClose }: SidebarProps = {}) {
                 )}
               </div>
 
-              <span className="relative z-10 text-sm font-philosopher font-medium tracking-wide">{item.label}</span>
+              <span className="relative z-10 text-sm font-medium">{item.label}</span>
+              <span aria-hidden="true" className="relative z-10 ml-auto truncate text-[11px] font-cormorant italic text-[#D4AF37]/50">{item.lore}</span>
 
-              {isActive && (
-                <div className="ml-auto relative z-10">
-                  <div className="w-2 h-2 rounded-full bg-[#40E0D0] animate-pulse shadow-lg shadow-[#40E0D0]/50" />
-                </div>
-              )}
-
-              {/* Decorative number in Egyptian style */}
-              <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-[#D4AF37]/20 font-cinzel">
-                {String(index + 1).padStart(2, '0')}
-              </span>
             </NavLink>
           )
         })}
       </nav>
 
-      {/* Decorative divider */}
-      <div className="px-6 py-2">
-        <div className="flex items-center justify-center gap-3">
-          <div className="h-px flex-1 bg-gradient-to-r from-transparent via-[#D4AF37]/40 to-transparent" />
-          <LotusDecoration />
-          <div className="h-px flex-1 bg-gradient-to-r from-transparent via-[#D4AF37]/40 to-transparent" />
-        </div>
-      </div>
-
       {/* Status - Ancient Egypt themed */}
-      <div className="p-4 space-y-3">
+      <div className="px-3 py-3 space-y-1">
         <RealmStatus />
 
         {/* Logout button */}
         <button
           onClick={logout}
-          className="flex items-center gap-3 w-full px-4 py-3 text-gray-400 hover:text-[#D4AF37] hover:bg-[#D4AF37]/10 rounded-xl transition-all group border border-transparent hover:border-[#D4AF37]/20"
+          className="flex items-center gap-3 w-full px-3 py-2 text-gray-400 hover:text-[#D4AF37] hover:bg-[#D4AF37]/10 rounded-xl transition-all group border border-transparent hover:border-[#D4AF37]/20"
         >
           <LogOut className="w-5 h-5 group-hover:rotate-180 transition-transform duration-500" />
-          <span className="text-sm font-philosopher font-medium">Leave the Temple</span>
+          <span className="text-sm font-medium">Log out</span>
         </button>
       </div>
 
-      {/* Ancient Egypt decorative bottom */}
-      <div className="p-3 text-center border-t border-[#D4AF37]/10">
-        <p className="text-[10px] text-[#D4AF37]/40 font-cinzel tracking-widest">⚖ 𓃥 𓂀 ⚖</p>
-      </div>
       </aside>
     </>
   )

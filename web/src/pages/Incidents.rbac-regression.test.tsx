@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { dispatchAuthSessionChanged } from '../api/authEvents'
+import { MemoryRouter } from 'react-router-dom'
 import { Incidents } from './Incidents'
 
 vi.mock('../api/client', () => ({
@@ -24,7 +25,7 @@ describe('Incidents permissions', () => {
     ['admin', true],
   ])('%s sees incident actions: %s', async (role, visible) => {
     act(() => dispatchAuthSessionChanged({ state: 'authenticated', user: user(role) }))
-    render(<Incidents />)
+    render(<Incidents />, { wrapper: MemoryRouter })
     await screen.findByText('Payments API')
     expect(screen.queryAllByRole('button', { name: /acknowledge/i }).length > 0).toBe(visible)
     expect(screen.queryAllByRole('button', { name: /resolve/i }).length > 0).toBe(visible)

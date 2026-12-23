@@ -71,7 +71,7 @@ describe('Login', () => {
       </MemoryRouter>
     )
 
-    fireEvent.change(screen.getByPlaceholderText('priest@anubis.watch'), {
+    fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
       target: { value: 'test@example.com' },
     })
     fireEvent.change(screen.getByPlaceholderText('••••••••'), {
@@ -97,7 +97,7 @@ describe('Login', () => {
       </MemoryRouter>
     )
 
-    fireEvent.change(screen.getByPlaceholderText('priest@anubis.watch'), {
+    fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
       target: { value: 'test@example.com' },
     })
     fireEvent.change(screen.getByPlaceholderText('••••••••'), {
@@ -120,7 +120,7 @@ describe('Login', () => {
       </MemoryRouter>
     )
 
-    fireEvent.change(screen.getByPlaceholderText('priest@anubis.watch'), {
+    fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
       target: { value: 'test@example.com' },
     })
     fireEvent.change(screen.getByPlaceholderText('••••••••'), {

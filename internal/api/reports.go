@@ -234,7 +234,14 @@ func (s *RESTServer) buildSLAReport(ctx *Context) (*SLAResponse, int, error) {
 	period := to.Sub(from).Seconds()
 	for _, soul := range souls {
 		excluded := sla.MaintenanceRanges(windows, soul, from, to)
-		tally, err := s.collectSLA(rctx, soul, from, to, excluded, rawSince, hourSince)
+		// Failed checks count as downtime for their whole hour, so the hour
+		// a soul was created in starts with the soul: one that failed since
+		// it was added a minute ago was reported as down for up to an hour.
+		since := from
+		if soul.CreatedAt.After(since) && soul.CreatedAt.Before(to) {
+			since = soul.CreatedAt
+		}
+		tally, err := s.collectSLA(rctx, soul, since, to, excluded, rawSince, hourSince)
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 				return nil, http.StatusServiceUnavailable, fmt.Errorf("the SLA report exceeded its %s time budget; pick a shorter period or one soul", slaReportBudget)

@@ -44,7 +44,7 @@ describe('SoulEdit', () => {
       </MemoryRouter>
     )
 
-    // Loading should show a spinner, not "Edit Soul"
+    // Loading should show a spinner, not "Edit Monitor"
     const spinner = document.querySelector('.animate-spin')
     expect(spinner).toBeInTheDocument()
   })
@@ -53,7 +53,7 @@ describe('SoulEdit', () => {
     mockUseSoul.mockReturnValue({
       soul: null,
       loading: false,
-      error: 'Soul not found',
+      error: 'Monitor not found',
       updateSoul: mockUpdateSoul
     })
 
@@ -65,7 +65,7 @@ describe('SoulEdit', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByText('Soul not found')).toBeInTheDocument()
+    expect(screen.getByText('Monitor not found')).toBeInTheDocument()
   })
 
   it('renders form with soul data', () => {
@@ -93,7 +93,7 @@ describe('SoulEdit', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByText('Edit Soul')).toBeInTheDocument()
+    expect(screen.getByText('Edit Monitor')).toBeInTheDocument()
   })
 
   it('calls updateSoul and navigates on save', async () => {
@@ -165,8 +165,8 @@ describe('SoulEdit', () => {
   it('handles the missing-soul fallback and its back action', () => {
     mockUseSoul.mockReturnValue({ soul: null, loading: false, error: null, updateSoul: mockUpdateSoul })
     render(<MemoryRouter><SoulEdit /></MemoryRouter>)
-    expect(screen.getByText('Soul not found')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Souls' }))
+    expect(screen.getByText('Monitor not found')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Monitors' }))
     expect(mockNavigate).toHaveBeenCalledWith('/souls')
   })
 
@@ -181,7 +181,7 @@ describe('SoulEdit', () => {
     // Interval and timeout: the last number inputs outside the Advanced disclosure.
     const numberInputs = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="number"]')).filter((input) => !input.closest('[data-testid="soul-advanced"]'))
     fireEvent.change(textInputs[0], { target: { value: 'Renamed Soul' } })
-    fireEvent.change(screen.getByLabelText('Soul type'), { target: { value: 'tcp' } })
+    fireEvent.change(screen.getByLabelText('Monitor type'), { target: { value: 'tcp' } })
     fireEvent.change(container.querySelector('#edit-soul-target')!, { target: { value: 'host:443' } })
     fireEvent.change(numberInputs[numberInputs.length - 2], { target: { value: '' } })
     fireEvent.change(numberInputs[numberInputs.length - 1], { target: { value: '' } })

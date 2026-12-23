@@ -94,7 +94,7 @@ describe('Reports', () => {
 
   it('shows the workspace summary and one row per soul with its budget', async () => {
     renderPage()
-    expect(screen.getByRole('heading', { name: "Scrolls of Ma'at" })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: "Reports" })).toBeInTheDocument()
     const row = (await screen.findByRole('link', { name: 'Database' })).closest('tr') as HTMLElement
     expect(within(row).getByText('95.000%')).toBeInTheDocument()
     expect(within(row).getByText('-300.0%')).toBeInTheDocument()
@@ -176,7 +176,7 @@ describe('Reports', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
     expect(fetchMock.mock.calls[0][0]).toMatch(/^\/api\/v1\/reports\/sla\.csv\?from=.*&target=99\.9$/)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Export judgments of Database as NDJSON' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Export checks of Database as NDJSON' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
     expect(fetchMock.mock.calls[1][0]).toMatch(/^\/api\/v1\/souls\/db\/judgments\/export\?from=.*&format=ndjson$/)
   })

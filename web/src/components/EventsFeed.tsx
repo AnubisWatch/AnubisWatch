@@ -137,7 +137,7 @@ function messageToEvent(message: WebSocketMessage): Event | null {
         id,
         type: 'info',
         // The server sends action: created | updated | deleted.
-        message: payload.action === 'created' ? 'Soul created' : payload.action === 'deleted' ? 'Soul deleted' : 'Soul updated',
+        message: payload.action === 'created' ? 'Monitor created' : payload.action === 'deleted' ? 'Monitor deleted' : 'Monitor updated',
         soulName: stringValue(payload.name) ?? stringValue(payload.id),
         timestamp
       }

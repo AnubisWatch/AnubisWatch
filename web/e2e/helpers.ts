@@ -46,7 +46,7 @@ export async function authenticate(
 
 /**
  * Authenticates and navigates the page to the given path,
- * waiting for the main shell to render (sidebar "Leave the Temple").
+ * waiting for the main shell to render (sidebar "Log out").
  */
 export async function loginAndNavigate(
 	page: Page,
@@ -55,7 +55,7 @@ export async function loginAndNavigate(
 ): Promise<void> {
 	await authenticate(page, server);
 	await page.goto(`${server.baseURL}${path}`);
-	await page.getByText("Leave the Temple").waitFor({ timeout: 10_000 });
+	await page.getByText("Log out").waitFor({ timeout: 10_000 });
 }
 
 /**

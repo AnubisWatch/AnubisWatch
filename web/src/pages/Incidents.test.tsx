@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from 'react-router-dom'
 import { Incidents } from "./Incidents";
 
 const mockGet = vi.fn();
@@ -59,7 +60,7 @@ describe("Incidents", () => {
 	});
 
 	it("renders incidents, filters them, and shows action buttons by status", async () => {
-		render(<Incidents />);
+		render(<Incidents />, { wrapper: MemoryRouter });
 
 		await waitFor(() => {
 			expect(screen.getByText("Payments API")).toBeInTheDocument();
@@ -116,7 +117,7 @@ describe("Incidents", () => {
 	});
 
 	it("acknowledges and resolves incidents, then refetches data", async () => {
-		render(<Incidents />);
+		render(<Incidents />, { wrapper: MemoryRouter });
 
 		await screen.findByText("Payments API");
 
@@ -130,22 +131,22 @@ describe("Incidents", () => {
 			expect(mockPost).toHaveBeenCalledWith("/incidents/inc-1/resolve");
 		});
 
-		expect(mockGet).toHaveBeenCalledTimes(3);
+		expect(mockGet.mock.calls.filter(([path]) => path === "/incidents")).toHaveLength(3);
 	});
 
 	it("handles null payloads and non-Error failures", async () => {
 		mockGet.mockResolvedValueOnce(null);
-		render(<Incidents />);
+		render(<Incidents />, { wrapper: MemoryRouter });
 		expect(await screen.findByText("No incidents found")).toBeInTheDocument();
 
 		mockGet.mockRejectedValueOnce("offline");
-		render(<Incidents />);
+		render(<Incidents />, { wrapper: MemoryRouter });
 		expect(await screen.findByText("Failed to load incidents")).toBeInTheDocument();
 	});
 
 	it("reports acknowledge failures and searches by incident and soul ids", async () => {
 		mockPost.mockRejectedValueOnce("nope");
-		render(<Incidents />);
+		render(<Incidents />, { wrapper: MemoryRouter });
 		await screen.findByText("Payments API");
 		fireEvent.change(screen.getByPlaceholderText("Search incidents..."), { target: { value: "inc-1" } });
 		expect(screen.getByText("Payments API")).toBeInTheDocument();
@@ -158,7 +159,7 @@ describe("Incidents", () => {
 
 	it("shows fetch and action errors", async () => {
 		mockGet.mockRejectedValueOnce(new Error("incidents unavailable"));
-		render(<Incidents />);
+		render(<Incidents />, { wrapper: MemoryRouter });
 
 		await waitFor(() => {
 			expect(screen.getByText("incidents unavailable")).toBeInTheDocument();
@@ -166,7 +167,7 @@ describe("Incidents", () => {
 
 		mockGet.mockResolvedValue(incidents);
 		mockPost.mockRejectedValueOnce(new Error("resolve failed"));
-		render(<Incidents />);
+		render(<Incidents />, { wrapper: MemoryRouter });
 
 		await screen.findByText("Payments API");
 		fireEvent.click(screen.getAllByRole("button", { name: "Resolve" })[0]);
@@ -174,5 +175,16 @@ describe("Incidents", () => {
 		await waitFor(() => {
 			expect(screen.getByText("resolve failed")).toBeInTheDocument();
 		});
+	});
+
+	it("shows the cause, the rule's name and how long it lasted, and links to the monitor", async () => {
+		mockGet.mockImplementation((path: string) => Promise.resolve(path.startsWith("/rules")
+			? { data: [{ id: "rule-3", name: "Any service down" }], pagination: { total: 1, offset: 0, limit: 100, has_more: false } }
+			: [{ ...incidents[2], events: [{ message: "old" }, { message: "alert", judgment: { message: "HTTP 503, expected 200" } }] }]));
+		render(<Incidents />, { wrapper: MemoryRouter });
+		expect(await screen.findByText("HTTP 503, expected 200")).toBeInTheDocument();
+		expect(await screen.findByText(/Any service down/)).toBeInTheDocument();
+		expect(screen.getByText("Lasted:").parentElement).toHaveTextContent("30 min");
+		expect(screen.getByRole("link", { name: "soul-3" })).toHaveAttribute("href", "/souls/soul-3");
 	});
 });

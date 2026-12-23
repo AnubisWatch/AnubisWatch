@@ -2171,6 +2171,39 @@ paths:
       summary: Get stats
       tags:
       - Stats
+  /api/v1/stats/activity:
+    get:
+      tags:
+      - Stats
+      summary: Check activity of the workspace
+      description: >-
+        Checks of all souls in equal buckets over the requested range:
+        5-minute buckets for 1h, hourly for 24h, calendar days for 7d, 30d,
+        90d and 1y. uptime_percent is null for a bucket with no checks.
+      parameters:
+      - name: range
+        in: query
+        description: Period the series covers.
+        schema:
+          type: string
+          enum: [1h, 24h, 7d, 30d, 90d, 1y]
+          default: 24h
+      - name: tz_offset_minutes
+        in: query
+        description: Caller's offset from UTC in minutes (east positive), used to align buckets. Defaults to 0.
+        schema:
+          type: integer
+          minimum: -840
+          maximum: 840
+      responses:
+        '200':
+          description: Activity series
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UptimeSeries'
+        '400':
+          description: Invalid range or tz_offset_minutes
   /api/v1/stats/overview:
     get:
       description: >-
@@ -4165,19 +4198,21 @@ components:
         windows:
           $ref: '#/components/schemas/UptimeWindows'
         series:
-          type: object
-          required: [range, step_seconds, points]
-          properties:
-            range:
-              type: string
-              enum: [1h, 24h, 7d, 30d, 90d, 1y]
-            step_seconds:
-              type: integer
-            points:
-              type: array
-              description: Equal buckets, oldest first.
-              items:
-                $ref: '#/components/schemas/UptimePoint'
+          $ref: '#/components/schemas/UptimeSeries'
+    UptimeSeries:
+      type: object
+      required: [range, step_seconds, points]
+      properties:
+        range:
+          type: string
+          enum: [1h, 24h, 7d, 30d, 90d, 1y]
+        step_seconds:
+          type: integer
+        points:
+          type: array
+          description: Equal buckets, oldest first.
+          items:
+            $ref: '#/components/schemas/UptimePoint'
     UptimeWindows:
       type: object
       description: The fixed trailing periods, keyed by "24h", "7d" and "30d".
@@ -4481,6 +4516,8 @@ components:
           - status_change
           - status_for
           - failure_rate
+          - degraded
+          - recovery
         threshold:
           type: integer
           minimum: 0

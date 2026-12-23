@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Server,
-  TrendingUp,
   Zap,
   Shield,
   RefreshCw,
@@ -16,7 +15,7 @@ import {
   Clock,
   Download
 } from 'lucide-react'
-import { useSouls, useStats, useClusterStatus, useJudgments } from '../api/hooks'
+import { useChannels, useRules, useSouls, useStats, useClusterStatus, useActivity } from '../api/hooks'
 import { Link } from 'react-router-dom'
 import {
   AreaChart,
@@ -30,7 +29,11 @@ import {
   Bar
 } from 'recharts'
 import { EventsFeed } from '../components/EventsFeed'
+import { GettingStarted } from '../components/GettingStarted'
+import { PageHeader } from '../components/PageHeader'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
+import { useCan } from '../utils/permissions'
+import { getStatusColor, getStatusLabel, getStatusText } from '../utils/statusUtils'
 
 interface SystemStatus {
   name: string
@@ -47,12 +50,10 @@ interface StatCardProps {
   value: string | number
   subtext: string
   icon: typeof Server
-  trend?: string
   color: StatCardColor
-  delay: number
 }
 
-const StatCard = ({ title, value, subtext, icon: Icon, trend, color, delay }: StatCardProps) => {
+const StatCard = ({ title, value, subtext, icon: Icon, color }: StatCardProps) => {
   const colors: Record<StatCardColor, string> = {
     amber: 'from-amber-500/20 to-amber-600/10 border-amber-500/20 text-amber-400',
     emerald: 'from-emerald-500/20 to-emerald-600/10 border-emerald-500/20 text-emerald-400',
@@ -66,55 +67,31 @@ const StatCard = ({ title, value, subtext, icon: Icon, trend, color, delay }: St
   }
 
   return (
-    <div
-      className={`relative overflow-hidden bg-gradient-to-br ${colors[color]} border rounded-2xl p-6
-                  group hover:scale-[1.02] hover:shadow-xl transition-all duration-500 animate-slide-up`}
-      style={{ animationDelay: `${delay}ms` }}
-    >
-      {/* Background Glow */}
-      <div className="absolute -top-20 -right-20 w-40 h-40 bg-white/5 rounded-full blur-3xl
-                      group-hover:bg-white/10 transition-all duration-700" />
-
-      <div className="relative">
-        <div className="flex items-start justify-between mb-4">
-          <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${colors[color].split(' ')[0]}
-                          flex items-center justify-center shadow-lg`}>
-            <Icon className="w-6 h-6 text-white" />
-          </div>
-          {trend && (
-            <span className={`flex items-center gap-1 text-sm font-medium ${
-              trend.startsWith('+') ? 'text-emerald-400' : 'text-gray-400'
-            }`}>
-              <TrendingUp className="w-4 h-4" />
-              {trend}
-            </span>
-          )}
-        </div>
-
-        <p className="text-gray-400 text-sm font-medium mb-1">{title}</p>
-        <p className="text-3xl font-bold text-white mb-2">{value}</p>
-        <p className="text-gray-500 text-xs">{subtext}</p>
+    <div className={`bg-gradient-to-br ${colors[color]} border rounded-2xl p-4 sm:p-5`}>
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-gray-400 text-sm font-medium">{title}</p>
+        <Icon className="w-5 h-5 shrink-0" />
       </div>
-
-      {/* Hover Shine Effect */}
-      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500
-                      bg-gradient-to-r from-transparent via-white/5 to-transparent -skew-x-12
-                      translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-1000" />
+      <p className="text-2xl sm:text-3xl font-bold text-white mt-2">{value}</p>
+      <p className="text-gray-500 text-xs mt-1">{subtext}</p>
     </div>
   )
 }
 
 export function Dashboard() {
   const later = useSafeTimeout()
-  const { souls, refetch: refetchSouls } = useSouls()
+  const { souls, loading: soulsLoading, error: soulsError, refetch: refetchSouls } = useSouls()
   const { data: statsData, error: statsError, refetch: refetchStats } = useStats()
   const { data: clusterData, error: clusterError } = useClusterStatus()
-  const { data: judgmentsData } = useJudgments()
+  const { data: activity, refetch: refetchActivity } = useActivity('24h')
+  const { rules, loading: rulesLoading } = useRules()
+  const { channels, loading: channelsLoading } = useChannels()
+  const can = useCan()
   const [refreshing, setRefreshing] = useState(false)
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([refetchSouls(), refetchStats()])
+    await Promise.all([refetchSouls(), refetchStats(), refetchActivity()])
     later(() => setRefreshing(false), 500)
   }
 
@@ -122,11 +99,13 @@ export function Dashboard() {
     window.print()
   }
 
+  const soulList = useMemo(() => Array.isArray(souls) ? souls : [], [souls])
+
   const stats = useMemo(() => {
-    const soulsArray = Array.isArray(souls) ? souls : []
+    const soulsArray = soulList
     const total = soulsArray.length
     const healthy = soulsArray.filter(s => s.status === 'healthy').length
-    const failed = soulsArray.filter(s => s.status === 'unhealthy').length
+    const failed = soulsArray.filter(s => s.enabled && s.status === 'unhealthy').length
     const enabled = soulsArray.filter(s => s.enabled).length
 
     return {
@@ -134,67 +113,28 @@ export function Dashboard() {
       healthy,
       failed,
       enabled,
-      uptime: statsData?.souls && statsData.souls.total > 0 ?
-        Math.round(((statsData.souls.healthy + statsData.souls.degraded) / Math.max(statsData.souls.total, 1)) * 1000) / 10 :
-        null,
       checksToday: statsData?.judgments?.today || 0,
       avgLatency: Math.round(statsData?.judgments?.avg_latency_ms || 0)
     }
-  }, [souls, statsData])
+  }, [soulList, statsData])
 
-  // Prepare chart data from judgments
-  const chartData = useMemo(() => {
-    if (!judgmentsData || judgmentsData.length === 0) {
-      // Return empty data for last 12 hours
-      return Array.from({ length: 12 }, (_, i) => ({
-        time: `${i}:00`,
-        latency: 0,
-        count: 0,
-        passed: 0,
-        failed: 0
-      }))
-    }
-
-    const judgments = judgmentsData
-    const now = new Date()
-    const hours = 12
-    const data = []
-
-    for (let i = hours - 1; i >= 0; i--) {
-      const hour = new Date(now.getTime() - i * 60 * 60 * 1000)
-      const hourStart = new Date(hour.setMinutes(0, 0, 0))
-      const hourEnd = new Date(hourStart.getTime() + 60 * 60 * 1000)
-
-      const hourJudgments = judgments.filter(j => {
-        const jTime = new Date(j.timestamp)
-        return jTime >= hourStart && jTime < hourEnd
-      })
-
-      const passed = hourJudgments.filter(j => j.status === 'passed').length
-      const failed = hourJudgments.filter(j => j.status === 'failed').length
-      const avgLatency = hourJudgments.length > 0
-        ? Math.round(hourJudgments.reduce((acc, j) => acc + j.latency, 0) / hourJudgments.length)
-        : 0
-
-      data.push({
-        time: hourStart.getHours() + ':00',
-        latency: avgLatency,
-        count: hourJudgments.length,
-        passed,
-        failed
-      })
-    }
-
-    return data
-  }, [judgmentsData])
+  const chartData = useMemo(() => (activity?.points ?? []).map(point => ({
+    time: `${String(new Date(point.start).getHours()).padStart(2, '0')}:00`,
+    // null leaves a gap: an hour without checks is not an hour at 0 ms.
+    latency: point.checks > 0 ? Math.round(point.avg_latency_ms) : null,
+    passed: point.up,
+    failed: point.failures,
+  })), [activity])
+  const hasActivity = chartData.some(point => point.latency !== null)
 
   const systemStatus: SystemStatus[] = [
     {
       name: 'Probe Engine',
-      status: stats.failed > 0 ? 'degraded' : 'operational',
-      value: `${stats.avgLatency}ms`,
+      // A monitor being down is the engine doing its job, not a fault in it.
+      status: 'operational',
+      value: `${stats.checksToday.toLocaleString()} checks`,
       icon: Activity,
-      color: stats.failed > 0 ? 'text-amber-400' : 'text-emerald-400'
+      color: 'text-emerald-400'
     },
     {
       name: clusterData?.is_clustered ? 'Cluster' : 'Standalone',
@@ -213,16 +153,19 @@ export function Dashboard() {
       color: statsError ? 'text-rose-400' : 'text-purple-400'
     },
     {
-      name: 'Alert Manager',
+      name: 'Alerts',
       // Failed deliveries are the one thing the counters can flag.
       status: (statsData?.alerts?.failed_alerts ?? 0) > 0 ? 'degraded' : 'operational',
       value: `${statsData?.alerts?.sent_alerts ?? 0} sent · ${statsData?.alerts?.failed_alerts ?? 0} failed`,
       icon: Shield,
-      color: (statsData?.alerts?.failed_alerts ?? 0) > 0 ? 'text-amber-400' : 'text-rose-400'
+      color: (statsData?.alerts?.failed_alerts ?? 0) > 0 ? 'text-amber-400' : 'text-emerald-400'
     },
   ]
 
-  const recentSouls = souls.slice(0, 5)
+  // Problems first, then in the order of the Monitors page.
+  const urgency = (soul: (typeof souls)[number]) => !soul.enabled ? 3 : soul.status === 'unhealthy' ? 0 : soul.status === 'degraded' ? 1 : 2
+  const recentSouls = [...soulList].sort((a, b) => urgency(a) - urgency(b)).slice(0, 5)
+  const setupLoading = soulsLoading || rulesLoading || channelsLoading
 
   return (
     <div className="space-y-8 animate-fade-in">
@@ -232,83 +175,68 @@ export function Dashboard() {
         <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-blue-500/5 rounded-full blur-[100px]" />
       </div>
 
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all duration-700 opacity-100 translate-y-0">
-        <div>
-          <div className="flex items-center gap-3 mb-1">
-            <div className="relative">
-              <img src="/anubis-icon.svg" alt="" className="w-8 h-8 animate-pulse" />
-            </div>
-            <h1 className="text-4xl font-cinzel font-bold gradient-gold-shine tracking-wider">Hall of Judgment</h1>
-          </div>
-          <p className="text-gray-400 font-cormorant italic">The eternal watch over your digital realm</p>
-        </div>
-
-        <div className="flex items-center gap-3">
+      <PageHeader title="Overview" lore="Hall of Judgment" description="The state of everything you monitor, right now.">
           <button
             onClick={handleExportPDF}
-            className="p-3 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 rounded-xl
-                       border border-emerald-500/30 hover:border-emerald-500/50 transition-all duration-300"
+            className="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all"
             aria-label="Export dashboard as PDF"
           >
             <Download className="w-5 h-5" />
           </button>
           <button
             onClick={handleRefresh}
-            className={`p-3 bg-[#D4AF37]/10 hover:bg-[#D4AF37]/20 text-[#D4AF37] rounded-xl
-                       border border-[#D4AF37]/30 hover:border-[#D4AF37]/50 transition-all duration-300
-                       ${refreshing ? 'animate-spin' : 'hover:rotate-180'}`}
+            className={`p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all ${refreshing ? 'animate-spin' : ''}`}
             aria-label="Refresh dashboard"
           >
             <RefreshCw className="w-5 h-5" />
           </button>
           <Link
-            to="/souls"
-            className="flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-[#B8860B] via-[#D4AF37] to-[#B8860B]
-                       hover:from-[#D4AF37] hover:via-[#F4D03F] hover:to-[#D4AF37] text-gray-950 rounded-xl transition-all duration-300
-                       font-cinzel font-bold shadow-lg shadow-[#D4AF37]/30 hover:shadow-[#D4AF37]/50
-                       hover:scale-105 active:scale-95 border border-[#D4AF37]"
+            to="/souls?new=1"
+            hidden={!can('souls:write')}
+            className="flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl transition-all font-medium shadow-lg shadow-amber-600/20"
           >
             <Plus className="w-5 h-5" />
-            Summon Soul
+            Add Monitor
           </Link>
-        </div>
-      </div>
+      </PageHeader>
+
+      {!setupLoading && !soulsError && (
+        <GettingStarted
+          hasMonitor={soulList.length > 0}
+          hasChannel={channels.length > 0}
+          hasRule={rules.length > 0}
+        />
+      )}
 
       {/* Stats Grid - Ancient Egypt themed */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
-          title="Total Souls"
+          title="Monitors"
           value={stats.total}
-          subtext="Monitored in the realm"
+          subtext={stats.total === stats.enabled ? 'All being checked' : `${stats.total - stats.enabled} paused`}
           icon={Target}
-          trend="+2"
-          color="gold"
-          delay={100}
+              color="gold"
         />
         <StatCard
-          title="Pure Hearts"
+          title="Healthy"
           value={stats.healthy}
-          subtext="Blessed services"
+          subtext="Responding normally"
           icon={CheckCircle2}
           color="turquoise"
-          delay={200}
         />
         <StatCard
-          title="Chaos"
+          title="Down"
           value={stats.failed}
-          subtext="Require judgment"
+          subtext={stats.failed > 0 ? 'Need attention' : 'Nothing is down'}
           icon={AlertTriangle}
-          color="carnelian"
-          delay={300}
+          color={stats.failed > 0 ? 'rose' : 'emerald'}
         />
         <StatCard
-          title="Balance"
-          value={stats.uptime === null ? 'N/A' : `${stats.uptime}%`}
-          subtext="Current soul health"
+          title="Average response"
+          value={stats.checksToday === 0 ? '—' : `${stats.avgLatency} ms`}
+          subtext="Last 24 hours"
           icon={Zap}
           color="blue"
-          delay={400}
         />
       </div>
 
@@ -324,7 +252,7 @@ export function Dashboard() {
                 <BarChart3 className="w-5 h-5 text-amber-400" />
                 Activity Overview
               </h2>
-              <p className="text-sm text-gray-500 mt-1">Response time and check volume over the last 12 hours</p>
+              <p className="text-sm text-gray-500 mt-1">Response time and checks per hour, last 24 hours</p>
             </div>
             <div className="flex items-center gap-2">
               <span className="flex items-center gap-1.5 text-sm text-gray-400">
@@ -335,12 +263,15 @@ export function Dashboard() {
           </div>
 
           {/* Charts */}
-          <div className="space-y-6">
+          {!hasActivity ? (
+            <p className="py-24 text-center text-sm text-gray-500">The charts fill in as checks run.</p>
+          ) : (
+          <div className="space-y-12">
             {/* Latency Chart */}
             <div className="h-64">
               <h3 className="text-sm font-medium text-gray-400 mb-3 flex items-center gap-2">
                 <Clock className="w-4 h-4" />
-                Average Latency (ms)
+                Average response time (ms)
               </h3>
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartData}>
@@ -374,8 +305,10 @@ export function Dashboard() {
                   <Area
                     type="monotone"
                     dataKey="latency"
+                    name="Response (ms)"
                     stroke="#f59e0b"
                     strokeWidth={2}
+                    dot={{ r: 2, fill: '#f59e0b' }}
                     fill="url(#latencyGradient)"
                   />
                 </AreaChart>
@@ -386,7 +319,7 @@ export function Dashboard() {
             <div className="h-48">
               <h3 className="text-sm font-medium text-gray-400 mb-3 flex items-center gap-2">
                 <Activity className="w-4 h-4" />
-                Health Checks (Passed vs Failed)
+                Checks per hour (passed and failed)
               </h3>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData}>
@@ -411,12 +344,13 @@ export function Dashboard() {
                       color: '#fff'
                     }}
                   />
-                  <Bar dataKey="passed" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="failed" fill="#f43f5e" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="passed" name="Passed" stackId="checks" fill="#10b981" />
+                  <Bar dataKey="failed" name="Failed" stackId="checks" fill="#f43f5e" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           </div>
+          )}
         </div>
 
         {/* Right Column */}
@@ -433,7 +367,7 @@ export function Dashboard() {
                 return (
                   <div
                     key={service.name}
-                    className="flex items-center justify-between p-3 rounded-xl bg-gray-800/30
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-gray-800/30
                                hover:bg-gray-800/50 transition-all duration-300 group"
                     style={{ animationDelay: `${i * 100}ms` }}
                   >
@@ -449,7 +383,7 @@ export function Dashboard() {
                         </p>
                       </div>
                     </div>
-                    <span className="text-sm text-gray-500 font-mono">{service.value}</span>
+                    <span className="text-xs text-gray-500 text-right">{service.value}</span>
                   </div>
                 )
               })}
@@ -468,12 +402,12 @@ export function Dashboard() {
             <EventsFeed maxEvents={5} />
           </div>
 
-          {/* Recent Souls */}
+          {/* Monitors */}
           <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-5">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Server className="w-5 h-5 text-amber-400" />
-                Recent Souls
+                Monitors
               </h2>
               <Link to="/souls" className="text-sm text-amber-400 hover:text-amber-300">
                 View All
@@ -481,7 +415,7 @@ export function Dashboard() {
             </div>
             <div className="space-y-2">
               {recentSouls.length === 0 ? (
-                <p className="text-sm text-gray-500 text-center py-4">No souls yet</p>
+                <p className="text-sm text-gray-500 text-center py-4">No monitors yet</p>
               ) : (
                 recentSouls.map((soul) => (
                   <Link
@@ -491,73 +425,24 @@ export function Dashboard() {
                                hover:bg-gray-800/50 transition-all group"
                   >
                     <div className={`w-8 h-8 rounded-lg flex items-center justify-center
-                                    ${soul.enabled ? 'bg-emerald-500/10' : 'bg-gray-700'}`}>
-                      <div className={`w-2 h-2 rounded-full ${soul.enabled ? 'bg-emerald-400' : 'bg-gray-500'}`} />
+                                    ${soul.enabled ? 'bg-gray-800' : 'bg-gray-700'}`}>
+                      <div className={`w-2 h-2 rounded-full ${soul.enabled ? getStatusColor(soul.status) : 'bg-gray-500'}`} />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-white truncate">{soul.name}</p>
                       <p className="text-xs text-gray-500 truncate">{soul.target}</p>
                     </div>
+                    <span className={`text-xs font-medium ${soul.enabled ? getStatusText(soul.status) : 'text-gray-500'}`}>
+                      {soul.enabled ? getStatusLabel(soul.status) : 'Paused'}
+                    </span>
                     <ArrowUpRight className="w-4 h-4 text-gray-500 group-hover:text-amber-400 transition-colors" />
                   </Link>
                 ))
               )}
             </div>
           </div>
-
-          {/* Quick Actions */}
-          <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-5">
-            <h2 className="text-lg font-semibold text-white mb-4">Quick Actions</h2>
-            <div className="grid grid-cols-2 gap-3">
-              <Link
-                to="/souls"
-                className="p-4 bg-gray-800/30 hover:bg-amber-500/10 rounded-xl border border-gray-700/30
-                           hover:border-amber-500/30 transition-all group"
-              >
-                <Server className="w-6 h-6 text-amber-400 mb-2 group-hover:scale-110 transition-transform" />
-                <p className="text-sm font-medium text-white">Add Soul</p>
-              </Link>
-              <Link
-                to="/alerts"
-                className="p-4 bg-gray-800/30 hover:bg-rose-500/10 rounded-xl border border-gray-700/30
-                           hover:border-rose-500/30 transition-all group"
-              >
-                <Shield className="w-6 h-6 text-rose-400 mb-2 group-hover:scale-110 transition-transform" />
-                <p className="text-sm font-medium text-white">Alerts</p>
-              </Link>
-            </div>
-          </div>
         </div>
       </div>
-
-      {/* Empty State */}
-      {stats.total === 0 && (
-        <div className="text-center py-16 animate-fade-in">
-          <div className="relative inline-block mb-6">
-            <div className="w-24 h-24 rounded-2xl bg-gradient-to-br from-amber-500/20 to-amber-600/10
-                            flex items-center justify-center border border-amber-500/20 animate-float">
-              <Target className="w-12 h-12 text-amber-400" />
-            </div>
-            <div className="absolute -bottom-2 -right-2 w-8 h-8 bg-emerald-500 rounded-full
-                            flex items-center justify-center animate-bounce">
-              <Plus className="w-5 h-5 text-white" />
-            </div>
-          </div>
-          <h3 className="text-2xl font-bold text-white mb-2">Start Monitoring</h3>
-          <p className="text-gray-400 mb-6 max-w-md mx-auto">
-            Add your first soul to begin monitoring your infrastructure. Track uptime, latency, and health status in real-time.
-          </p>
-          <Link
-            to="/souls"
-            className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-amber-600 to-amber-500
-                       text-white rounded-xl font-semibold hover:shadow-lg hover:shadow-amber-600/30
-                       transition-all hover:scale-105"
-          >
-            <Plus className="w-5 h-5" />
-            Create First Soul
-          </Link>
-        </div>
-      )}
     </div>
   )
 }

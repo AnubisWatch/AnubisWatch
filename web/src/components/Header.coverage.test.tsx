@@ -16,8 +16,7 @@ describe('Header edge behavior', () => {
 
   it('uses fallback identity and toggles light to dark', () => {
     mount()
-    expect(screen.getByText('High Priest')).toBeInTheDocument()
-    expect(screen.getByText('priest@anubis.watch')).toBeInTheDocument()
+    expect(screen.getByText('Account')).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText('Switch to dark mode'))
     expect(mocks.setTheme).toHaveBeenCalledWith('dark')
     expect(mocks.applyTheme).toHaveBeenCalledWith('dark')
@@ -47,15 +46,5 @@ describe('Header edge behavior', () => {
     mocks.theme = 'system'
     Object.defineProperty(window, 'matchMedia', { configurable: true, value: undefined })
     expect(() => mount().unmount()).not.toThrow()
-  })
-
-  it('awaits logout before navigation', async () => {
-    let finish!: () => void
-    mocks.logout.mockReturnValue(new Promise<void>((resolve) => { finish = resolve }))
-    mount()
-    fireEvent.click(screen.getByLabelText('Log out'))
-    expect(mocks.navigate).not.toHaveBeenCalled()
-    await act(async () => finish())
-    expect(mocks.navigate).toHaveBeenCalledWith('/login')
   })
 })

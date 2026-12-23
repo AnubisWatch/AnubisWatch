@@ -141,7 +141,7 @@ test.describe("Trigger Alert journey", () => {
 		).toBe(true);
 
 		await page.goto(`${server.baseURL}/incidents`);
-		await page.getByText("Leave the Temple").waitFor({ timeout: 10_000 });
+		await page.getByText("Log out").waitFor({ timeout: 10_000 });
 
 		// The incident should now be visible on the page.
 		await expect(page.getByText(SOUL_NAME).first()).toBeVisible({
