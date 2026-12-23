@@ -163,7 +163,7 @@ func (m *Manager) recordIncidentWithOutbox(rule *core.AlertRule, soul *core.Soul
 	} else {
 		updated = *target
 		updated.WorkspaceID = workspace
-		updated.Events = append(append([]core.AlertEvent(nil), target.Events...), *event)
+		updated.Events = appendIncidentEvent(target.Events, *event)
 	}
 	if err := m.outbox.SaveIncidentAndPendingAlertDeliveries(&updated, records); err != nil {
 		m.mu.Unlock()
@@ -190,6 +190,9 @@ func (m *Manager) recordIncidentWithOutbox(rule *core.AlertRule, soul *core.Soul
 	}
 	m.mu.Unlock()
 	m.incidentWriteMu.Unlock()
+	if !duplicate {
+		m.persistDedup(event)
+	}
 	m.dedupMu.Unlock()
 	if notify != nil {
 		notify()

@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A notification still undelivered after 24 hours, or whose channel was
   deleted, is dropped with a warning in the log.
 
+### Fixed
+
+- Restarting or upgrading a standalone server during an outage no longer sends
+  the same alert again: the rule's cooldown survives the restart.
+- An incident keeps the event that opened it and the 49 most recent ones. Every
+  failing check added one and rewrote the whole incident, so a long outage used
+  more disk and memory with each check.
+
 ### Documentation
 
 - The API reference says what `POST /api/v1/workspaces` does: it creates the

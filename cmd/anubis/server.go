@@ -1882,26 +1882,37 @@ func (a *alertStorageAdapter) SaveIncidentDurable(incident *core.Incident) error
 
 // SaveDedupState shares a notification dedup record across the cluster, so
 // the node that takes a soul over keeps honouring the rule cooldown (see
-// alert.DedupStateStore). Standalone dedup state stays in memory, as before.
+// alert.DedupStateStore). A standalone node stores it, so a restart or an
+// upgrade during an outage does not send the same alert again.
 func (a *alertStorageAdapter) SaveDedupState(workspaceID string, entry *core.AlertHistoryEntry) error {
-	if a.work == nil {
+	if a.work != nil {
+		return a.work.replicateAsync(dedupStateKey(workspaceID, entry.Key), entry)
+	}
+	if a.store == nil {
 		return nil
 	}
-	return a.work.replicateAsync(dedupStateKey(workspaceID, entry.Key), entry)
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	return a.store.Put(dedupStateKey(workspaceID, entry.Key), data)
 }
 
 // DeleteDedupState shares the release of a dedup record.
 func (a *alertStorageAdapter) DeleteDedupState(workspaceID, key string) error {
 	if a.work == nil {
-		return nil
+		if a.store == nil {
+			return nil
+		}
+		return a.store.Delete(dedupStateKey(workspaceID, key))
 	}
 	a.work.batcher.Enqueue(core.FSMCommand{Op: core.FSMDelete, Key: dedupStateKey(workspaceID, key), Origin: a.work.mgr.NodeID()})
 	return nil
 }
 
-// ListDedupState returns the shared dedup records of every workspace.
+// ListDedupState returns the stored dedup records of every workspace.
 func (a *alertStorageAdapter) ListDedupState() ([]*core.AlertHistoryEntry, error) {
-	if a.work == nil || a.store == nil {
+	if a.store == nil {
 		return nil, nil
 	}
 	var entries []*core.AlertHistoryEntry

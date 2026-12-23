@@ -108,8 +108,9 @@ func (m *Manager) Resync() {
 // record and send the alert again inside the cooldown. With a store that
 // implements this, every new dedup record (an alert about to be sent) and
 // every release (an alert that could not be delivered) is shared, and
-// LoadDedupState applies records shared by other nodes. Storage that does not
-// implement it keeps dedup state node-local, as a standalone node needs.
+// LoadDedupState applies records shared by other nodes. On a standalone node
+// the records make the cooldown survive a restart. Storage that does not
+// implement it keeps dedup state in memory.
 type DedupStateStore interface {
 	SaveDedupState(workspaceID string, entry *core.AlertHistoryEntry) error
 	DeleteDedupState(workspaceID, key string) error
@@ -160,7 +161,7 @@ func sharedHistoryKey(key string) bool {
 }
 
 // persistHistoryEntry shares a dedup or rate-limit record when the storage
-// supports it (cluster mode); standalone it is a no-op.
+// supports it.
 func (m *Manager) persistHistoryEntry(workspaceID string, entry core.AlertHistoryEntry) {
 	store, ok := m.storage.(DedupStateStore)
 	if !ok || entry.Key == "" {

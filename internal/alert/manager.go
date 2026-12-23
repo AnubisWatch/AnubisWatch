@@ -708,7 +708,9 @@ func (m *Manager) enqueueAlert(rule *core.AlertRule, event *core.AlertEvent) {
 			m.outboxPersistFailed.Add(1)
 			m.releaseDedupLocked(event)
 			m.logger.Error("Failed to persist notification", "soul_id", event.SoulID, "error", err)
+			return
 		}
+		m.persistDedup(event)
 		return
 	}
 	m.persistDedup(event)
@@ -719,6 +721,23 @@ func (m *Manager) enqueueAlert(rule *core.AlertRule, event *core.AlertEvent) {
 		m.releaseDedupLocked(event)
 		m.logger.Warn("Alert queue full, dropping event", "soul_id", event.SoulID)
 	}
+}
+
+// maxIncidentEvents bounds an incident's event list. Every failing check adds
+// an event and saves the whole incident, so without a bound a long outage
+// costs more disk and memory with each check.
+const maxIncidentEvents = 50
+
+// appendIncidentEvent returns a new list ending in event. Beyond the bound it
+// keeps the event that opened the incident and the most recent ones.
+func appendIncidentEvent(events []core.AlertEvent, event core.AlertEvent) []core.AlertEvent {
+	if len(events) < maxIncidentEvents {
+		return append(append(make([]core.AlertEvent, 0, len(events)+1), events...), event)
+	}
+	kept := make([]core.AlertEvent, 0, maxIncidentEvents)
+	kept = append(kept, events[0])
+	kept = append(kept, events[len(events)-(maxIncidentEvents-2):]...)
+	return append(kept, event)
 }
 
 // recordIncident creates a new open Incident if none exists for the given
@@ -732,7 +751,7 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 	for _, inc := range m.incidents {
 		if inc.RuleID == rule.ID && inc.SoulID == soul.ID && inc.Status != core.IncidentResolved {
 			// Open incident already exists — append the event for audit.
-			inc.Events = append(inc.Events, *event)
+			inc.Events = appendIncidentEvent(inc.Events, *event)
 			incToSave := inc
 			m.mu.Unlock()
 			if m.storage != nil {
