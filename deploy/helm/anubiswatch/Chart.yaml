@@ -2,8 +2,8 @@ apiVersion: v2
 name: anubiswatch
 description: A Helm chart for AnubisWatch - single-binary uptime monitoring with no external runtime services
 type: application
-version: 0.3.8
-appVersion: "v0.3.8"
+version: 0.3.9
+appVersion: "v0.3.9"
 home: https://github.com/AnubisWatch/anubiswatch
 sources:
   - https://github.com/AnubisWatch/anubiswatch

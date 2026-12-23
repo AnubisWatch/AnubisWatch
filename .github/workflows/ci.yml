@@ -96,6 +96,12 @@ jobs:
         working-directory: web
         run: pnpm install --frozen-lockfile
 
+      - name: Audit web dependencies
+        # The release preflight runs the same gate; finding an advisory here
+        # keeps it from surfacing only after the tag is pushed.
+        working-directory: web
+        run: pnpm audit --audit-level high
+
       - name: Check API types match the OpenAPI spec
         # src/api/schema.generated.ts is generated from
         # internal/api/openapi.yaml; fails when someone edits the spec without

@@ -138,7 +138,7 @@ func requestLiveBackup(dataDir string, req liveBackupRequest) (*backup.Backup, s
 	httpReq.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return nil, "", fmt.Errorf("the server is running but did not take the request (run this as root or the server's user; servers before 0.3.8 must be stopped first): %w", err)
+		return nil, "", fmt.Errorf("the server is running but did not take the request (run this as root or the server's user; servers before 0.3.9 must be stopped first): %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

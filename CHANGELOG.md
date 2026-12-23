@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.3.8] - 2026-12-23
+## [0.3.9] - 2026-12-23
+
+The first published release with these changes: v0.3.8 was tagged but never
+released, because its dependency check failed.
 
 ### Added
 
@@ -50,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Dashboard and build dependencies with known vulnerabilities are updated,
+  `es-toolkit` and `cross-spawn` among them, and every pull request now checks
+  for them.
 - Built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix the standard
   library and HTTP/2 vulnerabilities GO-2026-7037 to GO-2026-7052.
 

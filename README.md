@@ -180,7 +180,7 @@ docker compose --profile monitoring up -d
 ### Docker Image
 
 Images are published only to GitHub Container Registry, tagged with the
-release (`v0.3.8`, `0.3.8`, `0.3`, `0`) and `latest`:
+release (`v0.3.9`, `0.3.9`, `0.3`, `0`) and `latest`:
 
 ```bash
 docker pull ghcr.io/anubiswatch/anubiswatch:latest
