@@ -2030,6 +2030,31 @@ func (s *RESTServer) handleListRules(ctx *Context) error {
 	return ctx.JSON(http.StatusOK, response)
 }
 
+// channelExists reports whether a workspace has a channel, as the live alert
+// engine or storage knows it. In a cluster a channel just created on another
+// node may not have arrived here yet, so a missing one is looked up again once
+// this node has caught up. Without a leader the answer is yes: saving the rule
+// then fails with the right error.
+func (s *RESTServer) channelExists(workspace string) func(id string) bool {
+	lookup := func(id string) bool {
+		if ch, err := s.alert.GetChannel(id); err == nil && ch != nil {
+			return ch.WorkspaceID == "" || sameWorkspace(ch.WorkspaceID, workspace)
+		}
+		ch, err := s.store.GetChannelNoCtx(id, workspace)
+		return err == nil && ch != nil
+	}
+	return func(id string) bool {
+		if lookup(id) {
+			return true
+		}
+		barrier, ok := s.cluster.(interface{ ReadBarrier() error })
+		if !ok {
+			return false
+		}
+		return barrier.ReadBarrier() != nil || lookup(id)
+	}
+}
+
 func (s *RESTServer) handleCreateRule(ctx *Context) error {
 	var rule core.AlertRule
 	enabledSet, err := ctx.bindCreate(&rule)
@@ -2049,6 +2074,9 @@ func (s *RESTServer) handleCreateRule(ctx *Context) error {
 	}
 	if err := rule.ValidateMetrics(); err != nil {
 		return ctx.Error(http.StatusBadRequest, err.Error())
+	}
+	if id := rule.UnknownChannel(nil, s.channelExists(ctx.Workspace)); id != "" {
+		return ctx.Error(http.StatusBadRequest, fmt.Sprintf("unknown channel %q", id))
 	}
 
 	if err := s.alert.RegisterRule(&rule); err != nil {
@@ -2105,6 +2133,9 @@ func (s *RESTServer) handleUpdateRule(ctx *Context) error {
 	}
 	if err := rule.ValidateMetrics(); err != nil {
 		return ctx.Error(http.StatusBadRequest, err.Error())
+	}
+	if id := rule.UnknownChannel(existing, s.channelExists(ctx.Workspace)); id != "" {
+		return ctx.Error(http.StatusBadRequest, fmt.Sprintf("unknown channel %q", id))
 	}
 
 	if err := s.alert.RegisterRule(&rule); err != nil {

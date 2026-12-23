@@ -1912,7 +1912,7 @@ func TestHandleCreateChannel_InvalidDispatcherConfig(t *testing.T) {
 
 func TestHandleCreateRule(t *testing.T) {
 	storage := newMockStorage()
-	alert := &mockAlertManager{}
+	alert := &mockAlertManager{channels: map[string]*core.AlertChannel{"channel-1": {ID: "channel-1", WorkspaceID: "default"}}}
 	router := &Router{routes: make(map[string]map[string]Handler)}
 	server := &RESTServer{
 		config:     core.ServerConfig{Host: "localhost", Port: 8080},

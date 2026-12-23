@@ -43,6 +43,8 @@ type Server struct {
 	probe  ProbeEngine
 	auth   Authenticator
 	alerts AlertRegistrar
+
+	readBarrier func() error
 }
 
 // AlertRegistrar is the live alert engine. Rule and channel writes go to it as
@@ -60,6 +62,13 @@ type AlertRegistrar interface {
 // SetAlertRegistrar connects the live alert engine. It must be called before Start.
 func (s *Server) SetAlertRegistrar(r AlertRegistrar) *Server {
 	s.alerts = r
+	return s
+}
+
+// SetReadBarrier gives the server a call that returns once this cluster node has
+// every write committed before it. It must be called before Start.
+func (s *Server) SetReadBarrier(barrier func() error) *Server {
+	s.readBarrier = barrier
 	return s
 }
 
@@ -1657,6 +1666,9 @@ func (s *Server) CreateRule(ctx context.Context, req *v1.CreateRuleRequest) (*v1
 	if err := rule.ValidateMetrics(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	if id := rule.UnknownChannel(nil, s.channelExists(workspace)); id != "" {
+		return nil, status.Errorf(codes.InvalidArgument, "unknown channel %q", id)
+	}
 
 	if err := s.saveRule(rule); err != nil {
 		return nil, writeError(err, "failed to create rule")
@@ -1667,6 +1679,19 @@ func (s *Server) CreateRule(ctx context.Context, req *v1.CreateRuleRequest) (*v1
 		return nil, status.Errorf(codes.Internal, "rule created but could not be retrieved: %v", err)
 	}
 	return ruleToPB(created), nil
+}
+
+// channelExists looks a missing channel up again once this cluster node has
+// caught up: it may just have been created on another node. Without a leader
+// the answer is yes, and saving the rule fails with the right error.
+func (s *Server) channelExists(workspace string) func(id string) bool {
+	lookup := func(id string) bool {
+		ch, err := s.store.GetChannelNoCtx(id, workspace)
+		return err == nil && ch != nil
+	}
+	return func(id string) bool {
+		return lookup(id) || s.readBarrier != nil && (s.readBarrier() != nil || lookup(id))
+	}
 }
 
 // saveRule is saveChannel for rules.
@@ -1715,6 +1740,9 @@ func (s *Server) UpdateRule(ctx context.Context, req *v1.UpdateRuleRequest) (*v1
 	}
 	if err := next.ValidateMetrics(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if id := next.UnknownChannel(existing, s.channelExists(user.Workspace)); id != "" {
+		return nil, status.Errorf(codes.InvalidArgument, "unknown channel %q", id)
 	}
 
 	if err := s.saveRule(&next); err != nil {

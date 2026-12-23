@@ -23,6 +23,14 @@ import (
 
 var _ AlertRegistrar = (*alert.Manager)(nil)
 
+// newRuleServer has the channel the rules name.
+func newRuleServer(t *testing.T) (*Server, *mockGRPCStore, *alert.Manager) {
+	t.Helper()
+	srv, store, mgr := newRuleActivationServer(t)
+	store.channels["ch_1"] = &core.AlertChannel{ID: "ch_1", WorkspaceID: "default"}
+	return srv, store, mgr
+}
+
 func newRuleActivationServer(t *testing.T) (*Server, *mockGRPCStore, *alert.Manager) {
 	t.Helper()
 	store := newMockGRPCStore()
@@ -34,7 +42,7 @@ func newRuleActivationServer(t *testing.T) (*Server, *mockGRPCStore, *alert.Mana
 }
 
 func TestGRPCCreateRuleActivatesRuleWithItsCondition(t *testing.T) {
-	srv, _, mgr := newRuleActivationServer(t)
+	srv, _, mgr := newRuleServer(t)
 
 	resp, err := srv.CreateRule(testUserContext(), &v1.CreateRuleRequest{
 		Name:          "pager on 3 failures",
@@ -72,7 +80,7 @@ func TestGRPCCreateRuleRejectsInvalidRule(t *testing.T) {
 	}
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
-			srv, store, mgr := newRuleActivationServer(t)
+			srv, store, mgr := newRuleServer(t)
 			_, err := srv.CreateRule(testUserContext(), req)
 			if status.Code(err) != codes.InvalidArgument {
 				t.Fatalf("CreateRule error = %v, want InvalidArgument", err)
@@ -85,7 +93,7 @@ func TestGRPCCreateRuleRejectsInvalidRule(t *testing.T) {
 }
 
 func TestGRPCUpdateRuleActivatesChange(t *testing.T) {
-	srv, _, mgr := newRuleActivationServer(t)
+	srv, _, mgr := newRuleServer(t)
 	resp, err := srv.CreateRule(testUserContext(), &v1.CreateRuleRequest{
 		Name: "r", ConditionType: "consecutive_failures", ChannelId: "ch_1", Enabled: true,
 		Config: map[string]string{"threshold": "3"},
@@ -112,7 +120,7 @@ func TestGRPCUpdateRuleActivatesChange(t *testing.T) {
 }
 
 func TestGRPCUpdateRuleCanRepairConditionlessRule(t *testing.T) {
-	srv, store, mgr := newRuleActivationServer(t)
+	srv, store, mgr := newRuleServer(t)
 	// The shape older CreateRule calls stored: no condition.
 	store.rules["legacy"] = &core.AlertRule{ID: "legacy", Name: "legacy", Enabled: true, WorkspaceID: "default", Channels: []string{"ch_1"}}
 
@@ -136,7 +144,7 @@ func TestGRPCUpdateRuleCanRepairConditionlessRule(t *testing.T) {
 }
 
 func TestGRPCDeleteRuleDeactivatesRule(t *testing.T) {
-	srv, store, mgr := newRuleActivationServer(t)
+	srv, store, mgr := newRuleServer(t)
 	// Seed storage and the live engine directly, as a startup load would.
 	rule := &core.AlertRule{
 		ID: "live", Name: "live", Enabled: true, WorkspaceID: "default", Channels: []string{"ch_1"},
@@ -191,4 +199,32 @@ func (a *grpcBackedAlertStorage) SaveIncident(*core.Incident) error          { r
 func (a *grpcBackedAlertStorage) GetIncident(string) (*core.Incident, error) { return nil, nil }
 func (a *grpcBackedAlertStorage) ListActiveIncidents() ([]*core.Incident, error) {
 	return nil, nil
+}
+
+func TestGRPCRuleRefusesUnknownChannel(t *testing.T) {
+	srv, _, _ := newRuleServer(t)
+	req := &v1.CreateRuleRequest{Name: "r", ConditionType: "consecutive_failures", ChannelId: "gone", Enabled: true, Config: map[string]string{"threshold": "3"}}
+	if _, err := srv.CreateRule(testUserContext(), req); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("CreateRule = %v, want InvalidArgument", err)
+	}
+	req.ChannelId = "ch_1"
+	rule, err := srv.CreateRule(testUserContext(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.UpdateRule(testUserContext(), &v1.UpdateRuleRequest{Id: rule.Id, Config: map[string]string{"channel_ids": "gone"}}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("UpdateRule = %v, want InvalidArgument", err)
+	}
+}
+
+func TestGRPCRuleWaitsForChannelFromAnotherNode(t *testing.T) {
+	srv, store, _ := newRuleServer(t)
+	srv.SetReadBarrier(func() error {
+		store.channels["late"] = &core.AlertChannel{ID: "late", WorkspaceID: "default"}
+		return nil
+	})
+	req := &v1.CreateRuleRequest{Name: "r", ConditionType: "consecutive_failures", ChannelId: "late", Enabled: true, Config: map[string]string{"threshold": "3"}}
+	if _, err := srv.CreateRule(testUserContext(), req); err != nil {
+		t.Fatal(err)
+	}
 }

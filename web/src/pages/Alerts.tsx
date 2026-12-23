@@ -240,7 +240,8 @@ export function Alerts() {
     setRuleConsecutive(rule.consecutive || 1)
     setRuleDuration(rule.duration || 60)
     setRuleEnabled(rule.enabled)
-    setRuleChannels(rule.channels || [])
+    // A deleted channel has no checkbox, so it could not be unticked.
+    setRuleChannels((rule.channels || []).filter(id => channelsLoading || channelsError || channels.some(c => c.id === id)))
     setRuleAutoResolve(rule.auto_resolve ?? false)
     setShowRuleModal(true)
   }
@@ -499,6 +500,9 @@ export function Alerts() {
     )
   }
 
+  const rulesUsingDeletedChannel = deletingChannelId === null ? [] :
+    rules.filter(rule => rule.channels.includes(deletingChannelId)).map(rule => rule.name)
+
   const loading = activeTab === 'channels' ? channelsLoading : activeTab === 'rules' ? rulesLoading : false
   const error = activeTab === 'channels' ? channelsError : activeTab === 'rules' ? rulesError : null
 
@@ -721,6 +725,13 @@ export function Alerts() {
                       <div className="flex gap-1.5 flex-wrap">
                         {rule.channels.map(channelId => {
                           const channel = channels.find(c => c.id === channelId)
+                          if (!channel && !channelsLoading && !channelsError) {
+                            return (
+                              <span key={channelId} title="This rule sends nothing here. Edit the rule and choose another channel." className="px-2.5 py-1 bg-rose-500/10 text-rose-400 text-xs rounded-lg font-medium">
+                                Deleted channel
+                              </span>
+                            )
+                          }
                           return (
                             <span key={channelId} className="px-2.5 py-1 bg-gray-800 text-gray-400 text-xs rounded-lg font-medium">
                               {channel?.name || channelId}
@@ -1345,7 +1356,10 @@ export function Alerts() {
       <ConfirmDialog
         open={deletingChannelId !== null}
         title="Delete Alert Channel"
-        message={<>Are you sure you want to delete this alert channel? This action cannot be undone.</>}
+        message={<>
+          Are you sure you want to delete this alert channel? This action cannot be undone.
+          {rulesUsingDeletedChannel.length > 0 && <> These rules will no longer send alerts to it: <strong>{rulesUsingDeletedChannel.join(', ')}</strong>.</>}
+        </>}
         confirmLabel="Delete"
         onConfirm={handleConfirmDeleteChannel}
         onCancel={() => setDeletingChannelId(null)}

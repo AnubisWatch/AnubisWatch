@@ -659,6 +659,7 @@ func TestServer_DeleteChannel(t *testing.T) {
 // TestServer_CreateRule tests the CreateRule mutation RPC
 func TestServer_CreateRule(t *testing.T) {
 	store := newMockGRPCStore()
+	store.channels["ch_1"] = &core.AlertChannel{ID: "ch_1", WorkspaceID: "default"}
 	srv := NewServer(":0", store, &mockGRPCProbe{}, &mockAuthenticator{}, nil, nil, true)
 
 	resp, err := srv.CreateRule(testUserContext(), &v1.CreateRuleRequest{
