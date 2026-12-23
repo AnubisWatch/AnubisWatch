@@ -81,7 +81,8 @@ func TestAPIKeyEndToEnd(t *testing.T) {
 	// Hash-only persistence: no file under the data directory (WAL and
 	// snapshots included) holds the secret; the stored record is checked for
 	// the hash after the restart below.
-	secret := created.Key[strings.LastIndex(created.Key, "_")+1:]
+	// The secret is base64url and may itself contain "_".
+	secret := strings.TrimPrefix(created.Key, "anb_"+created.ID+"_")
 	hash := core.HashAPIKey(created.Key)
 	_ = filepath.WalkDir(dataDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

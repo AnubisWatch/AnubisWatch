@@ -127,7 +127,7 @@ func TestReportAndExportEndToEnd(t *testing.T) {
 		t.Fatalf("decode %q: %v", out.String(), err)
 	}
 	if len(report.Souls) != 1 || report.Souls[0].Checks != 40 || report.Souls[0].Failed != 4 || report.Souls[0].ErrorBudget == nil {
-		t.Fatalf("report = %+v", report)
+		t.Fatalf("report = %s", out.String())
 	}
 
 	out.Reset()

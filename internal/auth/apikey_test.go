@@ -250,7 +250,8 @@ func TestAPIKeyPersistsOnlyTheHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret := plaintext[strings.LastIndex(plaintext, "_")+1:]
+	// The secret is base64url and may itself contain "_".
+	secret := strings.TrimPrefix(plaintext, core.APIKeyPrefix+key.ID+"_")
 	if _, err := svc.AuthenticateKey(plaintext); err != nil {
 		t.Fatal(err)
 	}
