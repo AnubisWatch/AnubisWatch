@@ -57,7 +57,7 @@ test.describe("Login / Logout journey", () => {
 
 		await fillLoginForm(page);
 
-		await page.getByText("Leave the Temple").waitFor({ timeout: 10_000 });
+		await page.getByText("Log out").waitFor({ timeout: 10_000 });
 		expect(page.url()).not.toContain("/login");
 
 		expect(filterExpectedE2EIssues(issues)).toEqual([]);
@@ -93,10 +93,10 @@ test.describe("Login / Logout journey", () => {
 
 		await page.goto(`${server.baseURL}/login`);
 		await fillLoginForm(page);
-		await page.getByText("Leave the Temple").waitFor({ timeout: 10_000 });
+		await page.getByText("Log out").waitFor({ timeout: 10_000 });
 
 		// Click the logout button in the sidebar
-		await page.getByRole("button", { name: "Leave the Temple" }).click();
+		await page.getByRole("button", { name: "Log out" }).click();
 
 		await page.waitForURL("**/login", { timeout: 10_000 });
 		await expect(page.locator("#login-email")).toBeVisible();

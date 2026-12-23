@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type QuotaCounter, type QuotaUsage } from '../api/client'
 
 const rows: { key: 'souls' | 'journeys' | 'alert_channels' | 'team_members'; label: string }[] = [
-  { key: 'souls', label: 'Souls' },
+  { key: 'souls', label: 'Monitors' },
   { key: 'journeys', label: 'Journeys' },
   { key: 'alert_channels', label: 'Alert Channels' },
   { key: 'team_members', label: 'Team Members' },

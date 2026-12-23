@@ -15,8 +15,8 @@ it.each(['search', 'disabled', 'issues'])('shows and clears empty results for %s
     fireEvent.change(screen.getByRole('combobox'), { target: { value: mode } })
   }
   expect(screen.queryByText(journey.name)).not.toBeInTheDocument()
-  expect(screen.getByText('No voyages match your sacred filters')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Clear Sacred Filters' }))
+  expect(screen.getByText('No journeys match your filters')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Clear Filters' }))
   expect(screen.getByText(journey.name)).toBeInTheDocument()
   expect(screen.getByPlaceholderText('Search journeys...')).toHaveValue('')
   expect(screen.getByRole('combobox')).toHaveValue('all')

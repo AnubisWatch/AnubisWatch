@@ -14,6 +14,7 @@ import {
   type SLAResponse,
 } from '../api/reports'
 import { formatDateTime, useDisplayTimeZone } from '../utils/date'
+import { PageHeader } from '../components/PageHeader'
 
 const PRESETS: Array<{ id: Exclude<ReportPreset, 'custom'>; label: string }> = [
   { id: '7d', label: '7 days' },
@@ -134,11 +135,7 @@ export function Reports() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Scrolls of Ma'at</h1>
-          <p className="text-gray-400 mt-1 font-cormorant italic">Service levels weighed against their promises</p>
-        </div>
+      <PageHeader title="Reports" lore="Scrolls of Ma'at" description="Availability, downtime and error budget for a period.">
         <button
           type="button"
           onClick={() => download('sla', `/reports/sla.csv?${reportQuery(period, { target })}`, 'anubis-sla.csv')}
@@ -148,7 +145,7 @@ export function Reports() {
           <Download className="w-4 h-4" />
           {downloading === 'sla' ? 'Preparing…' : 'Download CSV'}
         </button>
-      </div>
+      </PageHeader>
 
       {/* Period and target */}
       <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-4 space-y-4">
@@ -274,7 +271,7 @@ export function Reports() {
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-gray-400 border-b border-gray-700/50">
-              <th className="px-4 py-3 font-medium">Soul</th>
+              <th className="px-4 py-3 font-medium">Monitor</th>
               <th className="px-4 py-3 font-medium">Availability</th>
               <th className="px-4 py-3 font-medium">Checks</th>
               <th className="px-4 py-3 font-medium">Failed</th>
@@ -288,15 +285,15 @@ export function Reports() {
           </thead>
           <tbody>
             {loading && !report && (
-              <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-500">Weighing the souls…</td></tr>
+              <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-500">Calculating…</td></tr>
             )}
             {report && report.souls.length === 0 && (
-              <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-500">No souls in this workspace yet.</td></tr>
+              <tr><td colSpan={10} className="px-4 py-8 text-center text-gray-500">No monitors in this workspace yet.</td></tr>
             )}
             {report?.souls.map((s) => (
               <tr key={s.soul_id} className="border-b border-gray-800/60 hover:bg-gray-800/30">
                 <td className="px-4 py-3">
-                  <Link to={`/souls/${s.soul_id}`} className="text-white hover:text-amber-300">{s.soul_name || s.soul_id}</Link>
+                  <Link to={`/souls/${s.soul_id}`} className="text-white whitespace-nowrap hover:text-amber-300">{s.soul_name || s.soul_id}</Link>
                   {s.soul_type && <span className="ml-2 text-xs text-gray-500 uppercase">{s.soul_type}</span>}
                 </td>
                 <td className={`px-4 py-3 font-medium ${availabilityColor(s.availability_percent, targetShown)}`}>
@@ -318,7 +315,7 @@ export function Reports() {
                         key={format}
                         type="button"
                         disabled={downloading !== null}
-                        aria-label={`Export judgments of ${s.soul_name || s.soul_id} as ${format.toUpperCase()}`}
+                        aria-label={`Export checks of ${s.soul_name || s.soul_id} as ${format.toUpperCase()}`}
                         onClick={() =>
                           download(
                             `${s.soul_id}-${format}`,

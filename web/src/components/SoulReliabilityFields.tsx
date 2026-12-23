@@ -39,7 +39,7 @@ export function SoulReliabilityFields({ formData, setFormData }: SoulReliability
                 onChange={(e) => setFormData({ ...formData, retries: numberOr(e.target.value, 0) })}
                 className={inputClass}
               />
-              <p className="mt-1 text-xs text-gray-500">Re-check a failure up to this many times before marking the soul dead (0-{MAX_SOUL_RETRIES}).</p>
+              <p className="mt-1 text-xs text-gray-500">Re-check a failure up to this many times before marking the monitor down (0-{MAX_SOUL_RETRIES}).</p>
             </div>
             <div>
               <label htmlFor="soul-retry-interval" className="block text-sm font-medium text-gray-300 mb-2">Retry interval (seconds)</label>

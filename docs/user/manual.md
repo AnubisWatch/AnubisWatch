@@ -25,28 +25,29 @@
 
 The AnubisWatch dashboard ("Hall of Ma'at") provides a complete overview of your monitoring infrastructure:
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│  AnubisWatch                    [Search] [Alerts] [Profile] │
-├──────────┬──────────────────────────────────────────────────┤
-│          │                                                  │
-│ Dashboard│  ┌─────────────┐  ┌─────────────┐  ┌──────────┐  │
-│ Souls    │  │   Total     │  │   Healthy   │  │  Failed  │  │
-│ Judgments│  │    42       │  │     40      │  │    2     │  │
-│ Alerts   │  └─────────────┘  └─────────────┘  └──────────┘  │
-│ Journeys │                                                  │
-│ Cluster  │  [Status Chart]                                  │
-│ Settings │                                                  │
-│          │  Recent Judgments                                │
-│          │  ┌──────────────────────────────────────────┐   │
-│          │  │ [Green] api.example.com      23ms  ✓     │   │
-│          │  │ [Red]   db.internal          timeout ✗   │   │
-│          │  │ [Green] cdn.site.com         45ms  ✓     │   │
-│          │  └──────────────────────────────────────────┘   │
-└──────────┴──────────────────────────────────────────────────┘
-```
+| Page | What it is for |
+|---|---|
+| Overview | The state of everything you monitor, problems first |
+| Monitors | The services you check; add, pause and edit them here |
+| Checks | The latest check results, from the last 24 hours |
+| Alerts | Rules (when you are alerted) and channels (where alerts go) |
+| Incidents | Problems the alert rules found: cause, duration, acknowledge, resolve |
+| Maintenance | Planned work during which no alerts are sent |
+| Reports | Uptime against a target for a period |
+| Journeys | Checks made of several steps |
+| Dashboards | Your own charts |
+| Cluster | The servers that share the monitoring (experimental) |
+| Status Pages | Public pages for your users |
+| Settings | Account, members, notifications and storage |
 
-## Managing Souls
+A new installation shows three steps on the Overview page: add a monitor, add a
+notification channel, choose when to be alerted.
+
+The small names beside the pages (Essence, Weighings, ...) are decoration. The
+API, CLI and configuration files call a monitor a **soul** and a check result a
+**judgment**.
+
+## Managing Monitors (Souls)
 
 ### What is a Soul?
 
@@ -54,9 +55,9 @@ A Soul represents a monitored target - it could be a website, API endpoint, data
 
 ### Creating a Soul
 
-1. Navigate to **Souls** in the sidebar
-2. Click **Add Soul** button
-3. Configure the soul:
+1. Open **Monitors** in the sidebar
+2. Click **Add Monitor**
+3. Fill in the form:
    - **Name**: Human-readable name
    - **Type**: HTTP, TCP, DNS, ICMP, etc.
    - **Target**: URL, IP address, or hostname
@@ -104,7 +105,7 @@ Timeout: 3 seconds
 
 ```bash
 # Import souls from JSON
-anubis import souls.json
+anubis souls import souls.json
 
 # Export souls to JSON
 anubis export souls > backup.json

@@ -16,7 +16,7 @@ export function SoulFilterBar({ search, onSearchChange, filter, onFilterChange, 
         <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
         <input
           type="text"
-          placeholder="Search souls by name or target..."
+          placeholder="Search monitors by name or target..."
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
           className="w-full bg-gray-900 border border-gray-700/50 rounded-xl pl-11 pr-4 py-3 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50 transition-colors"
@@ -31,7 +31,7 @@ export function SoulFilterBar({ search, onSearchChange, filter, onFilterChange, 
             onChange={(e) => onFilterChange(e.target.value)}
             className="bg-gray-900 border border-gray-700/50 rounded-xl pl-10 pr-8 py-3 text-sm text-white focus:outline-none focus:border-amber-500/50 appearance-none cursor-pointer"
           >
-            <option value="all">All Souls</option>
+            <option value="all">All Monitors</option>
             <option value="enabled">Active Only</option>
             <option value="disabled">Disabled Only</option>
             <option value="http">HTTP</option>

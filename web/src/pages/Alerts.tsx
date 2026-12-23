@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
  Bell,
  Plus,
@@ -32,6 +33,8 @@ import { useCan } from '../utils/permissions'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { formatDate, formatDateTime, useDisplayTimeZone } from '../utils/date'
 import { describeApiError } from '../utils/quota'
+import { PageHeader } from '../components/PageHeader'
+import { conditionDefaults, describeRule, editableConditions, type EditableCondition } from '../utils/alertConditions'
 
 type Severity = 'critical' | 'warning' | 'info'
 type ChannelType = 'slack' | 'email' | 'pagerduty' | 'webhook' | 'discord' | 'telegram' | 'opsgenie' | 'ntfy' | 'sms'
@@ -96,16 +99,36 @@ const channelConfig: Record<ChannelType, { icon: typeof Mail; color: string; bg:
   sms: { icon: Smartphone, color: 'text-lime-400', bg: 'bg-lime-500/10', label: 'SMS' },
 }
 
+function RuleNumber({ id, label, value, max, onChange }: { id: string; label: string; value: number; max?: number; onChange: (value: number) => void }) {
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm font-medium text-gray-300 mb-2">{label}</label>
+      <input
+        id={id}
+        type="number"
+        min={1}
+        max={max}
+        value={value > 0 ? value : ''}
+        onChange={(e) => onChange(Math.min(parseInt(e.target.value) || 0, max ?? Infinity))}
+        className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
+      />
+    </div>
+  )
+}
+
 export function Alerts() {
   // Dates follow Settings → Timezone; re-render when it changes.
   useDisplayTimeZone()
   const later = useSafeTimeout()
   const can = useCan()
-  const [activeTab, setActiveTab] = useState<'rules' | 'channels' | 'history'>('rules')
+  // The getting-started steps open the forms with ?new=channel or ?new=rule.
+  const [searchParams] = useSearchParams()
+  const requestedForm = searchParams.get('new')
+  const [activeTab, setActiveTab] = useState<'rules' | 'channels' | 'history'>(requestedForm === 'channel' ? 'channels' : 'rules')
   const [search, setSearch] = useState('')
   const [severityFilter, setSeverityFilter] = useState('all')
-  const [showChannelModal, setShowChannelModal] = useState(false)
-  const [showRuleModal, setShowRuleModal] = useState(false)
+  const [showChannelModal, setShowChannelModal] = useState(requestedForm === 'channel')
+  const [showRuleModal, setShowRuleModal] = useState(requestedForm === 'rule')
   const [editingChannel, setEditingChannel] = useState<AlertChannel | null>(null)
   const [editingRule, setEditingRule] = useState<AlertRule | null>(null)
   const [testingChannel, setTestingChannel] = useState<string | null>(null)
@@ -132,11 +155,11 @@ export function Alerts() {
 
   // Rule form state
   const [ruleName, setRuleName] = useState('')
-  const [ruleCondition, setRuleCondition] = useState('response_time')
-  const [ruleThreshold, setRuleThreshold] = useState(5000)
+  const [ruleCondition, setRuleCondition] = useState('downtime')
+  const [ruleThreshold, setRuleThreshold] = useState(conditionDefaults.downtime.threshold)
   const [ruleSeverity, setRuleSeverity] = useState<Severity>('critical')
-  const [ruleConsecutive, setRuleConsecutive] = useState(3)
-  const [ruleDuration, setRuleDuration] = useState(60)
+  const [ruleConsecutive, setRuleConsecutive] = useState(conditionDefaults.downtime.consecutive)
+  const [ruleDuration, setRuleDuration] = useState(conditionDefaults.downtime.duration)
   const [ruleEnabled, setRuleEnabled] = useState(true)
   const [ruleChannels, setRuleChannels] = useState<string[]>([])
   const [ruleAutoResolve, setRuleAutoResolve] = useState(true)
@@ -160,14 +183,20 @@ export function Alerts() {
     setSaving(false)
   }
 
+  // Each condition measures something else, so its numbers start over.
+  const changeRuleCondition = (condition: EditableCondition) => {
+    const defaults = conditionDefaults[condition]
+    setRuleCondition(condition)
+    setRuleThreshold(defaults.threshold)
+    setRuleDuration(defaults.duration)
+    setRuleConsecutive(defaults.consecutive)
+  }
+
   const resetRuleForm = () => {
     saveGeneration.current += 1
     setRuleName('')
-    setRuleCondition('response_time')
-    setRuleThreshold(5000)
+    changeRuleCondition('downtime')
     setRuleSeverity('critical')
-    setRuleConsecutive(3)
-    setRuleDuration(60)
     setRuleEnabled(true)
     setRuleChannels([])
     setRuleAutoResolve(true)
@@ -206,9 +235,9 @@ export function Alerts() {
     setEditingRule(rule)
     setRuleName(rule.name)
     setRuleCondition(rule.condition || 'response_time')
-    setRuleThreshold(rule.threshold ?? 5000)
+    setRuleThreshold(rule.threshold ?? 0)
     setRuleSeverity(rule.severity as Severity)
-    setRuleConsecutive(rule.consecutive || 3)
+    setRuleConsecutive(rule.consecutive || 1)
     setRuleDuration(rule.duration || 60)
     setRuleEnabled(rule.enabled)
     setRuleChannels(rule.channels || [])
@@ -236,6 +265,15 @@ export function Alerts() {
     deleteChannel,
     testChannel
   } = useChannels()
+
+  // Add Rule preselects the enabled channels; a form opened by link has to
+  // wait until they are loaded.
+  const preselect = useRef(requestedForm === 'rule')
+  useEffect(() => {
+    if (!preselect.current || channelsLoading) return
+    preselect.current = false
+    setRuleChannels(channels.filter(channel => channel.enabled).map(channel => channel.id))
+  }, [channels, channelsLoading])
 
   const {
     rules,
@@ -369,6 +407,11 @@ export function Alerts() {
   const handleSaveRule = async () => {
     if (!ruleName.trim()) return
     const channelIds = ruleChannels
+    const measured = ruleCondition === 'downtime' ? ruleConsecutive : ruleCondition === 'custom' ? 1 : ruleThreshold
+    if (!(measured > 0)) {
+      setRuleFormError('Enter a number greater than 0 for the condition.')
+      return
+    }
     if (channelIds.length === 0) {
       setRuleFormError('Select at least one channel to notify.')
       return
@@ -462,12 +505,7 @@ export function Alerts() {
   return (<>
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Divine Warnings</h1>
-          <p className="text-gray-400 mt-1 font-cormorant italic">Configure the sacred rituals that warn of chaos</p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader title="Alerts" lore="Divine Warnings" description="Choose when you are alerted, and where the alerts go.">
           <button
             onClick={handleRefresh}
             className={`p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all ${loading ? 'animate-spin' : ''}`}
@@ -495,15 +533,14 @@ export function Alerts() {
               Add Channel
             </button>
           )}
-        </div>
-      </div>
+      </PageHeader>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-400 text-sm font-medium">Sacred Laws</p>
+              <p className="text-gray-400 text-sm font-medium">Rules</p>
               <p className="text-2xl font-bold text-white mt-1">{stats.totalRules}</p>
             </div>
             <div className="w-10 h-10 bg-gray-800 rounded-xl flex items-center justify-center">
@@ -515,7 +552,7 @@ export function Alerts() {
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-400 text-sm font-medium">Living Laws</p>
+              <p className="text-gray-400 text-sm font-medium">Active Rules</p>
               <p className="text-2xl font-bold text-emerald-400 mt-1">{stats.activeRules}</p>
             </div>
             <div className="w-10 h-10 bg-emerald-500/10 rounded-xl flex items-center justify-center">
@@ -527,7 +564,7 @@ export function Alerts() {
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-400 text-sm font-medium">Choirs of Warning</p>
+              <p className="text-gray-400 text-sm font-medium">Channels</p>
               <p className="text-2xl font-bold text-amber-400 mt-1">{stats.totalChannels}</p>
             </div>
             <div className="w-10 h-10 bg-amber-500/10 rounded-xl flex items-center justify-center">
@@ -539,7 +576,7 @@ export function Alerts() {
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-400 text-sm font-medium">Cries of Chaos</p>
+              <p className="text-gray-400 text-sm font-medium">Open Incidents</p>
               <p className="text-2xl font-bold text-rose-400 mt-1">{stats.activeAlerts}</p>
             </div>
             <div className="w-10 h-10 bg-rose-500/10 rounded-xl flex items-center justify-center">
@@ -551,7 +588,7 @@ export function Alerts() {
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-gray-400 text-sm font-medium">Destruction</p>
+              <p className="text-gray-400 text-sm font-medium">Critical</p>
               <p className="text-2xl font-bold text-rose-500 mt-1">{stats.criticalAlerts}</p>
             </div>
             <div className="w-10 h-10 bg-rose-500/20 rounded-xl flex items-center justify-center">
@@ -637,15 +674,15 @@ export function Alerts() {
 
       {/* Content */}
       {activeTab === 'rules' && (
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-hidden" role="tabpanel" id="alerts-panel-rules" aria-labelledby="alerts-tab-rules">
+        <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-x-auto" role="tabpanel" id="alerts-panel-rules" aria-labelledby="alerts-tab-rules">
           {filteredRules.length === 0 ? (
             <div className="text-center py-16">
               <Settings className="w-12 h-12 text-gray-600 mx-auto mb-4" />
-              <h3 className="text-lg font-semibold text-white mb-2">No alert rules yet</h3>
-              <p className="text-gray-400 mb-4">Create your first alert rule to get notified when issues occur</p>
+              <h3 className="text-lg font-semibold text-white mb-2">{rules.length > 0 ? 'No rules match your search' : 'No alert rules yet'}</h3>
+              <p className="text-gray-400 mb-4">{rules.length > 0 ? 'Try another name or severity' : 'Create your first alert rule to get notified when issues occur'}</p>
               <button
                 onClick={handleOpenNewRule}
-                hidden={!can('rules:write')}
+                hidden={!can('rules:write') || rules.length > 0}
                 className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg transition-colors"
               >
                 Create Rule
@@ -675,7 +712,7 @@ export function Alerts() {
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <span className="text-gray-400 text-sm">{rule.condition} (threshold: {rule.threshold}ms)</span>
+                      <span className="text-gray-400 text-sm">{describeRule(rule)}</span>
                     </td>
                     <td className="px-6 py-4">
                       {getSeverityBadge(rule.severity as Severity)}
@@ -836,7 +873,7 @@ export function Alerts() {
       )}
 
       {activeTab === 'history' && (
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-hidden" role="tabpanel" id="alerts-panel-history" aria-labelledby="alerts-tab-history">
+        <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-x-auto" role="tabpanel" id="alerts-panel-history" aria-labelledby="alerts-tab-history">
           {incidentsLoading ? (
             <div className="flex items-center justify-center py-16" role="status" aria-label="Loading alert history">
               <div className="w-8 h-8 border-2 border-amber-500/30 border-t-amber-500 rounded-full animate-spin" />
@@ -857,7 +894,7 @@ export function Alerts() {
               <thead className="bg-gray-800/50">
                 <tr>
                   <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Alert</th>
-                  <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Soul</th>
+                  <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Monitor</th>
                   <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Severity</th>
                   <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Status</th>
                   <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Triggered</th>
@@ -871,13 +908,13 @@ export function Alerts() {
                       <div className="flex items-center gap-3">
                         {getSeverityIcon(alert.severity)}
                         <div>
-                          <p className="font-semibold text-white">Incident {alert.id}</p>
-                          <p className="text-xs text-gray-500 mt-0.5">Rule {alert.rule_id}</p>
+                          <p className="font-semibold text-white">{rules.find(r => r.id === alert.rule_id)?.name ?? alert.rule_id}</p>
+                          <p className="text-xs text-gray-500 mt-0.5">{alert.id}</p>
                         </div>
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <span className="text-gray-400">{alert.soul_name || alert.soul_id}</span>
+                      <Link to={`/souls/${alert.soul_id}`} className="text-gray-300 hover:text-amber-400">{alert.soul_name || alert.soul_id}</Link>
                     </td>
                     <td className="px-6 py-4">
                       {getSeverityBadge(alert.severity)}
@@ -904,6 +941,7 @@ export function Alerts() {
                         {alert.status === 'open' && (
                           <button
                             onClick={() => acknowledgeIncident(alert.id)}
+                            hidden={!can('rules:write')}
                             className="flex items-center gap-2 px-3 py-1.5 bg-emerald-500/10 text-emerald-400 rounded-lg text-sm font-medium hover:bg-emerald-500/20 transition-colors"
                           >
                             <Check className="w-4 h-4" />
@@ -929,7 +967,7 @@ export function Alerts() {
           aria-labelledby="channel-modal-title"
           onKeyDown={(e) => { if (e.key === 'Escape') { setShowChannelModal(false); resetChannelForm() } }}
         >
-          <div className="bg-gray-900 border border-gray-700/50 rounded-2xl w-full max-w-lg">
+          <div className="bg-gray-900 border border-gray-700/50 rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between p-6 border-b border-gray-700/50">
               <div>
                 <h2 id="channel-modal-title" className="text-xl font-semibold text-white">{editingChannel ? 'Edit Notification Channel' : 'Add Notification Channel'}</h2>
@@ -1149,7 +1187,7 @@ export function Alerts() {
           aria-labelledby="rule-modal-title"
           onKeyDown={(e) => { if (e.key === 'Escape') { setShowRuleModal(false); resetRuleForm() } }}
         >
-          <div className="bg-gray-900 border border-gray-700/50 rounded-2xl w-full max-w-lg">
+          <div className="bg-gray-900 border border-gray-700/50 rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between p-6 border-b border-gray-700/50">
               <div>
                 <h2 id="rule-modal-title" className="text-xl font-semibold text-white">{editingRule ? 'Edit Alert Rule' : 'Add Alert Rule'}</h2>
@@ -1162,63 +1200,60 @@ export function Alerts() {
 
             <div className="p-6 space-y-5">
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Name</label>
+                <label htmlFor="rule-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                 <input
+                  id="rule-name"
                   type="text"
                   value={ruleName}
                   onChange={(e) => setRuleName(e.target.value)}
-                  placeholder="e.g., High Latency"
+                  placeholder="e.g., Any service down"
                   className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Condition</label>
+                <label htmlFor="rule-condition" className="block text-sm font-medium text-gray-300 mb-2">Alert when</label>
                 <select
+                  id="rule-condition"
                   value={ruleCondition}
-                  onChange={(e) => setRuleCondition(e.target.value)}
+                  onChange={(e) => {
+                    // Only a rule that already has a custom condition offers it.
+                    if (e.target.value === 'custom') setRuleCondition('custom')
+                    else changeRuleCondition(e.target.value as EditableCondition)
+                  }}
                   className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
                 >
-                  <option value="response_time">Response Time &gt; threshold</option>
-                  <option value="error_rate">Error Rate &gt; threshold</option>
-                  <option value="downtime">Service Down</option>
-                  <option value="ssl_expiry">SSL Certificate Expiring</option>
+                  {editingRule?.condition === 'custom' && <option value="custom">{describeRule(editingRule)}</option>}
+                  {editableConditions.map((condition) => (
+                    <option key={condition.value} value={condition.value}>{condition.label}</option>
+                  ))}
                 </select>
+                <p className="mt-2 text-xs text-gray-500">
+                  {ruleCondition === 'custom'
+                    ? 'Set through the API or a config file. It is kept as it is unless you choose another.'
+                    : editableConditions.find((condition) => condition.value === ruleCondition)?.help}
+                </p>
               </div>
 
-              <div className="grid grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Threshold (ms)</label>
-                  <input
-                    type="number"
-                    value={ruleThreshold}
-                    onChange={(e) => setRuleThreshold(parseInt(e.target.value) || 5000)}
-                    min={100}
-                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Duration (s)</label>
-                  <input
-                    type="number"
-                    value={ruleDuration}
-                    onChange={(e) => setRuleDuration(parseInt(e.target.value) || 60)}
-                    min={1}
-                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Consecutive</label>
-                  <input
-                    type="number"
-                    value={ruleConsecutive}
-                    onChange={(e) => setRuleConsecutive(parseInt(e.target.value) || 3)}
-                    min={1}
-                    max={10}
-                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
-                  />
-                </div>
+              {ruleCondition !== 'custom' && (
+              <div className="grid grid-cols-2 gap-4">
+                {ruleCondition === 'downtime' && (
+                  <RuleNumber id="rule-consecutive" label="Failed checks in a row" value={ruleConsecutive} onChange={setRuleConsecutive} />
+                )}
+                {ruleCondition === 'response_time' && (
+                  <RuleNumber id="rule-threshold" label="Slower than (ms)" value={ruleThreshold} onChange={setRuleThreshold} />
+                )}
+                {ruleCondition === 'ssl_expiry' && (
+                  <RuleNumber id="rule-threshold" label="Days left" value={ruleThreshold} onChange={setRuleThreshold} />
+                )}
+                {ruleCondition === 'error_rate' && (
+                  <>
+                    <RuleNumber id="rule-threshold" label="Failed checks (%)" value={ruleThreshold} max={100} onChange={setRuleThreshold} />
+                    <RuleNumber id="rule-duration" label="Within (seconds)" value={ruleDuration} onChange={setRuleDuration} />
+                  </>
+                )}
               </div>
+              )}
 
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-3">Severity</label>
@@ -1260,7 +1295,7 @@ export function Alerts() {
                   onChange={(e) => setRuleAutoResolve(e.target.checked)}
                   className="w-5 h-5 rounded border-gray-600 bg-gray-800 text-emerald-500 focus:ring-emerald-500"
                 />
-                <span className="text-sm text-gray-300">Resolve incidents automatically when the soul recovers</span>
+                <span className="text-sm text-gray-300">Resolve incidents automatically when the monitor recovers</span>
               </label>
 
               <fieldset>

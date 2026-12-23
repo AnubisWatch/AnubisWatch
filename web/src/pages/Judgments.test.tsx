@@ -119,7 +119,7 @@ describe("Judgments", () => {
 		).toBeInTheDocument();
 		expect(screen.getByText("Connection timeout")).toBeInTheDocument();
 
-		fireEvent.change(screen.getByDisplayValue("All Judgments"), {
+		fireEvent.change(screen.getByDisplayValue("All Checks"), {
 			target: { value: "failed" },
 		});
 		expect(screen.queryByText("Payments API")).not.toBeInTheDocument();
@@ -128,7 +128,7 @@ describe("Judgments", () => {
 		).toBeInTheDocument();
 
 		fireEvent.change(
-			screen.getByPlaceholderText("Search by soul name or region..."),
+			screen.getByPlaceholderText("Search by monitor or region..."),
 			{
 				target: { value: "eu-west" },
 			},
@@ -141,7 +141,7 @@ describe("Judgments", () => {
 		).toBeInTheDocument();
 		expect(screen.queryByText("Billing Worker")).not.toBeInTheDocument();
 
-		fireEvent.click(screen.getByRole("button", { name: /refresh judgments/i }));
+		fireEvent.click(screen.getByRole("button", { name: /refresh checks/i }));
 		await waitFor(() => expect(refetch).toHaveBeenCalled());
 
 		fireEvent.click(screen.getByRole("button", { name: /export/i }));
@@ -165,16 +165,17 @@ describe("Judgments", () => {
 		const range = screen.getByDisplayValue("Last 24 Hours");
 		fireEvent.change(range, { target: { value: "1h" } });
 		expect(screen.getByText('Quoted "Name"')).toBeInTheDocument();
-		fireEvent.change(range, { target: { value: "7d" } });
+		expect(screen.queryByText("soul-1")).not.toBeInTheDocument();
+		fireEvent.change(range, { target: { value: "24h" } });
 		expect(screen.getByText("soul-1")).toBeInTheDocument();
-		fireEvent.change(range, { target: { value: "30d" } });
-		expect(screen.getByText("Billing Worker")).toBeInTheDocument();
+		// The API returns the last 24 hours only, so no longer range is offered.
+		expect(screen.queryByRole("option", { name: /7 days|30 days/i })).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /export/i }));
 		expect(createObjectURL).toHaveBeenCalled();
-		fireEvent.click(screen.getByLabelText("Refresh judgments"));
+		fireEvent.click(screen.getByLabelText("Refresh checks"));
 		await waitFor(() => expect(refetch).toHaveBeenCalled());
 		await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-		expect(screen.getByLabelText("Refresh judgments")).not.toHaveClass("animate-spin");
+		expect(screen.getByLabelText("Refresh checks")).not.toHaveClass("animate-spin");
 	});
 
 	it("shows latency and status code from the API, not a purity score", async () => {
@@ -191,7 +192,7 @@ describe("Judgments", () => {
 		render(<MemoryRouter><Judgments /></MemoryRouter>);
 
 		const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
-		expect(headers).toEqual(["Status", "Soul", "Latency", "Code", "Region", "Time"]);
+		expect(headers).toEqual(["Status", "Monitor", "Latency", "Code", "Region", "Time"]);
 		expect(screen.queryByText(/purity/i)).not.toBeInTheDocument();
 		const rows = screen.getAllByRole("row").slice(1);
 		expect(rows.map((r) => r.querySelectorAll("td")[2].textContent)).toEqual(["100ms", "300ms", "2000ms"]);
@@ -260,9 +261,32 @@ describe("Judgments", () => {
 			</MemoryRouter>,
 		);
 
-		expect(screen.getByText("No judgments yet")).toBeInTheDocument();
+		expect(screen.getByText("No checks yet")).toBeInTheDocument();
 		expect(
-			screen.getByRole("link", { name: /create your first soul/i }),
+			screen.getByRole("link", { name: /go to monitors/i }),
 		).toHaveAttribute("href", "/souls");
+	});
+
+	it("tells filters without a match from having no checks, and pages long lists", () => {
+		const many = Array.from({ length: 120 }, (_, i) => ({ ...sampleJudgments[0], id: `n-${i}`, region: "" }));
+		judgmentsMocks.useJudgments.mockReturnValue({ data: many, loading: false, error: null, refetch: vi.fn() });
+		render(<MemoryRouter><Judgments /></MemoryRouter>);
+		expect(screen.getAllByRole("row")).toHaveLength(51);
+		// No probe region anywhere: no empty column.
+		expect(screen.queryByText("Region")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Show more (50 of 120)" }));
+		expect(screen.getAllByRole("row")).toHaveLength(101);
+		fireEvent.change(screen.getByPlaceholderText(/search by monitor/i), { target: { value: "nothing like this" } });
+		expect(screen.getByText("No checks match your filters")).toBeInTheDocument();
+	});
+
+	it("shows only a failed check's message in red", () => {
+		judgmentsMocks.useJudgments.mockReturnValue({
+			data: [{ ...sampleJudgments[0], error: "HTTP 200 in 28ms" }, sampleJudgments[1]],
+			loading: false, error: null, refetch: vi.fn(),
+		});
+		render(<MemoryRouter><Judgments /></MemoryRouter>);
+		expect(screen.getByText("HTTP 200 in 28ms")).not.toHaveClass("text-rose-400");
+		expect(screen.getByText("Connection timeout")).toHaveClass("text-rose-400");
 	});
 });

@@ -179,6 +179,18 @@ export function useSoulUptime(soulId: string | undefined, range: UptimeRange = '
   )
 }
 
+/** The workspace's checks in equal buckets, oldest first. */
+export function useActivity(range: UptimeRange = '24h') {
+  const result = useApi<SoulUptime['series']>(
+    () => api.get<SoulUptime['series']>(`/stats/activity?range=${range}&tz_offset_minutes=${-new Date().getTimezoneOffset()}`),
+    [range]
+  )
+  // Hourly buckets change slowly; a busy install must not recount a day of
+  // checks on every result.
+  useRealtimeRefresh(['judgment'], result.refetch, 10_000)
+  return result
+}
+
 // Judgments API hooks
 export function useJudgments() {
   const result = useApi<Judgment[]>(() => api.get<Judgment[]>('/judgments'))

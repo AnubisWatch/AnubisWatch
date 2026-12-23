@@ -406,7 +406,13 @@ func (c *HTTPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 			// Build failure message
 			var failures []string
 			for _, a := range assertions {
-				if !a.Passed {
+				switch {
+				case a.Passed:
+				case a.Type == "status_code":
+					// Name the code that came back: it is the reason.
+					expected := strings.ReplaceAll(strings.Trim(a.Expected, "[]"), " ", ", ")
+					failures = append(failures, fmt.Sprintf("HTTP %s, expected %s", a.Actual, expected))
+				default:
 					failures = append(failures, a.Type+": expected "+a.Expected)
 				}
 			}

@@ -88,7 +88,7 @@ test.describe("View Incident journey", () => {
 		await waitForIncident(page, server, token, soul.id);
 
 		await page.goto(`${server.baseURL}/incidents`);
-		await page.getByText("Leave the Temple").waitFor({ timeout: 10_000 });
+		await page.getByText("Log out").waitFor({ timeout: 10_000 });
 
 		await expect(page.getByText(SOUL_NAME).first()).toBeVisible({
 			timeout: 10_000,

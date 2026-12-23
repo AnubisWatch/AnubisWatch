@@ -206,7 +206,7 @@ describe("DashboardDetail", () => {
 		fireEvent.change(screen.getByDisplayValue("Stat"), {
 			target: { value: "table" },
 		});
-		fireEvent.change(screen.getByDisplayValue("Souls"), {
+		fireEvent.change(screen.getByDisplayValue("Monitors"), {
 			target: { value: "alerts" },
 		});
 		fireEvent.change(screen.getByPlaceholderText("metric"), {

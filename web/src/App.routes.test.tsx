@@ -86,6 +86,7 @@ function apiBody(path: string, method: string) {
   if (path === '/api/v1/dashboards') return [dashboard]
   if (path === `/api/v1/dashboards/${dashboard.id}`) return dashboard
   if (path === `/api/v1/dashboards/${dashboard.id}/query` && method === 'POST') return { count: 1 }
+  if (path === '/api/v1/stats/activity') return { range: '24h', step_seconds: 3600, points: [] }
   if (path === '/api/v1/stats/overview') {
     return {
       souls: { total: 1, healthy: 1, degraded: 0, dead: 0 },
@@ -144,22 +145,22 @@ describe('App route smoke coverage', () => {
   })
 
   const routes = [
-    { path: '/', heading: 'Hall of Judgment' },
-    { path: '/souls', heading: 'Essence' },
+    { path: '/', heading: 'Overview' },
+    { path: '/souls', heading: 'Monitors' },
     { path: `/souls/${soul.id}`, heading: soul.name },
-    { path: `/souls/${soul.id}/edit`, heading: 'Edit Soul' },
-    { path: '/judgments', heading: 'Weighings' },
-    { path: '/alerts', heading: 'Divine Warnings' },
-    { path: '/incidents', heading: 'Cries of Chaos' },
-    { path: '/maintenance', heading: 'Sacred Rest' },
-    { path: '/reports', heading: "Scrolls of Ma'at" },
-    { path: '/journeys', heading: 'Voyages' },
-    { path: '/cluster', heading: 'Necropolis' },
-    { path: '/status-pages', heading: 'Temple Squares' },
-    { path: '/dashboards', heading: 'Custom Dashboards' },
+    { path: `/souls/${soul.id}/edit`, heading: 'Edit Monitor' },
+    { path: '/judgments', heading: 'Checks' },
+    { path: '/alerts', heading: 'Alerts' },
+    { path: '/incidents', heading: 'Incidents' },
+    { path: '/maintenance', heading: 'Maintenance' },
+    { path: '/reports', heading: "Reports" },
+    { path: '/journeys', heading: 'Journeys' },
+    { path: '/cluster', heading: 'Cluster' },
+    { path: '/status-pages', heading: 'Status Pages' },
+    { path: '/dashboards', heading: 'Dashboards' },
     { path: '/dashboards/new', heading: 'New Dashboard' },
     { path: `/dashboards/${dashboard.id}`, heading: dashboard.name },
-    { path: '/settings', heading: "Pharaoh's Chamber" },
+    { path: '/settings', heading: "Settings" },
   ]
 
   it.each(routes)('renders $path', async ({ path, heading }) => {
@@ -190,7 +191,7 @@ describe('App account gates', () => {
     )
     await renderRoute('/')
     expect(await screen.findByRole('heading', { name: 'Set your password' }, { timeout: 5000 })).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Hall of Judgment' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull()
   })
 
   it('serves the public accept-invite page', async () => {

@@ -21,7 +21,7 @@ it.each(cases)('maintenance count agrees with filter: $name', async ({ windows, 
   vi.setSystemTime(new Date('2030-01-01T11:00:00Z'))
   mocks.get.mockResolvedValue(windows)
   render(<Maintenance />)
-  await screen.findByRole('heading', { name: 'Sacred Rest' })
+  await screen.findByRole('heading', { name: 'Maintenance' })
   const count = (label: string) => screen.getAllByText(label).find(el => el.tagName === 'P')?.parentElement?.querySelector('p:last-child')?.textContent
   expect(count('Total')).toBe(String(windows.length))
   expect(count('Scheduled')).toBe(String(scheduled))

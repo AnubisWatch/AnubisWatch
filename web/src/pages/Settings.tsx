@@ -30,6 +30,7 @@ import { listTimeZones, setDisplayTimeZone } from '../utils/date'
 import { useThemeStore, applyTheme } from '../stores/themeStore'
 import { Link } from 'react-router-dom'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
+import { PageHeader } from '../components/PageHeader'
 
 type TabId = 'general' | 'security' | 'members' | 'notifications' | 'storage' | 'integrations'
 
@@ -143,12 +144,7 @@ export function Settings() {
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Pharaoh's Chamber</h1>
-          <p className="text-gray-400 mt-1 font-cormorant italic">Configure the sacred workings of the realm</p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader title="Settings" lore="Pharaoh's Chamber" description="Account, members, notifications and storage.">
           <button
             onClick={fetchConfig}
             className="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all"
@@ -177,8 +173,7 @@ export function Settings() {
             )}
             {saving ? 'Saving...' : saved ? 'Saved!' : 'Save Changes'}
           </button>
-        </div>
-      </div>
+      </PageHeader>
 
       {loading ? (
         <div className="flex items-center justify-center py-32" role="status" aria-label="Loading settings">
@@ -456,7 +451,7 @@ export function Settings() {
                     <div className="space-y-4">
                       <div>
                         <div className="flex items-center justify-between mb-2">
-                          <span className="text-sm text-gray-400">Today's Judgments</span>
+                          <span className="text-sm text-gray-400">Today's Checks</span>
                           <span className="text-sm text-white">{statsData?.judgments?.today || 0}</span>
                         </div>
                         <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
@@ -466,7 +461,7 @@ export function Settings() {
 
                       <div>
                         <div className="flex items-center justify-between mb-2">
-                          <span className="text-sm text-gray-400">Active Souls</span>
+                          <span className="text-sm text-gray-400">Monitors</span>
                           <span className="text-sm text-white">{statsData?.souls?.total || 0}</span>
                         </div>
                         <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
@@ -519,7 +514,7 @@ export function Settings() {
                     <h3 className="font-medium text-white mb-4">API Endpoints</h3>
                     <div className="space-y-2">
                       {[
-                        { path: '/api/v1/souls', desc: 'Souls management' },
+                        { path: '/api/v1/souls', desc: 'Monitors' },
                         { path: '/api/v1/judgments', desc: 'Health check results' },
                         { path: '/api/v1/channels', desc: 'Alert channels' },
                         { path: '/api/v1/rules', desc: 'Alert rules' },

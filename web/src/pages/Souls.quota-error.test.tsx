@@ -34,10 +34,10 @@ describe('Souls create quota refusal', () => {
         <Souls />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByRole('button', { name: /add soul/i }))
+    fireEvent.click(screen.getByRole('button', { name: /add monitor/i }))
     fireEvent.change(screen.getByPlaceholderText('e.g., Production API'), { target: { value: 'API' } })
     fireEvent.change(screen.getByTestId('soul-target'), { target: { value: 'https://example.com' } })
-    fireEvent.click(screen.getByRole('button', { name: /create soul/i }))
+    fireEvent.click(screen.getByRole('button', { name: /create monitor/i }))
 
     const banner = await screen.findByRole('alert')
     expect(banner).toHaveTextContent('Quota reached: this workspace may hold at most 2 souls.')
@@ -47,7 +47,7 @@ describe('Souls create quota refusal', () => {
 
     // Retrying clears the banner before the request goes out again.
     mockCreateSoul.mockResolvedValueOnce({ id: 's1' })
-    fireEvent.click(screen.getByRole('button', { name: /create soul/i }))
+    fireEvent.click(screen.getByRole('button', { name: /create monitor/i }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })

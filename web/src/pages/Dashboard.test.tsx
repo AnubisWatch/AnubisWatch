@@ -7,7 +7,9 @@ const dashboardMocks = vi.hoisted(() => ({
 	useSouls: vi.fn(),
 	useStats: vi.fn(),
 	useClusterStatus: vi.fn(),
-	useJudgments: vi.fn(),
+	useActivity: vi.fn(),
+	useRules: vi.fn(),
+	useChannels: vi.fn(),
 }));
 
 const printMock = vi.fn();
@@ -19,7 +21,9 @@ vi.mock("../api/hooks", async () => {
 		useSouls: dashboardMocks.useSouls,
 		useStats: dashboardMocks.useStats,
 		useClusterStatus: dashboardMocks.useClusterStatus,
-		useJudgments: dashboardMocks.useJudgments,
+		useActivity: dashboardMocks.useActivity,
+		useRules: dashboardMocks.useRules,
+		useChannels: dashboardMocks.useChannels,
 	};
 });
 
@@ -64,22 +68,15 @@ describe("Dashboard", () => {
 		dashboardMocks.useClusterStatus.mockReturnValue({
 			data: { is_clustered: true, peer_count: 3 },
 		});
-		dashboardMocks.useJudgments.mockReturnValue({
-			data: [
-				{
-					id: "j-1",
-					status: "passed",
-					latency: 100,
-					timestamp: "2026-07-06T10:00:00Z",
-				},
-				{
-					id: "j-2",
-					status: "failed",
-					latency: 400,
-					timestamp: "2026-07-06T10:30:00Z",
-				},
-			],
+		dashboardMocks.useActivity.mockReturnValue({
+			data: { range: "24h", step_seconds: 3600, points: [
+				{ start: "2026-07-06T09:00:00Z", checks: 0, up: 0, failures: 0, uptime_percent: null, avg_latency_ms: 0 },
+				{ start: "2026-07-06T10:00:00Z", checks: 2, up: 1, failures: 1, uptime_percent: 50, avg_latency_ms: 250 },
+			] },
+			refetch: vi.fn().mockResolvedValue(undefined),
 		});
+		dashboardMocks.useRules.mockReturnValue({ rules: [{ id: "r1" }], loading: false });
+		dashboardMocks.useChannels.mockReturnValue({ channels: [{ id: "c1" }], loading: false });
 	});
 
 	afterEach(() => {
@@ -94,16 +91,16 @@ describe("Dashboard", () => {
 		);
 
 		expect(
-			screen.getByRole("heading", { name: "Hall of Judgment" }),
+			screen.getByRole("heading", { name: "Overview" }),
 		).toBeInTheDocument();
-		expect(screen.getByText("Total Souls")).toBeInTheDocument();
-		expect(screen.getByText("Pure Hearts")).toBeInTheDocument();
-		expect(screen.getByText("Chaos")).toBeInTheDocument();
-		expect(screen.getByText("Balance")).toBeInTheDocument();
+		expect(screen.getAllByText("Monitors")).toHaveLength(2);
+		expect(screen.getByText("Down")).toBeInTheDocument();
+		expect(screen.getByText("Average response").parentElement?.parentElement).toHaveTextContent("140 ms");
+		expect(screen.queryByText("+2")).not.toBeInTheDocument();
+		expect(screen.queryByText("Get started")).not.toBeInTheDocument();
 		expect(screen.getByText("Activity Overview")).toBeInTheDocument();
 		expect(screen.getByText("System Status")).toBeInTheDocument();
-		expect(screen.getByText("Recent Souls")).toBeInTheDocument();
-		expect(screen.getByText("Quick Actions")).toBeInTheDocument();
+		expect(screen.getAllByText("Monitors")).toHaveLength(2);
 		expect(screen.getByText("Live feed")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: /Payments API/i })).toHaveAttribute(
 			"href",
@@ -112,13 +109,9 @@ describe("Dashboard", () => {
 		expect(
 			screen.getByRole("link", { name: /Billing Worker/i }),
 		).toHaveAttribute("href", "/souls/soul-2");
-		expect(screen.getByRole("link", { name: /Add Soul/i })).toHaveAttribute(
+		expect(screen.getByRole("link", { name: /Add Monitor/i })).toHaveAttribute(
 			"href",
-			"/souls",
-		);
-		expect(screen.getByRole("link", { name: /Alerts/i })).toHaveAttribute(
-			"href",
-			"/alerts",
+			"/souls?new=1",
 		);
 	});
 
@@ -140,7 +133,7 @@ describe("Dashboard", () => {
 		dashboardMocks.useClusterStatus.mockReturnValue({
 			data: { is_clustered: false, peer_count: 0 },
 		});
-		dashboardMocks.useJudgments.mockReturnValue({ data: [] });
+		dashboardMocks.useActivity.mockReturnValue({ data: null, refetch: vi.fn() });
 
 		render(
 			<MemoryRouter>
@@ -165,9 +158,9 @@ describe("Dashboard", () => {
 		dashboardMocks.useSouls.mockReturnValue({ souls: { slice: () => [] }, refetch: refetchSouls });
 		dashboardMocks.useStats.mockReturnValue({ data: undefined, refetch: refetchStats });
 		dashboardMocks.useClusterStatus.mockReturnValue({ data: undefined });
-		dashboardMocks.useJudgments.mockReturnValue({ data: undefined });
+		dashboardMocks.useActivity.mockReturnValue({ data: null, refetch: vi.fn() });
 		render(<MemoryRouter><Dashboard /></MemoryRouter>);
-		expect(screen.getByText("Start Monitoring")).toBeInTheDocument();
+		expect(screen.getByText("Get started")).toBeInTheDocument();
 		fireEvent.click(screen.getByLabelText("Refresh dashboard"));
 		await waitFor(() => expect(refetchSouls).toHaveBeenCalledOnce());
 		await act(async () => {
@@ -176,15 +169,18 @@ describe("Dashboard", () => {
 		await waitFor(() => expect(screen.getByLabelText("Refresh dashboard")).not.toHaveClass("animate-spin"));
 	});
 
-	it("aggregates judgments inside and outside the current hour", () => {
-		vi.setSystemTime(new Date("2026-07-06T10:30:00Z"));
-		dashboardMocks.useJudgments.mockReturnValue({ data: [
-			{ id: "j1", status: "passed", latency: 100, timestamp: "2026-07-06T10:05:00Z" },
-			{ id: "j2", status: "failed", latency: 300, timestamp: "2026-07-06T10:20:00Z" },
-			{ id: "j3", status: "passed", latency: 50, timestamp: "2026-07-05T00:00:00Z" },
-		] });
+	it("shows a monitor's real state and lists problems first", () => {
+		dashboardMocks.useSouls.mockReturnValue({ souls: [
+			{ id: "up", name: "Up one", target: "a", enabled: true, status: "healthy" },
+			{ id: "off", name: "Paused one", target: "b", enabled: false, status: "unhealthy" },
+			{ id: "down", name: "Down one", target: "c", enabled: true, status: "unhealthy" },
+		], refetch: vi.fn() });
 		render(<MemoryRouter><Dashboard /></MemoryRouter>);
-		expect(screen.getByText("Activity Overview")).toBeInTheDocument();
+		const rows = screen.getAllByRole("link", { name: / one/ });
+		expect(rows.map((row) => row.textContent)).toEqual(["Down onecDown", "Up oneaHealthy", "Paused onebPaused"]);
+		expect(rows[0].querySelector(".bg-rose-500")).toBeInTheDocument();
+		// A monitor being down is not a fault of the probe engine.
+		expect(screen.getByText("Probe Engine").parentElement).toHaveTextContent("Operational");
 	});
 
 	it("shows the empty state when no souls exist", () => {
@@ -200,7 +196,7 @@ describe("Dashboard", () => {
 		dashboardMocks.useClusterStatus.mockReturnValue({
 			data: { is_clustered: false, peer_count: 0 },
 		});
-		dashboardMocks.useJudgments.mockReturnValue({ data: [] });
+		dashboardMocks.useActivity.mockReturnValue({ data: null, refetch: vi.fn() });
 
 		render(
 			<MemoryRouter>
@@ -208,10 +204,10 @@ describe("Dashboard", () => {
 			</MemoryRouter>,
 		);
 
-		expect(screen.getByText("Start Monitoring")).toBeInTheDocument();
-		expect(
-			screen.getByRole("link", { name: /Create First Soul/i }),
-		).toHaveAttribute("href", "/souls");
-		expect(screen.getByText("No souls yet")).toBeInTheDocument();
+		expect(screen.getByText("The charts fill in as checks run.")).toBeInTheDocument();
+		// The guide opens the forms; steps already done are not links.
+		expect(screen.getByRole("link", { name: /1\. Add a monitor/ })).toHaveAttribute("href", "/souls?new=1");
+		expect(screen.queryByRole("link", { name: /2\. Add a channel/ })).not.toBeInTheDocument();
+		expect(screen.getByText("No monitors yet")).toBeInTheDocument();
 	});
 });

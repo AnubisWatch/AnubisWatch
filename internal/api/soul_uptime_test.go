@@ -308,3 +308,48 @@ func TestSoulUptimeUsesStoreTallies(t *testing.T) {
 		t.Fatalf("first bucket = %d checks at %s, want the fourth tally at %s", p.Checks, p.Start, store.ranges[3].Start)
 	}
 }
+
+// The dashboard's activity chart was built from the newest 100 checks of each
+// soul, so hours it still had data for were drawn as empty.
+func TestStatsActivityCountsEveryCheckOfTheWorkspace(t *testing.T) {
+	store := newMockStorage()
+	store.souls["a"] = &core.Soul{ID: "a", Name: "a", WorkspaceID: "default"}
+	store.souls["b"] = &core.Soul{ID: "b", Name: "b", WorkspaceID: "default"}
+	addJudgments(store, "a", time.Minute, core.SoulAlive, 150, 100*time.Millisecond)
+	addJudgments(store, "a", 10*time.Hour, core.SoulAlive, 30, 100*time.Millisecond)
+	addJudgments(store, "b", 10*time.Hour, core.SoulDead, 10, 500*time.Millisecond)
+	addJudgments(store, "other", time.Minute, core.SoulAlive, 5, time.Millisecond)
+	server := soulUptimeServer(store)
+	server.store = &workspaceAwareMetricsStorage{mockStorage: store, soulsByWorkspace: map[string][]*core.Soul{
+		"default":   {store.souls["a"], store.souls["b"]},
+		"elsewhere": {{ID: "other", Name: "other", WorkspaceID: "elsewhere"}},
+	}}
+	server.router.Handle("GET", "/api/v1/stats/activity", server.requireAuth(server.handleStatsActivity))
+
+	get := func(query string) (int, UptimeSeries) {
+		req := httptest.NewRequest("GET", "/api/v1/stats/activity"+query, nil)
+		req.Header.Set("Authorization", "Bearer valid-token")
+		rec := httptest.NewRecorder()
+		server.router.ServeHTTP(rec, req)
+		var series UptimeSeries
+		_ = json.Unmarshal(rec.Body.Bytes(), &series)
+		return rec.Code, series
+	}
+	code, series := get("")
+	if code != http.StatusOK || series.Range != "24h" || len(series.Points) != 24 {
+		t.Fatalf("status %d, range %q, %d points", code, series.Range, len(series.Points))
+	}
+	checks, failures := 0, 0
+	for _, p := range series.Points {
+		checks += p.Checks
+		failures += p.Failures
+	}
+	if checks != 190 || failures != 10 {
+		t.Errorf("checks = %d, failures = %d; want 190 and 10", checks, failures)
+	}
+	for _, query := range []string{"?range=2h", "?tz_offset_minutes=9000"} {
+		if code, _ := get(query); code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", query, code)
+		}
+	}
+}

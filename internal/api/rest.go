@@ -643,6 +643,7 @@ func (s *RESTServer) setupRoutes() {
 	// Stats
 	s.router.Handle("GET", "/api/v1/stats", s.requireAuth(s.handleStats))
 	s.router.Handle("GET", "/api/v1/stats/overview", s.requireAuth(s.handleStatsOverview))
+	s.router.Handle("GET", "/api/v1/stats/activity", s.requireAuth(s.handleStatsActivity))
 
 	// Cluster (Raft)
 	s.router.Handle("GET", "/api/v1/cluster/status", s.requireAuth(s.handleClusterStatus))

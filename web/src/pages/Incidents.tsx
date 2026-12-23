@@ -1,8 +1,35 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { AlertTriangle, CheckCircle, Clock, User, Search, Filter } from 'lucide-react'
-import { api, type Incident } from '../api/client'
+import { api, type AlertRule, type Incident } from '../api/client'
+import { fetchAllPages } from '../api/pagination'
+import { PageHeader } from '../components/PageHeader'
+import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
+import { formatSeconds } from '../utils/alertConditions'
 import { useCan } from '../utils/permissions'
 import { formatDateTime, useDisplayTimeZone } from '../utils/date'
+
+/** The reason of the latest alert event, e.g. the failed check's message. */
+function incidentCause(incident: Incident): string {
+  for (const event of [...(incident.events ?? [])].reverse()) {
+    const judgment = event.judgment as { message?: string } | null | undefined
+    const text = judgment?.message || event.message
+    if (typeof text === 'string' && text) return text
+  }
+  return ''
+}
+
+/** How long the incident lasted, or has lasted so far. */
+function incidentDuration(incident: Incident): string {
+  const end = incident.resolved_at ? Date.parse(incident.resolved_at) : Date.now()
+  const seconds = Math.max(0, Math.round((end - Date.parse(incident.started_at)) / 1000))
+  if (!Number.isFinite(seconds)) return '—'
+  if (seconds < 60) return formatSeconds(seconds)
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} d ${hours % 24} h`
+}
 
 export function Incidents() {
   // Dates follow Settings → Timezone; re-render when it changes.
@@ -11,16 +38,20 @@ export function Incidents() {
   const [incidents, setIncidents] = useState<Incident[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [ruleNames, setRuleNames] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [severityFilter, setSeverityFilter] = useState<string>('all')
 
   useEffect(() => {
     fetchIncidents()
+    // Names only; without them the rule's ID is shown.
+    fetchAllPages<AlertRule>('/rules')
+      .then((rules) => setRuleNames(Object.fromEntries((rules.data ?? []).map((rule) => [rule.id, rule.name]))))
+      .catch(() => {})
   }, [])
 
   const fetchIncidents = async () => {
-    setLoading(true)
     try {
       const result = await api.get<Incident[]>('/incidents')
       setIncidents(result ?? [])
@@ -31,6 +62,8 @@ export function Incidents() {
       setLoading(false)
     }
   }
+
+  useRealtimeRefresh(['incident', 'alert'], fetchIncidents)
 
   const handleAcknowledge = async (id: string) => {
     try {
@@ -84,14 +117,11 @@ export function Incidents() {
   const openCount = incidents.filter((i) => i.status === 'open').length
   const ackedCount = incidents.filter((i) => i.status === 'acknowledged').length
   const resolvedCount = incidents.filter((i) => i.status === 'resolved').length
-  const criticalCount = incidents.filter((i) => i.severity === 'critical').length
+  const criticalCount = incidents.filter((i) => i.severity === 'critical' && i.status !== 'resolved').length
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Cries of Chaos</h1>
-        <p className="text-gray-400 mt-1 font-cormorant italic">Track the disturbances in the realm</p>
-      </div>
+      <PageHeader title="Incidents" lore="Cries of Chaos" description="Problems your alert rules found, from the first alert until they are resolved." />
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -109,7 +139,7 @@ export function Incidents() {
         </div>
         <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-4">
           <p className="text-gray-400 text-sm">Critical</p>
-          <p className="text-2xl font-bold text-red-400">{criticalCount}</p>
+          <p className="text-2xl font-bold text-red-400" title="Critical incidents not resolved yet">{criticalCount}</p>
         </div>
       </div>
 
@@ -183,16 +213,17 @@ export function Incidents() {
             filtered.map((inc) => {
               const StatusIcon = statusIcons[inc.status]?.icon || AlertTriangle
               const statusColor = statusIcons[inc.status]?.color || 'text-gray-400'
+              const cause = incidentCause(inc)
               return (
                 <div
                   key={inc.id}
                   className={`bg-gradient-to-br from-gray-900 to-gray-800/50 border rounded-2xl p-5 ${severityColors[inc.severity] || severityColors.info}`}
                 >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-2">
-                        <StatusIcon className={`w-5 h-5 ${statusColor}`} />
-                        <span className="font-semibold text-white">{inc.soul_name || inc.soul_id}</span>
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 mb-2">
+                        <StatusIcon className={`w-5 h-5 shrink-0 ${statusColor}`} />
+                        <Link to={`/souls/${inc.soul_id}`} className="font-semibold text-white hover:text-amber-400">{inc.soul_name || inc.soul_id}</Link>
                         <span className={`text-xs px-2 py-0.5 rounded-md border ${severityColors[inc.severity]}`}>
                           {inc.severity}
                         </span>
@@ -201,12 +232,17 @@ export function Incidents() {
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-gray-400 mt-3">
+                      {cause && <p className="text-sm text-gray-300 break-words">{cause}</p>}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-xs text-gray-400 mt-3">
                         <div>
                           <span className="text-gray-500">Started:</span> {formatDate(inc.started_at)}
                         </div>
                         <div>
-                          <span className="text-gray-500">Rule:</span> {inc.rule_id}
+                          <span className="text-gray-500">Rule:</span> {ruleNames[inc.rule_id] ?? inc.rule_id}
+                        </div>
+                        <div>
+                          <span className="text-gray-500">{inc.resolved_at ? 'Lasted:' : 'Ongoing for:'}</span> {incidentDuration(inc)}
                         </div>
                         {inc.acked_at && (
                           <div>
@@ -233,7 +269,7 @@ export function Incidents() {
                     </div>
 
                     {/* Actions */}
-                    <div className="flex flex-col gap-2 shrink-0">
+                    <div className="flex sm:flex-col gap-2 shrink-0">
                       {inc.status === 'open' && (
                         <button
                           onClick={() => handleAcknowledge(inc.id)}

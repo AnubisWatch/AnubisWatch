@@ -148,3 +148,54 @@
 .light button:not([class*="text-white"]):not([class*="text-amber"]):not([class*="text-yellow"]):not([class*="text-green"]):not([class*="text-emerald"]):not([class*="text-red"]):not([class*="text-rose"]):not([class*="text-blue"]):not([class*="text-purple"]) {
   color: #111827;
 }
+
+/* Translucent greys are rows and boxes inside white cards */
+.light .bg-gray-800\/30,
+.light .bg-gray-800\/40,
+.light .bg-gray-800\/60,
+.light .bg-gray-700\/40,
+.light .bg-gray-700\/50,
+.light .bg-gray-900\/60,
+.light .bg-gray-950\/50 {
+  background-color: #f3f4f6 !important;
+}
+
+.light .bg-gray-950\/90 {
+  background-color: rgba(255, 255, 255, 0.92) !important;
+}
+
+/* The near-white middle of the gold shine disappears on white */
+.light .gradient-gold-shine {
+  background: linear-gradient(90deg, #7a5a08 0%, #a67c00 50%, #7a5a08 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: none;
+}
+
+.light [class*="text-[#D4AF37]/"] {
+  color: #8a6a10 !important;
+}
+
+/* The dark theme's 400 shades are too pale to read on white */
+.light .text-amber-400 { color: #b45309 !important; }
+.light .text-emerald-400 { color: #047857 !important; }
+.light .text-rose-400,
+.light .text-red-400 { color: #be123c !important; }
+.light .text-blue-400,
+.light .text-sky-400 { color: #1d4ed8 !important; }
+.light .text-purple-400 { color: #7e22ce !important; }
+
+/* Table rows, chart grids and empty progress tracks */
+.light .divide-gray-700\/50 > :not(:last-child),
+.light .divide-gray-700 > :not(:last-child),
+.light .divide-gray-800 > :not(:last-child) {
+  border-color: #e5e7eb !important;
+}
+
+.light .recharts-cartesian-grid line {
+  stroke: #e5e7eb;
+}
+
+.light .bg-gray-700.rounded-full {
+  background-color: #e5e7eb !important;
+}

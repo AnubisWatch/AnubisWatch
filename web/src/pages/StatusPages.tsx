@@ -27,6 +27,7 @@ import { useStatusPages, useSouls } from '../api/hooks'
 import type { StatusPage, StatusPageVisibility } from '../api/client'
 import { useCan } from '../utils/permissions'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
+import { PageHeader } from '../components/PageHeader'
 
 interface ServiceStatus {
   id: string
@@ -283,12 +284,7 @@ export function StatusPages() {
   return (<>
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Temple Squares</h1>
-          <p className="text-gray-400 mt-1 font-cormorant italic">Public status shrines for your realm</p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader title="Status Pages" lore="Temple Squares" description="Pages that show your visitors whether your services are up.">
           <button
             onClick={handleRefresh}
             className={`p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all ${refreshing ? 'animate-spin' : ''}`}
@@ -304,8 +300,7 @@ export function StatusPages() {
             <Plus className="w-4 h-4" />
             Create Page
           </button>
-        </div>
-      </div>
+      </PageHeader>
 
       {loading ? (
         <div className="flex items-center justify-center py-32" role="status" aria-label="Loading status pages">
@@ -325,7 +320,7 @@ export function StatusPages() {
       ) : (
         <>
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
           <div className="flex items-start justify-between">
             <div>

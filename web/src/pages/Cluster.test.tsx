@@ -101,8 +101,12 @@ describe("Cluster", () => {
     mockStats({ data: { souls: { total: 5 }, judgments: { today: 42 } } });
     render(<Cluster />);
 
-    // "solo" appears in role label, role cell (2x), and node role cell (4 total)
-    expect(screen.getAllByText("solo")).toHaveLength(4);
+    expect(screen.getByText("Standalone")).toBeInTheDocument();
+    expect(screen.getByText("42")).toBeInTheDocument();
+    // One server has no list of servers, but learns how to add some.
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByText("sudo anubis cluster init")).toBeInTheDocument();
+    expect(screen.getByText("Experimental")).toBeInTheDocument();
   });
 
   it("renders clustered mode as leader", () => {
@@ -130,15 +134,13 @@ describe("Cluster", () => {
     render(<Cluster />);
 
     expect(screen.getByRole("cell", { name: /leader-1/ })).toBeInTheDocument();
-    expect(screen.getAllByText("7")).toHaveLength(2);
-    expect(screen.getAllByText("3")).toHaveLength(2);
-    expect(screen.getByText("Enabled")).toBeInTheDocument();
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText("1 of 1")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /join cluster/i }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Add Node")).toBeInTheDocument();
-    // leader appears in status cell (label + badge), role cell (label + badge) = 4 times
-    expect(screen.getAllByText("leader")).toHaveLength(4);
+    expect(screen.getByText("sudo anubis cluster token")).toBeInTheDocument();
+    expect(screen.getByText("leader")).toBeInTheDocument();
   });
 
   it("renders clustered mode as follower", () => {
@@ -171,22 +173,22 @@ describe("Cluster", () => {
     expect(
       screen.queryByRole("button", { name: /join cluster/i }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Add Node")).toBeInTheDocument();
-    // follower appears in status cell (label + badge), role cell (label + badge) = 4 times
-    expect(screen.getAllByText("follower")).toHaveLength(4);
+    expect(screen.getByText("sudo anubis cluster token")).toBeInTheDocument();
+    expect(screen.getByText("follower")).toBeInTheDocument();
   });
 
-  it("renders default unknown node values and pluralizes multiple peers", () => {
-    mockCluster({ data: null });
+  it("counts and marks servers that do not respond", () => {
+    mockCluster({ data: { is_clustered: true, node_id: "known", state: "follower", term: 2, peer_count: 1, leader: "" } });
     mockPeers({ data: [
-      { id: "mystery", name: "mystery", address: "", state: "candidate", last_contact: "later" },
+      { id: "mystery", name: "mystery", address: "", state: "unreachable", last_contact: "later" },
       { id: "known", name: "known", address: "10.0.0.2", state: "follower", last_contact: "now" },
     ] });
     mockStats();
     render(<Cluster />);
-    expect(screen.getByText("2 nodes")).toBeInTheDocument();
-    expect(screen.getAllByText("candidate")).toHaveLength(2);
-    expect(screen.getByText("standalone")).toBeInTheDocument();
+    expect(screen.getByText("2 servers")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+    expect(screen.getByText("Not responding")).toBeInTheDocument();
+    expect(screen.getByText("None")).toBeInTheDocument();
   });
 
   it("refreshes cluster and stats on button click", async () => {

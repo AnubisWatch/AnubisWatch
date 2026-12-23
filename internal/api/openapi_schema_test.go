@@ -80,6 +80,7 @@ var specResponseTypes = map[string]reflect.Type{
 	"MetricPoint":        reflect.TypeOf(MetricPoint{}),
 	"SoulLocation":       reflect.TypeOf(SoulLocation{}),
 	"UptimeWindow":       reflect.TypeOf(UptimeWindow{}),
+	"UptimeSeries":       reflect.TypeOf(UptimeSeries{}),
 	"UptimePoint":        reflect.TypeOf(UptimePoint{}),
 	"AlertChannel":       reflect.TypeOf(redactedChannelDTO{}),
 	"AlertRule":          reflect.TypeOf(core.AlertRule{}),
@@ -159,6 +160,7 @@ var requiredNeverNull = map[string]bool{
 	"JourneyListItem.steps":   true, // as Journey.steps
 	"SLAResponse.souls":       true, // built with make
 	"SoulUptime.windows":      true, // built as a literal map
+	"UptimeSeries.points":     true, // built with make
 	"SoulLocations.locations": true, // handleSoulLocations starts from an empty, non-nil slice
 	// buildSoulMetrics always returns non-nil series.
 	"SoulMetrics.cpu": true, "SoulMetrics.memory": true, "SoulMetrics.swap": true,

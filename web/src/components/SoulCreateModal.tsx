@@ -43,7 +43,7 @@ export function SoulCreateModal({
     >
       <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-auto">
         <div className="p-6 border-b border-gray-700/50 flex items-center justify-between">
-          <h2 id="soul-modal-title" className="text-xl font-bold text-white">Add New Soul</h2>
+          <h2 id="soul-modal-title" className="text-xl font-bold text-white">Add New Monitor</h2>
           <button
             onClick={onClose}
             className="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors"
@@ -78,7 +78,7 @@ export function SoulCreateModal({
             <label htmlFor="soul-type" className="block text-sm font-medium text-gray-300 mb-2">Type</label>
             <select
               id="soul-type"
-              aria-label="Soul type"
+              aria-label="Monitor type"
               value={formData.type}
               onChange={(e) => setFormData(nextSoulFormDataForType(formData, e.target.value as SoulType))}
               className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
@@ -188,7 +188,7 @@ export function SoulCreateModal({
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4" />
-                  Create Soul
+                  Create Monitor
                 </>
               )}
             </button>

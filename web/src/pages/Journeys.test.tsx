@@ -74,7 +74,7 @@ function deferred<T>() {
 async function renderLoaded(journeys: JourneyFixture[] = [checkout]) {
   apiMocks.get.mockResolvedValue(journeys)
   render(<Journeys />)
-  await screen.findByText(journeys[0]?.name ?? 'No sacred voyages charted')
+  await screen.findByText(journeys[0]?.name ?? 'No journeys yet')
 }
 
 function openCreate() {
@@ -129,28 +129,28 @@ describe('Journeys', () => {
   it('renders empty, 404, Error, and non-Error initial-load outcomes and retries', async () => {
     apiMocks.get.mockResolvedValueOnce(null)
     const first = render(<Journeys />)
-    await screen.findByText('No sacred voyages charted')
-    fireEvent.click(screen.getByRole('button', { name: 'Chart First Voyage' }))
+    await screen.findByText('No journeys yet')
+    fireEvent.click(screen.getByRole('button', { name: 'Create First Journey' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     first.unmount()
 
     apiMocks.get.mockRejectedValueOnce(new Error('404 missing'))
     const second = render(<Journeys />)
-    await screen.findByText('No sacred voyages charted')
+    await screen.findByText('No journeys yet')
     second.unmount()
 
     apiMocks.get.mockRejectedValueOnce(new Error('server exploded')).mockResolvedValueOnce([])
     const third = render(<Journeys />)
     expect(await screen.findByText('server exploded')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Try Again' }))
-    await screen.findByText('No sacred voyages charted')
+    await screen.findByText('No journeys yet')
     third.unmount()
 
     apiMocks.get.mockRejectedValueOnce('bad response').mockResolvedValueOnce([])
     render(<Journeys />)
     expect(await screen.findByText('Unknown error')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh journeys' }))
-    await screen.findByText('No sacred voyages charted')
+    await screen.findByText('No journeys yet')
   })
 
   it('creates a journey with edited steps and assertions', async () => {
@@ -232,8 +232,8 @@ describe('Journeys', () => {
   it('shows the filtered-empty panel and restores ordinary collection results', async () => {
     await renderLoaded([checkout])
     fireEvent.change(screen.getByPlaceholderText('Search journeys...'), { target: { value: 'missing' } })
-    expect(screen.getByText('No voyages match your sacred filters')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Clear Sacred Filters' }))
+    expect(screen.getByText('No journeys match your filters')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Filters' }))
     expect(screen.getByText('Checkout Flow')).toBeInTheDocument()
   })
 
@@ -336,8 +336,8 @@ describe('Journeys', () => {
       { id: 'r4', journey_id: 'journey-1', status: 'unknown', started_at: 4, completed_at: 5, duration: 0, steps: [] },
     ])
     fireEvent.click(screen.getByRole('button', { name: 'View run history for Checkout Flow' }))
-    expect(await screen.findByText('Voyage History: Checkout Flow')).toBeInTheDocument()
-    const heading = screen.getByText('Voyage History: Checkout Flow')
+    expect(await screen.findByText('Run History: Checkout Flow')).toBeInTheDocument()
+    const heading = screen.getByText('Run History: Checkout Flow')
     const panel = heading.closest('.bg-gray-900') as HTMLElement
     expect(within(panel).getByText('Passed')).toBeInTheDocument()
     expect(within(panel).getByText('Failed')).toBeInTheDocument()
@@ -349,34 +349,34 @@ describe('Journeys', () => {
 
     const backdrop = panel.parentElement as HTMLElement
     fireEvent.click(panel)
-    expect(screen.getByText('Voyage History: Checkout Flow')).toBeInTheDocument()
+    expect(screen.getByText('Run History: Checkout Flow')).toBeInTheDocument()
     fireEvent.click(backdrop)
-    expect(screen.queryByText('Voyage History: Checkout Flow')).not.toBeInTheDocument()
+    expect(screen.queryByText('Run History: Checkout Flow')).not.toBeInTheDocument()
   })
 
   it('handles history empty/null, 404, retryable Error, and non-Error failures', async () => {
     await renderLoaded()
     apiMocks.get.mockResolvedValueOnce(null)
     fireEvent.click(screen.getByRole('button', { name: 'View run history for Checkout Flow' }))
-    await screen.findByText('No voyages have been charted yet')
-    fireEvent.click(screen.getByText('Voyage History: Checkout Flow').parentElement!.parentElement!.querySelector('button')!)
+    await screen.findByText('This journey has not run yet')
+    fireEvent.click(screen.getByText('Run History: Checkout Flow').parentElement!.parentElement!.querySelector('button')!)
 
     apiMocks.get.mockRejectedValueOnce(new Error('404 no runs'))
     fireEvent.click(screen.getByRole('button', { name: 'View run history for Checkout Flow' }))
-    await screen.findByText('No voyages have been charted yet')
-    fireEvent.click(screen.getByText('Voyage History: Checkout Flow').parentElement!.parentElement!.querySelector('button')!)
+    await screen.findByText('This journey has not run yet')
+    fireEvent.click(screen.getByText('Run History: Checkout Flow').parentElement!.parentElement!.querySelector('button')!)
 
     apiMocks.get.mockRejectedValueOnce(new Error('history offline')).mockResolvedValueOnce([])
     fireEvent.click(screen.getByRole('button', { name: 'View run history for Checkout Flow' }))
     expect(await screen.findByText('history offline')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Try Again' }))
-    await screen.findByText('No voyages have been charted yet')
-    fireEvent.click(screen.getByText('Voyage History: Checkout Flow').parentElement!.parentElement!.querySelector('button')!)
+    await screen.findByText('This journey has not run yet')
+    fireEvent.click(screen.getByText('Run History: Checkout Flow').parentElement!.parentElement!.querySelector('button')!)
 
     apiMocks.get.mockRejectedValueOnce('opaque history')
     fireEvent.click(screen.getByRole('button', { name: 'View run history for Checkout Flow' }))
     expect(await screen.findByText('Failed to load runs')).toBeInTheDocument()
-    const heading = screen.getByText('Voyage History: Checkout Flow')
+    const heading = screen.getByText('Run History: Checkout Flow')
     fireEvent.click(heading.parentElement!.parentElement!.querySelector('button')!)
   })
 })

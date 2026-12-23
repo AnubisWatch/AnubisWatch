@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import { Alerts } from './Alerts'
 
 const mocks = vi.hoisted(() => ({
@@ -26,7 +27,7 @@ describe('Alerts channels and rules', () => {
 
   // Telegram, OpsGenie, ntfy and SMS dispatchers existed but the UI could not create them.
   it('creates a Telegram channel with its required fields', async () => {
-    render(<Alerts />)
+    render(<Alerts />, { wrapper: MemoryRouter })
     fireEvent.click(screen.getByRole('tab', { name: /channels/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Add Channel' }))
     const dialog = screen.getByRole('dialog')
@@ -50,7 +51,7 @@ describe('Alerts channels and rules', () => {
       config: { url: 'https://hooks.example.com/a', secret: '[REDACTED]', headers: { 'X-A': '1' } },
       rate_limit: { max_per_hour: 10 }, retry_policy: { max_attempts: 5 }, filters: { severities: ['critical'] },
     }]
-    render(<Alerts />)
+    render(<Alerts />, { wrapper: MemoryRouter })
     fireEvent.click(screen.getByRole('tab', { name: /channels/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Edit channel Hook' }))
     const dialog = screen.getByRole('dialog')
@@ -70,11 +71,11 @@ describe('Alerts channels and rules', () => {
       { id: 'c1', name: 'Slack', type: 'slack', enabled: true, config: {} },
       { id: 'c2', name: 'Pager', type: 'pagerduty', enabled: true, config: {} },
     ]
-    render(<Alerts />)
+    render(<Alerts />, { wrapper: MemoryRouter })
     fireEvent.click(screen.getByRole('tab', { name: /rules/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Add Rule' }))
     const dialog = screen.getByRole('dialog')
-    fireEvent.change(within(dialog).getByPlaceholderText('e.g., High Latency'), { target: { value: 'Down' } })
+    fireEvent.change(within(dialog).getByPlaceholderText('e.g., Any service down'), { target: { value: 'Down' } })
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /Pager/ }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add Rule' }))
     await waitFor(() => expect(mocks.createRule).toHaveBeenCalledWith(expect.objectContaining({

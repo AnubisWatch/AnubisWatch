@@ -2,15 +2,11 @@ import { useState } from 'react'
 import {
   Network,
   Crown,
-  Users,
   Server,
   CheckCircle2,
   XCircle,
-  Clock,
   Activity,
   Database,
-  Shield,
-  Zap,
   RefreshCw,
   Globe,
   Terminal,
@@ -20,6 +16,19 @@ import { useClusterStatus, useClusterPeers, useStats } from '../api/hooks'
 import { formatDistanceToNow } from '../utils/date'
 import { getClusterStatusColor, getClusterStatusTextColor } from '../utils/statusUtils'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
+import { PageHeader } from '../components/PageHeader'
+
+// The commands of docs/deployment/guide.md, "Multi-Node Cluster".
+const setupCommands = [
+  { text: '1. On this server. Its monitors and accounts become the cluster\'s, and it prints the exact command for the others.', command: 'sudo anubis cluster init' },
+  { text: '2. On each of the other two servers, with the printed token:', command: 'curl -fsSL https://raw.githubusercontent.com/AnubisWatch/anubiswatch/main/install.sh | ANUBIS_JOIN=<token> bash' },
+]
+const manageCommands = [
+  { text: 'Add a server: print the join token, then join with it on the new server.', command: 'sudo anubis cluster token' },
+  { text: 'Remove a server:', command: 'sudo anubis banish <node>' },
+  { text: 'Back up the data:', command: 'sudo anubis backup create' },
+  { text: 'Update, one server at a time:', command: 'sudo anubis upgrade' },
+]
 
 export function Cluster() {
   const later = useSafeTimeout()
@@ -49,9 +58,7 @@ export function Cluster() {
   const isClustered = clusterData?.is_clustered ?? false
   const nodeId = clusterData?.node_id || 'standalone'
   const state = clusterData?.state || 'solo'
-  const isLeader = state === 'leader'
   const term = clusterData?.term || 0
-  const peerCount = clusterData?.peer_count || 0
 
   const nodes = peersData && peersData.length > 0 ? peersData : [
     {
@@ -60,6 +67,7 @@ export function Cluster() {
       address: 'localhost',
       state: state,
       last_contact: 'now',
+      region: '',
     }
   ]
 
@@ -73,19 +81,27 @@ export function Cluster() {
     const parsed = Date.parse(value)
     return Number.isNaN(parsed) ? value : formatDistanceToNow(value)
   }
-  const healthyState = (value: string) => value === 'leader' || value === 'follower' || value === 'standalone'
+  const healthyState = (value: string) => value === 'leader' || value === 'follower' || value === 'standalone' || value === 'solo'
+
+  const healthyNodes = nodes.filter((node) => healthyState(node.state)).length
+  const leader = nodes.find((node) => node.state === 'leader')
+  const summary = isClustered
+    ? [
+        { label: 'Healthy servers', value: `${healthyNodes} of ${nodes.length}`, icon: Server, color: healthyNodes === nodes.length ? 'text-emerald-400' : 'text-amber-400' },
+        { label: 'Leader', value: leader?.name || leader?.id || clusterData?.leader || 'None', icon: Crown, color: 'text-amber-400' },
+        { label: 'Monitors', value: stats.active_souls.toLocaleString(), icon: Database, color: 'text-white' },
+        { label: 'Raft term', value: String(term), icon: Activity, color: 'text-white' },
+      ]
+    : [
+        { label: 'Mode', value: 'Standalone', icon: Server, color: 'text-white' },
+        { label: 'Monitors', value: stats.active_souls.toLocaleString(), icon: Database, color: 'text-white' },
+        { label: "Today's Checks", value: stats.total_checks.toLocaleString(), icon: Activity, color: 'text-white' },
+      ]
 
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Necropolis</h1>
-          <p className="text-gray-400 mt-1 font-cormorant italic">
-            {isClustered ? 'The realm of distributed jackals and Raft consensus' : 'A solitary jackal guarding the realm'}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader title="Cluster" lore="Necropolis" description={isClustered ? 'Servers that share the monitors and take over for each other.' : 'This server runs on its own. Add servers to keep monitoring when one fails.'}>
           <button
             onClick={handleRefresh}
             className={`p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all ${refreshing ? 'animate-spin' : ''}`}
@@ -93,8 +109,7 @@ export function Cluster() {
           >
             <RefreshCw className="w-5 h-5" />
           </button>
-        </div>
-      </div>
+      </PageHeader>
 
       {clusterLoading || peersLoading ? (
         <div className="flex items-center justify-center py-32" role="status" aria-label="Loading cluster status">
@@ -113,125 +128,30 @@ export function Cluster() {
         </div>
       ) : (
         <>
-      {/* Cluster Overview Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-gray-400 text-sm font-medium">Node ID</p>
-              <p className="text-xl font-bold text-white mt-1">{nodeId}</p>
-            </div>
-            <div className="w-10 h-10 bg-gray-800 rounded-xl flex items-center justify-center">
-              <Server className="w-5 h-5 text-gray-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-gray-400 text-sm font-medium">Role</p>
-              <div className="flex items-center gap-2 mt-1">
-                <Crown className={`w-5 h-5 ${isLeader ? 'text-amber-400' : 'text-gray-400'}`} />
-                <p className={`text-xl font-bold capitalize ${isLeader ? 'text-amber-400' : 'text-gray-400'}`}>
-                  {state}
-                </p>
+      {/* Summary */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {summary.map(({ label, value, icon: Icon, color }) => (
+          <div key={label} className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-gray-400 text-sm font-medium">{label}</p>
+                <p className={`text-xl font-bold mt-1 [overflow-wrap:anywhere] ${color}`}>{value}</p>
               </div>
-            </div>
-            <div className="w-10 h-10 bg-amber-500/10 rounded-xl flex items-center justify-center">
-              <Crown className="w-5 h-5 text-amber-400" />
+              <Icon className={`hidden sm:block w-5 h-5 shrink-0 ${color}`} />
             </div>
           </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-gray-400 text-sm font-medium">Term</p>
-              <p className="text-xl font-bold text-white mt-1">{term}</p>
-            </div>
-            <div className="w-10 h-10 bg-blue-500/10 rounded-xl flex items-center justify-center">
-              <Activity className="w-5 h-5 text-blue-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-gray-400 text-sm font-medium">{isClustered ? 'Peers' : 'Mode'}</p>
-              <p className="text-xl font-bold text-white mt-1">
-                {isClustered ? peerCount : 'Standalone'}
-              </p>
-            </div>
-            <div className="w-10 h-10 bg-purple-500/10 rounded-xl flex items-center justify-center">
-              {isClustered ? <Users className="w-5 h-5 text-purple-400" /> : <Server className="w-5 h-5 text-purple-400" />}
-            </div>
-          </div>
-        </div>
+        ))}
       </div>
 
-      {/* Performance Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-gray-400 text-sm font-medium">Today's Checks</p>
-              <p className="text-2xl font-bold text-amber-400 mt-1">{stats.total_checks.toLocaleString()}</p>
-            </div>
-            <div className="w-12 h-12 bg-amber-500/10 rounded-xl flex items-center justify-center">
-              <Activity className="w-6 h-6 text-amber-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-gray-400 text-sm font-medium">Active Souls</p>
-              <p className="text-2xl font-bold text-emerald-400 mt-1">{stats.active_souls}</p>
-            </div>
-            <div className="w-12 h-12 bg-emerald-500/10 rounded-xl flex items-center justify-center">
-              <Database className="w-6 h-6 text-emerald-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-gray-400 text-sm font-medium">Health Status</p>
-              <p className="text-2xl font-bold text-blue-400 mt-1">
-                {clusterData?.state === 'healthy' || healthyState(clusterData?.state ?? '') ? 'Healthy' : 'Unknown'}
-              </p>
-            </div>
-            <div className="w-12 h-12 bg-blue-500/10 rounded-xl flex items-center justify-center">
-              <Zap className="w-6 h-6 text-blue-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-gray-400 text-sm font-medium">Cluster Mode</p>
-              <p className="text-2xl font-bold text-purple-400 mt-1">{isClustered ? 'Enabled' : 'Disabled'}</p>
-            </div>
-            <div className="w-12 h-12 bg-purple-500/10 rounded-xl flex items-center justify-center">
-              <Shield className="w-6 h-6 text-purple-400" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Nodes Table */}
-      <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-hidden">
+      {/* Servers; a standalone server has nothing to compare with */}
+      {isClustered && (
+      <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-x-auto">
         <div className="p-5 border-b border-gray-700/50 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-white flex items-center gap-2">
             <Network className="w-5 h-5 text-amber-400" />
-            {isClustered ? 'Cluster Nodes' : 'Node Information'}
+            Servers in the cluster
           </h2>
-          <span className="text-sm text-gray-400">{nodes.length} node{nodes.length !== 1 ? 's' : ''}</span>
+          <span className="text-sm text-gray-400">{nodes.length} server{nodes.length !== 1 ? 's' : ''}</span>
         </div>
         <table className="w-full">
           <thead className="bg-gray-800/50">
@@ -239,7 +159,7 @@ export function Cluster() {
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Node</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Status</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Role</th>
-              <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Region</th>
+              <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Address</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Last Contact</th>
             </tr>
           </thead>
@@ -248,23 +168,20 @@ export function Cluster() {
               <tr key={node.id} className="hover:bg-gray-800/30 transition-colors">
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-3">
-                    <div className={`w-2 h-2 rounded-full ${getClusterStatusColor(healthyState(node.state) ? 'healthy' : 'unknown')}`} />
+                    <div className={`w-2 h-2 rounded-full ${getClusterStatusColor(healthyState(node.state) ? 'healthy' : 'unhealthy')}`} />
                     <div>
                       <p className="font-semibold text-white flex items-center gap-2">
                         {node.id}
-                        {node.id === nodeId && <span className="px-2 py-0.5 bg-amber-500/10 text-amber-400 text-xs rounded font-medium">You</span>}
+                        {node.id === nodeId && <span className="px-2 py-0.5 bg-amber-500/10 text-amber-400 text-xs rounded font-medium">This server</span>}
                       </p>
-                      <p className="text-xs text-gray-500 mt-0.5 flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {lastContact(node.last_contact)}
-                      </p>
+                      {node.region && <p className="text-xs text-gray-500 mt-0.5">{node.region}</p>}
                     </div>
                   </div>
                 </td>
                 <td className="px-6 py-4">
-                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${getClusterStatusTextColor(healthyState(node.state) ? 'healthy' : 'unknown')} bg-gray-800`}>
+                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${getClusterStatusTextColor(healthyState(node.state) ? 'healthy' : 'unhealthy')} bg-gray-800`}>
                     {healthyState(node.state) ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-                    <span className="capitalize">{node.state}</span>
+                    {healthyState(node.state) ? 'Healthy' : 'Not responding'}
                   </span>
                 </td>
                 <td className="px-6 py-4">
@@ -291,56 +208,28 @@ export function Cluster() {
           </tbody>
         </table>
       </div>
+      )}
 
-      {/* Raft Consensus */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-6">
-          <h2 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-            <Shield className="w-5 h-5 text-purple-400" />
-            {isClustered ? 'Raft Consensus' : 'Node Status'}
-          </h2>
-          <div className="grid grid-cols-3 gap-4">
-            <div className="p-4 bg-gray-800/50 rounded-xl">
-              <p className="text-sm text-gray-500 mb-1">Current Term</p>
-              <p className="text-2xl font-bold text-amber-400">{term}</p>
-            </div>
-            <div className="p-4 bg-gray-800/50 rounded-xl">
-              <p className="text-sm text-gray-500 mb-1">State</p>
-              <p className="text-2xl font-bold text-blue-400 capitalize">{state}</p>
-            </div>
-            <div className="p-4 bg-gray-800/50 rounded-xl">
-              <p className="text-sm text-gray-500 mb-1">Peers</p>
-              <p className="text-2xl font-bold text-emerald-400">{peerCount}</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-6">
-          <h2 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
-            <Terminal className="w-5 h-5 text-emerald-400" />
-            Quick Actions
-          </h2>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3 bg-gray-800/50 rounded-xl text-left">
-              <p className="text-white font-medium">{isClustered ? 'Add Node' : 'Enable Clustering'}</p>
-              <p className="text-sm text-gray-500">
-                {isClustered ? 'Join new node to cluster' : 'Switch to clustered mode'}
-              </p>
-            </div>
-            <div className="p-3 bg-gray-800/50 rounded-xl text-left">
-              <p className="text-white font-medium">Remove Node</p>
-              <p className="text-sm text-gray-500">Safely remove a node</p>
-            </div>
-            <div className="p-3 bg-gray-800/50 rounded-xl text-left">
-              <p className="text-white font-medium">Backup Data</p>
-              <p className="text-sm text-gray-500">Create cluster snapshot</p>
-            </div>
-            <div className="p-3 bg-gray-800/50 rounded-xl text-left">
-              <p className="text-white font-medium">View Logs</p>
-              <p className="text-sm text-gray-500">Raft operation logs</p>
-            </div>
-          </div>
-        </div>
+      {/* Commands */}
+      <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-6">
+        <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+          <Terminal className="w-5 h-5 text-emerald-400" />
+          {isClustered ? 'Manage the cluster' : 'Set up a cluster'}
+          <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-400 text-xs font-medium">Experimental</span>
+        </h2>
+        <p className="text-sm text-gray-400 mt-2">
+          {isClustered
+            ? 'Run these on a server of the cluster.'
+            : 'With three servers, monitoring goes on when one fails. They must reach each other on TCP port 7946; keep that port closed to everyone else.'}
+        </p>
+        <ol className="mt-4 space-y-4">
+          {(isClustered ? manageCommands : setupCommands).map((step) => (
+            <li key={step.command}>
+              <p className="text-sm text-gray-300">{step.text}</p>
+              <code className="mt-1 block overflow-x-auto rounded-lg border border-gray-700/50 bg-gray-950 px-3 py-2 text-sm text-emerald-400">{step.command}</code>
+            </li>
+          ))}
+        </ol>
       </div>
         </>
       )}

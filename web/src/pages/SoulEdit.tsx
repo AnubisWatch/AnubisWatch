@@ -69,12 +69,12 @@ export function SoulEdit() {
   if (error || !soul) {
     return (
       <div className="text-center py-16">
-        <p className="text-rose-400">{error || 'Soul not found'}</p>
+        <p className="text-rose-400">{error || 'Monitor not found'}</p>
         <button
           onClick={() => navigate('/souls')}
           className="mt-4 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg"
         >
-          Back to Souls
+          Back to Monitors
         </button>
       </div>
     )
@@ -90,7 +90,7 @@ export function SoulEdit() {
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div>
-          <h1 className="text-2xl font-bold text-white">Edit Soul</h1>
+          <h1 className="text-2xl font-bold text-white">Edit Monitor</h1>
           <p className="text-gray-400 text-sm">{soul.name}</p>
         </div>
       </div>
@@ -111,7 +111,7 @@ export function SoulEdit() {
           <label htmlFor="edit-soul-type" className="block text-sm font-medium text-gray-300 mb-2">Type</label>
           <select
             id="edit-soul-type"
-            aria-label="Soul type"
+            aria-label="Monitor type"
             value={formData.type}
             onChange={(e) => setFormData(nextSoulFormDataForType(formData, e.target.value as SoulType))}
             className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"

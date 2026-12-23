@@ -351,8 +351,8 @@ function AddWidgetForm({ onAdd, onCancel }: { onAdd: (w: Omit<WidgetConfig, 'id'
         <div>
           <label className="text-xs text-gray-400 block mb-1">Source</label>
           <select value={source} onChange={e => setSource(e.target.value as WidgetQuery['source'])} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-white text-sm">
-            <option value="souls">Souls</option>
-            <option value="judgments">Judgments</option>
+            <option value="souls">Monitors</option>
+            <option value="judgments">Checks</option>
             <option value="stats">Stats</option>
             <option value="alerts">Alerts</option>
           </select>

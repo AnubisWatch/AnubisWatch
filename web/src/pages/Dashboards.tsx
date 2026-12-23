@@ -5,6 +5,7 @@ import { useDashboards } from '../api/hooks'
 import type { CustomDashboard } from '../api/client'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useCan } from '../utils/permissions'
+import { PageHeader } from '../components/PageHeader'
 
 export function Dashboards() {
   const can = useCan()
@@ -35,22 +36,16 @@ export function Dashboards() {
     <>
       <div className="space-y-8 animate-fade-in">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Custom Dashboards</h1>
-          <p className="text-gray-400 font-cormorant italic mt-1">Build your own views with configurable widgets</p>
-        </div>
+      <PageHeader title="Dashboards" lore="Sacred Charts" description="Build your own views from widgets.">
         <Link
           to="/dashboards/new"
           hidden={!can('settings:write')}
-          className="flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-[#B8860B] via-[#D4AF37] to-[#B8860B]
-                     hover:from-[#D4AF37] hover:via-[#F4D03F] hover:to-[#D4AF37] text-gray-950 rounded-xl transition-all duration-300
-                     font-cinzel font-bold shadow-lg shadow-[#D4AF37]/30 hover:shadow-[#D4AF37]/50 hover:scale-105 active:scale-95"
+          className="flex items-center gap-2 px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl transition-all font-medium shadow-lg shadow-amber-600/20"
         >
           <Plus className="w-5 h-5" />
           New Dashboard
         </Link>
-      </div>
+      </PageHeader>
 
       {/* Dashboard Grid */}
       {loading ? (

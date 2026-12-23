@@ -23,6 +23,7 @@ import { api, type MaintenanceWindow, type MaintenanceWindowCreate, type Mainten
 import { useSouls } from '../api/hooks'
 import { useCan } from '../utils/permissions'
 import { formatDateTime, useDisplayTimeZone } from '../utils/date'
+import { PageHeader } from '../components/PageHeader'
 
 function toLocalDateTime(value: string) {
   const date = new Date(value)
@@ -227,12 +228,7 @@ export function Maintenance() {
   return (<>
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Sacred Rest</h1>
-          <p className="text-gray-400 mt-1 font-cormorant italic">Scheduled temple rest periods — silence the warnings during sacred ceremonies</p>
-        </div>
-        <div className="flex items-center gap-3">
+      <PageHeader title="Maintenance" lore="Sacred Rest" description="Planned work: no alerts are sent during a maintenance window.">
           <button
             onClick={refetch}
             className="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all"
@@ -248,11 +244,10 @@ export function Maintenance() {
             <Plus className="w-4 h-4" />
             Add Window
           </button>
-        </div>
-      </div>
+      </PageHeader>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
           <div className="flex items-start justify-between">
             <div>

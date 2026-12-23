@@ -62,7 +62,7 @@ test.describe("Manage Maintenance Window journey", () => {
 
 		// --- UI: verify the window appears in the list ---
 		await page.goto(`${server.baseURL}/maintenance`);
-		await page.getByText("Leave the Temple").waitFor({ timeout: 10_000 });
+		await page.getByText("Log out").waitFor({ timeout: 10_000 });
 
 		// The window name should be visible in the list
 		await expect(page.getByText(WINDOW_NAME).first()).toBeVisible({

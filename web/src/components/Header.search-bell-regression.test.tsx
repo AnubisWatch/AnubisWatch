@@ -29,7 +29,7 @@ describe('Header search and notifications', () => {
   it('searches souls on Enter', () => {
     mocks.incidents = []
     renderHeader()
-    const input = screen.getByRole('searchbox', { name: 'Search souls' })
+    const input = screen.getByRole('searchbox', { name: 'Search monitors' })
     fireEvent.change(input, { target: { value: 'payments api' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(screen.getByTestId('where')).toHaveTextContent('/souls?q=payments%20api')

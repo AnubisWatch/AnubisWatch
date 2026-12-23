@@ -244,11 +244,17 @@ function alertConditionToUICondition(condition: Partial<Schemas['AlertCondition'
   if (condition.type === 'consecutive_failures') {
     return 'downtime'
   }
-  if (condition.metric === 'tls_expiry_days') {
-    return 'ssl_expiry'
+  if (condition.type === 'threshold') {
+    const operator = condition.operator || '>'
+    if (condition.metric === 'tls_expiry_days' && operator === '<') return 'ssl_expiry'
+    if (LATENCY_METRICS.has(condition.metric ?? '') && operator === '>') return 'response_time'
   }
-  return 'response_time'
+  // The form cannot express it (status_change, recovery, anomaly, ...).
+  return 'custom'
 }
+
+// The names the alert engine reads as latency; an unset metric means latency.
+const LATENCY_METRICS = new Set(['', 'latency', 'latency_ms', 'duration'])
 
 function serializeApiBody(body: unknown): unknown {
   if (Array.isArray(body)) {
@@ -299,8 +305,12 @@ function serializeApiBody(body: unknown): unknown {
   if ('condition' in serialized && 'threshold' in serialized) {
     // The form edits the primary condition only; any further conditions of a
     // rule created through the API or config file are kept as they were.
-    const rest = Array.isArray(serialized.conditions) ? serialized.conditions.slice(1) : []
-    serialized.conditions = [uiRuleToAlertCondition(serialized), ...rest]
+    // A condition the form cannot express is sent back untouched: switching
+    // such a rule off and on used to turn it into "latency > 0".
+    const stored = Array.isArray(serialized.conditions) ? serialized.conditions : []
+    if (serialized.condition !== 'custom' || stored.length === 0) {
+      serialized.conditions = [uiRuleToAlertCondition(serialized), ...stored.slice(1)]
+    }
     serialized.scope = serialized.scope || { type: 'all' }
     serialized.cooldown = serialized.cooldown || '5m'
     delete serialized.condition

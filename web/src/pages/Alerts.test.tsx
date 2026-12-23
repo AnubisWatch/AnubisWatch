@@ -8,6 +8,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from 'react-router-dom'
 import { Alerts } from "./Alerts";
 
 const mockCreateChannel = vi.fn();
@@ -84,7 +85,7 @@ describe("Alerts", () => {
 	});
 
 	it("creates a Discord channel with backend dispatcher config", async () => {
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 
 		fireEvent.click(screen.getByRole("tab", { name: /channels/i }));
 		fireEvent.click(screen.getAllByRole("button", { name: /add channel/i })[0]);
@@ -113,7 +114,7 @@ describe("Alerts", () => {
 	});
 
 	it("creates an email channel with SMTP and recipient config", async () => {
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 
 		fireEvent.click(screen.getByRole("tab", { name: /channels/i }));
 		fireEvent.click(screen.getAllByRole("button", { name: /add channel/i })[0]);
@@ -172,7 +173,7 @@ describe("Alerts", () => {
 			testChannel: mockTestChannel,
 		});
 
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		fireEvent.click(screen.getByRole("tab", { name: /channels/i }));
 
 		fireEvent.click(screen.getAllByRole("button", { name: /add channel/i })[0]);
@@ -268,7 +269,7 @@ describe("Alerts", () => {
 			deleteRule: mockDeleteRule,
 		});
 
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		expect(screen.getByText("High Latency")).toBeInTheDocument();
 
 		fireEvent.click(screen.getByLabelText(/disable rule high latency/i));
@@ -279,7 +280,7 @@ describe("Alerts", () => {
 		fireEvent.click(screen.getByLabelText(/edit rule high latency/i));
 		const dialog = screen.getByRole("dialog");
 		fireEvent.change(
-			within(dialog).getByPlaceholderText("e.g., High Latency"),
+			within(dialog).getByPlaceholderText("e.g., Any service down"),
 			{ target: { value: "Latency Warning" } },
 		);
 		fireEvent.click(
@@ -314,7 +315,7 @@ describe("Alerts", () => {
 			deleteRule: mockDeleteRule,
 		});
 
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		expect(screen.getByText("rules unavailable")).toBeInTheDocument();
 	});
 
@@ -337,9 +338,9 @@ describe("Alerts", () => {
 			acknowledgeIncident: mockAcknowledgeIncident,
 		});
 
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		fireEvent.click(screen.getByRole("tab", { name: /history/i }));
-		expect(screen.getByText("Incident incident-1")).toBeInTheDocument();
+		expect(screen.getByText("incident-1")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /acknowledge/i }));
 		await waitFor(() =>
 			expect(mockAcknowledgeIncident).toHaveBeenCalledWith("incident-1"),
@@ -351,7 +352,7 @@ describe("Alerts", () => {
 			{ id: "r1", name: "Warning Rule", condition: "error_rate", threshold: 2, severity: "warning", enabled: false, channels: ["missing"] },
 			{ id: "r2", name: "Info Rule", condition: "downtime", threshold: 1, severity: "info", enabled: true, channels: [] },
 		], loading: true, error: null, refetch: mockRefetchRules, createRule: mockCreateRule, updateRule: mockUpdateRule, deleteRule: mockDeleteRule });
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		fireEvent.click(screen.getByLabelText("Refresh"));
 		await waitFor(() => expect(mockRefetchRules).toHaveBeenCalled());
 		fireEvent.change(screen.getByPlaceholderText("Search alert rules..."), { target: { value: "warning" } });
@@ -367,7 +368,7 @@ describe("Alerts", () => {
 	});
 
 	it("creates webhook, Slack, and PagerDuty channels and exercises modal controls", async () => {
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		fireEvent.click(screen.getByRole("tab", { name: /channels/i }));
 		for (const [type, placeholder, value, config] of [
 			["Webhook", "https://example.com/webhook", "https://example.com/hook", { url: "https://example.com/hook" }],
@@ -389,7 +390,7 @@ describe("Alerts", () => {
 	});
 
 	it("validates every channel type and displays save failures", async () => {
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		fireEvent.click(screen.getByRole("tab", { name: /channels/i }));
 		fireEvent.click(screen.getAllByRole("button", { name: /add channel/i })[0]);
 		const name = screen.getByPlaceholderText("e.g., Ops Slack");
@@ -416,7 +417,7 @@ describe("Alerts", () => {
 		];
 		mockUseChannels.mockReturnValue({ channels, loading: false, error: "channels unavailable", refetch: mockRefetchChannels, createChannel: mockCreateChannel, updateChannel: mockUpdateChannel, deleteChannel: mockDeleteChannel, testChannel: mockTestChannel });
 		mockTestChannel.mockResolvedValueOnce({ status: "rejected" }).mockRejectedValueOnce("bad test");
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		fireEvent.click(screen.getByRole("tab", { name: /channels/i }));
 		fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
 		fireEvent.click(screen.getByLabelText(/test channel email/i));
@@ -434,30 +435,32 @@ describe("Alerts", () => {
 	});
 
 	it("creates rules, rejects missing channels, handles save failure, and closes with Escape", async () => {
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		fireEvent.click(screen.getByRole("button", { name: /add rule/i }));
 		expect(screen.getAllByRole("button", { name: "Add Rule" }).at(-1)!).toBeDisabled();
-		fireEvent.change(screen.getByPlaceholderText("e.g., High Latency"), { target: { value: "Rule" } });
+		fireEvent.change(screen.getByPlaceholderText("e.g., Any service down"), { target: { value: "Rule" } });
 		expect(screen.getAllByRole("button", { name: "Add Rule" }).at(-1)!).toBeDisabled();
 		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 		cleanup();
 		mockUseChannels.mockReturnValue({ channels: [{ id: "c1", name: "Ops", type: "webhook", enabled: true, config: {} }], loading: false, error: null, refetch: mockRefetchChannels, createChannel: mockCreateChannel, updateChannel: mockUpdateChannel, deleteChannel: mockDeleteChannel, testChannel: mockTestChannel });
 		mockCreateRule.mockRejectedValueOnce("rule failed");
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		fireEvent.click(screen.getByRole("button", { name: /add rule/i }));
-		fireEvent.change(screen.getByPlaceholderText("e.g., High Latency"), { target: { value: "Rule" } });
-		fireEvent.change(screen.getByDisplayValue("Response Time > threshold"), { target: { value: "downtime" } });
+		fireEvent.change(screen.getByPlaceholderText("e.g., Any service down"), { target: { value: "Rule" } });
 		for (const label of ["Warning", "Info"]) fireEvent.click(screen.getByRole("button", { name: label }));
 		const numbers = screen.getByRole("dialog").querySelectorAll<HTMLInputElement>('input[type="number"]');
 		for (const input of numbers) fireEvent.change(input, { target: { value: "" } });
 		fireEvent.click(screen.getByLabelText("Enabled"));
+		fireEvent.click(screen.getAllByRole("button", { name: "Add Rule" }).at(-1)!);
+		expect(await screen.findByText("Enter a number greater than 0 for the condition.")).toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("Failed checks in a row"), { target: { value: "3" } });
 		fireEvent.click(screen.getAllByRole("button", { name: "Add Rule" }).at(-1)!);
 		expect(await screen.findByText("Failed to save rule")).toBeInTheDocument();
 		fireEvent.click(screen.getByLabelText("Close dialog"));
 	});
 
 	it("opens modals from empty and card actions and updates SMTP port", () => {
-		render(<Alerts />);
+		render(<Alerts />, { wrapper: MemoryRouter });
 		fireEvent.click(screen.getByRole("button", { name: "Create Rule" }));
 		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		fireEvent.click(screen.getByRole("tab", { name: /channels/i }));
@@ -481,10 +484,10 @@ describe("Alerts", () => {
 			], loading: false, error: null },
 		]) {
 			mockUseIncidents.mockReturnValue({ ...state, refetch: mockRefetchIncidents, acknowledgeIncident: mockAcknowledgeIncident });
-			render(<Alerts />);
+			render(<Alerts />, { wrapper: MemoryRouter });
 			fireEvent.click(screen.getAllByRole("tab", { name: /history/i }).at(-1)!);
 		}
-		expect(screen.getByText("Incident resolved")).toBeInTheDocument();
-		expect(screen.getByText("Incident ack")).toBeInTheDocument();
+		expect(screen.getByText("resolved")).toBeInTheDocument();
+		expect(screen.getByText("ack")).toBeInTheDocument();
 	});
 });

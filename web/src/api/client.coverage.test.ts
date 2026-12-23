@@ -65,7 +65,7 @@ describe('ApiClient exhaustive branches', () => {
       { id: 'r2', enabled: true, channels: [], conditions: [{ type: 'consecutive_failures', threshold: '4', duration: '2m' }] },
       { id: 'r2b', enabled: true, channels: [], conditions: [{ type: 'consecutive_failures', threshold: 6, duration: '1s' }] },
       { id: 'r2c', enabled: true, channels: [], conditions: [{ type: 'consecutive_failures' }] },
-      { id: 'r3', enabled: true, channels: [], conditions: [{ type: 'threshold', metric: 'tls_expiry_days', value: '9' }], severity: 'critical' },
+      { id: 'r3', enabled: true, channels: [], conditions: [{ type: 'threshold', metric: 'tls_expiry_days', operator: '<', value: '9' }], severity: 'critical' },
       { id: 'r4', enabled: true, channels: [], conditions: [], condition: 'kept', threshold: 3, duration: 4, consecutive: 5, severity: 'info' },
       { id: 'r5', enabled: true, channels: [], conditions: 'invalid' },
       { arbitrary: true }, null,

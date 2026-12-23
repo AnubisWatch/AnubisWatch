@@ -155,15 +155,6 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
   return (
     <WebSocketContext.Provider value={contextValue}>
       {children}
-      {/* Connection Status Indicator */}
-      <div className={`fixed bottom-4 right-4 z-50 flex items-center gap-2 px-3 py-2 rounded-full text-xs font-medium transition-all duration-300 ${
-        connected
-          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-          : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-      }`}>
-        <span className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-        {connected ? 'Live' : 'Offline'}
-      </div>
     </WebSocketContext.Provider>
   )
 }
