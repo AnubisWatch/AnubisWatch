@@ -2928,10 +2928,14 @@ paths:
               $ref: '#/components/schemas/WorkspaceInput'
       responses:
         '201':
-          description: Workspace created
+          description: Workspace record created
+        '409':
+          description: The current workspace already has a record
       security:
       - BearerAuth: []
-      summary: Create workspace
+      summary: Create the record of the current workspace
+      description: Names the workspace the caller is signed in to. It does not
+        add another workspace.
       tags:
       - Workspaces
   /api/v1/workspaces/{id}:
@@ -4577,7 +4581,7 @@ components:
           format: date-time
     AlertManagerStats:
       type: object
-      required: [total_alerts, sent_alerts, failed_alerts, acknowledged_alerts, resolved_alerts, rate_limited_alerts, filtered_alerts, active_incidents, last_alert_time, verdicts_by_severity]
+      required: [total_alerts, sent_alerts, failed_alerts, acknowledged_alerts, resolved_alerts, rate_limited_alerts, filtered_alerts, queue_pending, queue_capacity, queue_dropped, outbox_persist_failed, outbox_pending, transition_retries_pending, transition_retries_capacity, transition_retries_dropped, active_incidents, last_alert_time, verdicts_by_severity]
       properties:
         total_alerts:
           type: integer
@@ -4593,6 +4597,30 @@ components:
           type: integer
         filtered_alerts:
           type: integer
+        queue_pending:
+          type: integer
+          description: Events waiting in the node's in-memory alert queue.
+        queue_capacity:
+          type: integer
+          description: Maximum number of events in the node's alert queue.
+        queue_dropped:
+          type: integer
+          description: Events dropped due to a full queue since this process started.
+        outbox_persist_failed:
+          type: integer
+          description: Events not admitted because persistent outbox writes failed since process start.
+        outbox_pending:
+          type: integer
+          description: Approximate per-channel standalone outbox backlog at the last complete scan.
+        transition_retries_pending:
+          type: integer
+          description: Failed transitions retained in memory for later reevaluation.
+        transition_retries_capacity:
+          type: integer
+          description: Maximum failed transitions retained in memory, or zero when disabled.
+        transition_retries_dropped:
+          type: integer
+          description: Failed transition retry attempts not retained because capacity was full since process start.
         active_incidents:
           type: integer
         last_alert_time:

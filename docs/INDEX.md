@@ -13,6 +13,8 @@
 | **CHANGELOG.md** | Release notes and version history | [Root](../CHANGELOG.md) |
 | **CONTRIBUTING.md** | How to contribute to AnubisWatch | [Root](../CONTRIBUTING.md) |
 | **ARCHITECTURE.md** | System architecture and design | [Root](../ARCHITECTURE.md) |
+| **ARCHITECTURE_REVIEW.md** | Current boundaries, failure modes, evidence and prioritized roadmap | [docs/](ARCHITECTURE_REVIEW.md) |
+| **PRODUCT_RELEASE_PLAN.md** | Standalone product scope, ordered work and release acceptance | [docs/](PRODUCT_RELEASE_PLAN.md) |
 | **deployment/binary-and-docker.md** | Supported standalone binary and Docker installation | [docs/deployment/](deployment/binary-and-docker.md) |
 | **deployment/host-agent.md** | `anubis agent`: CPU/memory/disk monitoring of a server | [docs/deployment/](deployment/host-agent.md) |
 | **service-checks.md** | Redis, Memcached and other one-line services with TCP `send`/`expect_regex` | [docs/](service-checks.md) |
@@ -64,7 +66,7 @@
 ### Configuration
 
 1. **CONFIGURATION.md** — Full configuration reference
-2. **configs/anubis.example.yaml** — Example configuration
+2. **configs/anubis.yaml** — Example configuration
 3. **openapi.yaml** — API schema definitions
 
 ### Deployment
@@ -123,7 +125,7 @@
 | Protocol Guides | Medium | Deep-dive into each protocol checker |
 | FAQ | Low | Frequently asked questions |
 | Tutorial Series | Medium | Step-by-step tutorials |
-| Architecture Diagrams | High | Visual architecture docs |
+| Detailed deployment and data-flow diagrams | Medium | Expand the system view in ARCHITECTURE.md where operationally useful |
 
 ---
 

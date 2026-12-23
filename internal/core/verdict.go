@@ -295,16 +295,24 @@ type NotificationResult struct {
 
 // AlertManagerStats tracks alert system performance
 type AlertManagerStats struct {
-	TotalAlerts        uint64            `json:"total_alerts"`
-	SentAlerts         uint64            `json:"sent_alerts"`
-	FailedAlerts       uint64            `json:"failed_alerts"`
-	AcknowledgedAlerts uint64            `json:"acknowledged_alerts"`
-	ResolvedAlerts     uint64            `json:"resolved_alerts"`
-	RateLimitedAlerts  uint64            `json:"rate_limited_alerts"`
-	FilteredAlerts     uint64            `json:"filtered_alerts"`
-	ActiveIncidents    int               `json:"active_incidents"`
-	LastAlertTime      time.Time         `json:"last_alert_time"`
-	VerdictsBySeverity map[string]uint64 `json:"verdicts_by_severity"`
+	TotalAlerts               uint64            `json:"total_alerts"`
+	SentAlerts                uint64            `json:"sent_alerts"`
+	FailedAlerts              uint64            `json:"failed_alerts"`
+	AcknowledgedAlerts        uint64            `json:"acknowledged_alerts"`
+	ResolvedAlerts            uint64            `json:"resolved_alerts"`
+	RateLimitedAlerts         uint64            `json:"rate_limited_alerts"`
+	FilteredAlerts            uint64            `json:"filtered_alerts"`
+	QueuePending              int               `json:"queue_pending"`
+	QueueCapacity             int               `json:"queue_capacity"`
+	QueueDropped              uint64            `json:"queue_dropped"`
+	OutboxPersistFailed       uint64            `json:"outbox_persist_failed"`
+	OutboxPending             int64             `json:"outbox_pending"`
+	TransitionRetriesPending  int               `json:"transition_retries_pending"`
+	TransitionRetriesCapacity int               `json:"transition_retries_capacity"`
+	TransitionRetriesDropped  uint64            `json:"transition_retries_dropped"`
+	ActiveIncidents           int               `json:"active_incidents"`
+	LastAlertTime             time.Time         `json:"last_alert_time"`
+	VerdictsBySeverity        map[string]uint64 `json:"verdicts_by_severity"`
 }
 
 // Incident represents an active or resolved alert incident

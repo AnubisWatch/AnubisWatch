@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
+### Added
+
+- On a standalone node, rule, recovery and flapping notifications are stored
+  with their incident and retried until the channel accepts them, across
+  restarts. They used to wait in memory and were lost with the process.
+  `/metrics` reports the pending and failed counts.
+- A rule with auto-resolve sends one recovery notification when it resolves an
+  incident.
+  A notification still undelivered after 24 hours, or whose channel was
+  deleted, is dropped with a warning in the log.
+
+### Fixed
+
+- Restarting or upgrading a standalone server during an outage no longer sends
+  the same alert again: the rule's cooldown survives the restart.
+- An incident keeps the event that opened it and the 49 most recent ones. Every
+  failing check added one and rewrote the whole incident, so a long outage used
+  more disk and memory with each check.
+
+### Documentation
+
+- The API reference says what `POST /api/v1/workspaces` does: it creates the
+  record of the workspace you are signed in to, not an additional workspace.
+  AnubisWatch has no way yet to add a second one.
+
 ## [0.3.11] - 2026-12-23
 
 ### Fixed

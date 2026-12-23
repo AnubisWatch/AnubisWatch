@@ -37,6 +37,7 @@ func (m *Manager) LoadRule(rule *core.AlertRule) {
 	}
 	m.mu.Lock()
 	m.rules[rule.ID] = rule
+	m.clearRuleTransitionRetriesLocked(rule.ID)
 	m.mu.Unlock()
 }
 
@@ -44,6 +45,7 @@ func (m *Manager) LoadRule(rule *core.AlertRule) {
 func (m *Manager) UnloadRule(id string) {
 	m.mu.Lock()
 	delete(m.rules, id)
+	m.clearRuleTransitionRetriesLocked(id)
 	m.mu.Unlock()
 }
 
@@ -106,8 +108,9 @@ func (m *Manager) Resync() {
 // record and send the alert again inside the cooldown. With a store that
 // implements this, every new dedup record (an alert about to be sent) and
 // every release (an alert that could not be delivered) is shared, and
-// LoadDedupState applies records shared by other nodes. Storage that does not
-// implement it keeps dedup state node-local, as a standalone node needs.
+// LoadDedupState applies records shared by other nodes. On a standalone node
+// the records make the cooldown survive a restart. Storage that does not
+// implement it keeps dedup state in memory.
 type DedupStateStore interface {
 	SaveDedupState(workspaceID string, entry *core.AlertHistoryEntry) error
 	DeleteDedupState(workspaceID, key string) error
@@ -158,7 +161,7 @@ func sharedHistoryKey(key string) bool {
 }
 
 // persistHistoryEntry shares a dedup or rate-limit record when the storage
-// supports it (cluster mode); standalone it is a no-op.
+// supports it.
 func (m *Manager) persistHistoryEntry(workspaceID string, entry core.AlertHistoryEntry) {
 	store, ok := m.storage.(DedupStateStore)
 	if !ok || entry.Key == "" {
@@ -270,7 +273,8 @@ func (m *Manager) seedFromJudgments(soulID string, judgments []*core.Judgment, r
 		m.statusSince = make(map[string]statusHold)
 	}
 	if _, ok := m.statusSince[soulID]; !ok && !since.IsZero() {
-		m.statusSince[soulID] = statusHold{Status: latest.Status, Since: since}
+		m.statusGeneration++
+		m.statusSince[soulID] = statusHold{Status: latest.Status, Since: since, Generation: m.statusGeneration, WorkspaceID: defaultWorkspace(latest.WorkspaceID)}
 	}
 	if streak == 0 {
 		return

@@ -16,22 +16,32 @@ Alert systems face the problem of notification flooding:
 
 We implemented **multi-layer deduplication** with configurable windows.
 
+### Current implementation (2026-11 review)
+
+The manager shares deduplication and rate-limit state in cluster mode.
+Standalone mode persists eligible rule, recovery and flapping notifications in a per-channel outbox;
+deduplication itself remains in memory. Cluster mode uses a bounded in-memory
+queue and can drop events on overflow. Delivery is not guaranteed exactly once. See
+`internal/alert/manager.go`, `internal/alert/replication.go` and the
+[architecture review](../ARCHITECTURE_REVIEW.md#data-and-consistency-contracts).
+The following original design sketch is illustrative; consult the code for the
+current keys, timing and behavior.
+
 ### Deduplication Layers
 
 1. **Rule-Level Deduplication**:
    - Key: `{rule_id}:{soul_id}:{status}`
-   - Window: Rule cooldown period (default: 5 minutes)
+   - Window: rule-configured deduplication period
    - Prevents same rule firing for same soul/status repeatedly
 
 2. **Channel-Level Rate Limiting**:
    - Key: `{channel_id}:{soul_id}:{grouping_key}`
-   - Window: Configurable (default: 1 hour)
-   - Limit: Max alerts per window (default: 10)
+   - Window and limit depend on channel configuration
    - Prevents notification channel flooding
 
 3. **Status Change Bypass**:
-   - Status changes always notify (dead→alive, alive→dead)
-   - Ensures recovery notifications aren't suppressed
+   - Status changes can produce distinct notifications
+   - Delivery remains subject to routing, queue capacity and provider failures
 
 ### Implementation
 
@@ -63,12 +73,12 @@ func (m *Manager) isDuplicate(rule *AlertRule, event *AlertEvent) bool {
 ### Positive
 - Prevents alert storms
 - Configurable per channel
-- Recovery notifications always sent
+- Recovery notification attempts can still fail or be dropped
 - Grouping key allows flexible dedup (by soul, by severity, etc.)
 
 ### Negative
 - State must be tracked in memory
-- Dedup state lost on restart (acceptable trade-off)
+- Persisting and replicating dedup state adds consistency and recovery complexity
 - Complexity in testing edge cases
 
 ## Alternatives Considered

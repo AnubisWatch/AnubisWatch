@@ -5214,7 +5214,10 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create workspace */
+        /**
+         * Create the record of the current workspace
+         * @description Names the workspace the caller is signed in to. It does not add another workspace.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5228,8 +5231,15 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Workspace created */
+                /** @description Workspace record created */
                 201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The current workspace already has a record */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6554,6 +6564,22 @@ export interface components {
             resolved_alerts: number;
             rate_limited_alerts: number;
             filtered_alerts: number;
+            /** @description Events waiting in the node's in-memory alert queue. */
+            queue_pending: number;
+            /** @description Maximum number of events in the node's alert queue. */
+            queue_capacity: number;
+            /** @description Events dropped due to a full queue since this process started. */
+            queue_dropped: number;
+            /** @description Events not admitted because persistent outbox writes failed since process start. */
+            outbox_persist_failed: number;
+            /** @description Approximate per-channel standalone outbox backlog at the last complete scan. */
+            outbox_pending: number;
+            /** @description Failed transitions retained in memory for later reevaluation. */
+            transition_retries_pending: number;
+            /** @description Maximum failed transitions retained in memory, or zero when disabled. */
+            transition_retries_capacity: number;
+            /** @description Failed transition retry attempts not retained because capacity was full since process start. */
+            transition_retries_dropped: number;
             active_incidents: number;
             /** Format: date-time */
             last_alert_time: string;

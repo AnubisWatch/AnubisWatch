@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted
+Accepted. Isolation is implemented; creating workspaces beyond `default` through
+the API or the dashboard is not.
 
 ## Context
 
@@ -57,23 +58,20 @@ func (w *Workspace) NamespaceKey(key string) string {
 
 ### Quota System
 
-```go
-type QuotaConfig struct {
-    MaxSouls         int
-    MaxChannels      int
-    MaxRules         int
-    MaxMembers       int
-    MaxChecksPerHour int
-    MaxStorageBytes  int64
-}
-```
+The current `core.QuotaConfig` covers soul, journey, alert-channel and team
+member counts, a minimum check interval, and a retention-days cap. Enforcement
+is enabled with tenants and happens at admission; existing resources remain
+editable when a count limit is lowered. The retention cap is node-wide. In a
+cluster, concurrent creates through different nodes can temporarily exceed a
+count limit because admission uses each node's local replicated view. See
+`internal/core/feather.go` and `cmd/anubis/quota.go` for the exact contract.
 
 ## Consequences
 
 ### Positive
 - Strong data isolation via namespace prefixing
 - Flexible RBAC for different user types
-- Quota enforcement prevents resource exhaustion
+- Configured quotas constrain selected resources; they are not a complete resource-exhaustion guarantee
 - Workspace-level statistics and billing potential
 
 ### Negative

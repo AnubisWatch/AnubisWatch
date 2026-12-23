@@ -48,7 +48,7 @@ We implemented the **Raft consensus algorithm** for cluster coordination.
 ## Consequences
 
 ### Positive
-- Strong consistency guarantees
+- Quorum-committed writes for supported replicated mutations
 - Automatic leader election
 - Fault tolerance of floor((N-1)/2) unavailable voters
 - Quorum-committed mutations and shared-auth barriers; ordinary follower reads

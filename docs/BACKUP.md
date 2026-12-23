@@ -21,6 +21,15 @@ See [Binary and Docker installation](deployment/binary-and-docker.md#backup-and-
 for the current cold-volume recovery and persisted-format rollback boundaries.
 RPO/RTO must be measured for the actual host and backup schedule.
 
+Standalone rule-notification outbox records are included in logical backups
+even when history is excluded; they are restored when alerts are selected.
+After the restored server starts, it retries pending deliveries using the
+restored channel configuration. Restoring an older backup can resend a message
+already delivered after that backup was taken. During a restore rehearsal,
+isolate outbound notification traffic or use test-only destinations; changing
+a destination fences its old pending messages until the original configuration
+is restored or they are 24 hours old, when they are dropped. Existing in-memory cluster queues are not included in an archive.
+
 ---
 
 ## Backup Strategies

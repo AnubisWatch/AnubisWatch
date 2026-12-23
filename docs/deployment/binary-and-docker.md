@@ -104,11 +104,44 @@ Docker targets. Keep certificate verification enabled.
 
 Use cookie login or an approved existing session token for authenticated
 metrics. Private/protected status pages disable shared caching. Workspace
-resource isolation is enforced, but tenant quotas, white-label dashboard
-branding and global escalation policies are not implemented. Escalation is
-configured on individual rules. Advanced Journey headers/body/extractions can
-be configured through YAML/JSON/API; the visual editor exposes a subset.
-Status-page email subscription confirmation and delivery are not supported.
+resource isolation is enforced. When tenants are enabled, configured
+quota limits apply to souls, journeys, alert channels and team members, and a
+minimum check interval and retention cap can be configured. Concurrent creates
+on different cluster nodes can temporarily exceed count limits; see
+`cmd/anubis/quota.go`. Global escalation policies are not implemented;
+escalation is configured on individual rules. Advanced Journey
+headers/body/extractions can be configured through YAML/JSON/API; the visual
+editor exposes a subset. Status-page subscriptions and email confirmation
+require configured outgoing `mail`; without it subscriptions return 503.
+Consult [configuration](../CONFIGURATION.md) for setup.
+
+Monitor `anubis_alert_queue_pending` against `anubis_alert_queue_capacity` for
+in-memory dispatch pressure, and alert on an increase in
+`anubis_alert_queue_dropped_total`, `anubis_alert_outbox_persist_failed_total`,
+or `anubis_alert_transition_retry_dropped_total`. The last counter counts
+retention attempts rejected at capacity, not unique notifications; monitor
+`anubis_alert_transition_retry_pending` against
+`anubis_alert_transition_retry_capacity` for advance warning.
+These values are per process; counters reset on restart. In standalone mode,
+rule, recovery and flapping notifications successfully admitted to the
+persistent outbox are retried after
+restart; `anubis_alert_outbox_pending` reports an approximate per-channel
+backlog at the last completed scan. The in-memory queue metrics do not count
+that backlog. Escalations, channel tests and status-page mail use separate
+delivery paths. The gauge can be stale during a long scan or after a scan error,
+and starts at zero until the first scan completes. A changed or
+deleted destination leaves its pending messages fenced. Receiver acceptance
+before the completion write can result in duplicates. Failures before admission
+and crash losses not detected by the process are not counted. Cluster mode
+still uses the in-memory queue; these metrics do not guarantee delivery.
+`anubis_alert_transition_retry_pending` and
+`anubis_alert_transition_retry_capacity` show the volatile retry state for
+failed transition-triggered admissions. A pending value means intervention may
+be needed; these records are lost on process restart. Capacity exhaustion is
+also logged and prevents additional transitions from being retained.
+Logical backups include pending standalone outbox records when alerts are
+restored, even without history. A restore can resend notifications delivered
+after the backup was taken; isolate outbound delivery during rehearsals.
 
 ## Smoke and restart acceptance
 

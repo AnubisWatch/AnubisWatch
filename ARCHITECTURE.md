@@ -1,5 +1,11 @@
 # AnubisWatch Architecture
 
+> Current implementation overview, reviewed against baseline `3fdd5d8` on
+> 2026-11-10. For failure semantics, gaps, priorities and evidence limits,
+> see [Architecture review and roadmap](docs/ARCHITECTURE_REVIEW.md).
+> Multi-node operation remains experimental; see
+> [production readiness](docs/PRODUCTION_READINESS.md).
+
 ## Table of Contents
 
 1. [Purpose and Product Scope](#purpose-and-product-scope)
@@ -45,9 +51,9 @@ The platform is designed around embedded operation: the server, storage engine, 
 - **Protocol breadth:** support HTTP, TCP, DNS, SMTP, ICMP, TLS, gRPC, and WebSocket checks through a common probe engine.
 - **Synthetic workflows:** execute multi-step journeys for user-flow and API-flow monitoring.
 - **Workspace isolation:** isolate user-facing resources by workspace/tenant.
-- **Real-time visibility:** stream judgments, verdicts, incidents, and dashboard updates over WebSocket/SSE-style channels.
+- **Real-time visibility:** deliver live monitoring events to connected dashboard clients over WebSocket.
 - **Optional high availability:** run as a standalone node by default or as a Raft cluster when configured.
-- **Security-by-default:** require authentication for privileged APIs, enforce role checks, validate inputs, and keep insecure TLS behavior behind an explicit process-wide gate.
+- **Security controls:** authentication and authorization depend on configuration and interface; validate deployment settings and keep insecure TLS behavior behind the process-wide gate.
 - **Operational transparency:** expose health, readiness, metrics, OpenAPI, logs, and tracing hooks.
 
 ---
@@ -67,7 +73,7 @@ The codebase uses Egyptian mythology terms as the product vocabulary.
 | **Jackal** | A probe node/worker that executes checks. | `internal/probe/` |
 | **Necropolis** | Cluster/distribution layer. | `internal/cluster/`, `internal/raft/` |
 | **Journey** | Multi-step synthetic monitoring workflow. | `internal/journey/` |
-| **Duat** | Real-time WebSocket layer for live events. | `internal/api/websocket.go` |
+| **Duat** | Journey executor for multi-step synthetic monitoring. | `internal/journey/` |
 
 ---
 
@@ -197,9 +203,9 @@ The storage subsystem lives under `internal/storage/` and provides the embedded 
 
 `CobaltDB` is the embedded storage engine. Its implementation is optimized for monitoring workloads:
 
-- B+Tree-backed key/value storage.
+- An in-memory B+Tree of live key/value records, rebuilt from persistent state; retained data and indexes consume memory.
 - Write-ahead logging for durability.
-- MVCC-oriented design elements.
+- WAL replay and checkpointing; see [ADR-002](docs/adr/adr-002-storage-engine.md) for the persistence model.
 - Optional AES-256-GCM encryption.
 - Secondary indexes for O(1) lookup by resource ID to workspace ID.
 - Workspace index for cross-workspace administrative operations and retention scans.
@@ -277,7 +283,7 @@ The executor provides:
 - variable extraction and substitution
 - assertions against responses
 - result persistence
-- failure reporting into the same observability and alerting ecosystem as normal checks
+- persisted run results for inspection; a general automatic journey-to-Soul-alert pipeline is not established by the executor wiring
 
 Journeys complement souls: a soul asks "is this endpoint/service healthy?" while a journey asks "does this workflow still work end to end?"
 
@@ -291,24 +297,26 @@ The REST API lives primarily in `internal/api/rest.go`. It uses a custom router 
 
 Route setup applies middleware in this order:
 
-1. request/response logging
-2. security headers
-3. CORS
-4. panic recovery
-5. JSON depth and request-size validation
-6. path-parameter validation
-7. rate limiting
+1. request ID
+2. request/response logging
+3. security headers
+4. CORS
+5. panic recovery
+6. JSON depth and request-size validation
+7. path-parameter validation
+8. rate limiting
+
+Dashboard/status-page fallbacks have a separate middleware chain; route-level
+authentication and permission wrappers vary by endpoint (`internal/api/rest.go`).
 
 ### Public and Operational Endpoints
 
-Unauthenticated operational/public endpoints include:
+Operational and public endpoints include:
 
-- `GET /health`
-- `GET /ready`
-- `GET /metrics`
-- `GET /api/openapi.json`
-- `GET /api/docs`
-- public status-page endpoints such as `/status`, `/status.html`, and `/public/status`
+- `GET /health` and `GET /ready`
+- `GET /metrics`, unauthenticated by default but protected when `server.metrics_auth` is enabled
+- `GET /api/openapi.json` and `GET /api/docs`
+- `GET /public/status`; `/status` and `/status.html` require authentication
 
 ### Authenticated API Resources
 
@@ -394,13 +402,13 @@ Status page support spans:
 - runtime handlers in `cmd/anubis/server.go`
 - public endpoints under `/status`, `/status.html`, and `/public/status`
 
-Status pages provide a public, unauthenticated view of selected service health while keeping administrative operations behind authenticated API routes.
+Status pages can provide public views of selected service health; private and password-protected pages have additional access controls. Administrative operations use authenticated API routes. When outgoing mail is configured, subscriptions and incident notifications are available; without mail, subscription requests are unavailable (`cmd/anubis/server.go`).
 
 ---
 
 ## Clustering and Replication
 
-Clustering is implemented through `internal/cluster/` and `internal/raft/`. The system can run standalone or in a distributed Necropolis mode.
+Clustering is implemented through `internal/cluster/` and `internal/raft/`. The system can run standalone or in a distributed Necropolis mode. Multi-node operation is experimental; see [production readiness](docs/PRODUCTION_READINESS.md) for current evidence and missing drills.
 
 Major responsibilities:
 
@@ -412,7 +420,9 @@ Major responsibilities:
 - cluster status reporting
 - optional peer TLS and mutual TLS
 
-Peer TLS configuration supports certificate/key loading, custom CA pools, and optional client-certificate verification. When clustering is disabled, the same application stack runs against local embedded storage only.
+Peer TLS configuration supports certificate/key loading, custom CA pools, and optional client-certificate verification. When clustering is disabled, the same application stack runs against local embedded storage only. In cluster mode shared authentication currently requires local auth; OIDC and LDAP sessions are not shared. Configure peer authentication and transport security for the deployment.
+
+Soul and journey ownership is recalculated from cluster membership. Supported API mutations go through Raft; ordinary follower reads are not universally linearizable. High-volume judgments and scheduled journey runs use a bounded, in-memory replication batcher, whose queue acceptance is not a quorum commit and whose oldest entries can be dropped on overflow. See [data and consistency contracts](docs/ARCHITECTURE_REVIEW.md#data-and-consistency-contracts) and [ADR-009](docs/adr/adr-009-redundant-probing.md) for redundant probing and its exceptions.
 
 ---
 
@@ -561,7 +571,7 @@ The repository includes deployment documentation for production operation. In co
 2. Enabled rules matching the soul/workspace/scope are evaluated.
 3. Failure streaks and thresholds are updated.
 4. A verdict/incident is created, updated, deduplicated, or resolved.
-5. Notification dispatchers send alerts to configured channels.
+5. Standalone mode commits rule-triggered incidents with eligible per-channel deliveries, and commits automatic resolution with recovery deliveries. Flapping deliveries also use the persistent outbox. Escalations, channel tests and status-page mail use separate paths. Cluster mode uses a bounded in-memory queue that can drop events. A failed initial write can prevent an alert, and duplicate delivery after receiver acceptance remains possible.
 6. API and WebSocket clients observe the changed alert state.
 
 ### Journey Execution
@@ -570,15 +580,15 @@ The repository includes deployment documentation for production operation. In co
 2. The journey executor builds a stateful HTTP client and variable context.
 3. Steps execute in order with assertions and extraction.
 4. The result is persisted and surfaced through APIs/dashboard.
-5. Failures can feed alerting and incident workflows.
+5. Run results are available through journey APIs; automatic alerting for journey failures must not be assumed.
 
 ### Clustered Write Path
 
-1. A mutating operation is accepted by the active node.
-2. In cluster mode, changes are coordinated through Raft semantics.
-3. The log is replicated to peers.
-4. Committed state is applied to local embedded storage.
-5. Cluster status APIs expose peer and leadership state.
+1. A supported synchronous configuration mutation is submitted through the storage adapter; a follower can forward it to the leader.
+2. Raft replicates the proposal and applies committed state to local stores.
+3. A successful synchronous response follows the mutation's commit/apply path; ordinary follower reads can still lag.
+4. Scheduled judgments and journey runs take the separate asynchronous batch path; enqueue does not mean commit, and overflow or process loss can discard pending records.
+5. Cluster status APIs expose peer and leadership state; see the [review](docs/ARCHITECTURE_REVIEW.md) for failure and capacity boundaries.
 
 ---
 
@@ -593,6 +603,7 @@ The repository contains Architecture Decision Records in `docs/adr/`. Current AD
 - alert deduplication strategy
 - workspace-based multi-tenancy
 - MCP integration
-- zero-external-dependencies policy
+- embedded runtime and dependency policy
+- redundant probing and quorum consolidation
 
 These ADRs provide historical context for the major design choices and should be updated when a future change alters a core architectural constraint.
