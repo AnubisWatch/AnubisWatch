@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the data directory, restarts the service and waits until the new version is
   ready. Otherwise it puts the previous version back, and on a standalone node
   the data too. `--check` only reports.
+- `anubis backup create` works while the server runs.
 
 ### Fixed
 

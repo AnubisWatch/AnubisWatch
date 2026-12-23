@@ -133,6 +133,8 @@ Environment=ANUBIS_CONFIG=/etc/anubis/anubis.json
 Environment=ANUBIS_ARGS=
 # Optional: ANUBIS_CLUSTER_SECRET, ANUBIS_ENCRYPTION_KEY, ANUBIS_ARGS ...
 EnvironmentFile=-/etc/anubis/anubis.env
+# Runs as root: commands such as "sudo anubis restore" leave root's files.
+ExecStartPre=+/bin/chown -Rh anubis:anubis /var/lib/anubis
 ExecStart=/usr/local/bin/anubis serve $ANUBIS_ARGS
 WorkingDirectory=/var/lib/anubis
 Restart=always

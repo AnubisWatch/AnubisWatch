@@ -58,4 +58,14 @@ systemctl is-active --quiet anubis || fail "not running after the rollback"
 judged || fail "the monitor is missing after the rollback"
 if grep -q damaged /var/lib/anubis/wal.log; then fail "the data was not rolled back"; fi
 
-echo "install, upgrade and rollback: ok"
+anubis backup create --output "$WORK/live.json.gz" || fail "no backup while the server runs"
+systemctl stop anubis
+anubis backup create >/dev/null || fail "no backup while the server is stopped"
+echo y | anubis restore "$WORK/live.json.gz" || fail "the live backup does not restore"
+systemctl start anubis
+for _ in $(seq 30); do anubis health >/dev/null 2>&1 && break; sleep 1; done
+anubis health || fail "the service cannot use its data after commands run by root"
+printf '%s\n' "$ANUBIS_ADMIN_PASSWORD" | anubis login --password-stdin
+judged || fail "the monitor is missing after the restore"
+
+echo "install, upgrade, rollback, backup and restore: ok"

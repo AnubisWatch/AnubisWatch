@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 
 	"github.com/AnubisWatch/anubiswatch/internal/backup"
+	"github.com/AnubisWatch/anubiswatch/internal/storage"
 )
 
 // errorLogger returns a logger that only outputs errors (for backup operations)
@@ -31,7 +33,7 @@ func backupCommand() {
 		fmt.Println("  delete <file>       Delete a backup file")
 		fmt.Println("  info <file>         Show backup information")
 		fmt.Println()
-		fmt.Println("create and restore open the data directory directly: stop the server first.")
+		fmt.Println("create works while the server runs. restore needs the server stopped.")
 		fmt.Println()
 		fmt.Println("Options for create:")
 		fmt.Println("  --compress          Compress the backup (default: true)")
@@ -90,29 +92,7 @@ func backupCreate() {
 
 	fmt.Println("⚖️  Creating backup...")
 
-	// Open storage
-	store, err := openLocalStorage()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error opening storage: %v\n", err)
-		os.Exit(1)
-	}
-	defer store.Close()
-
-	// Create backup manager
-	mgr := backup.NewManager(store, getDataDir(), errorLogger())
-	if err := mgr.Init(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error initializing backup manager: %v\n", err)
-		os.Exit(1)
-	}
-
-	opts := backup.Options{
-		Compress:         compress,
-		IncludeJudgments: includeHistory,
-		JudgmentDays:     7,
-	}
-
-	ctx := context.Background()
-	backup, path, err := mgr.Create(ctx, opts)
+	created, path, err := createBackup(compress, includeHistory)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error creating backup: %v\n", err)
 		os.Exit(1)
@@ -120,7 +100,7 @@ func backupCreate() {
 
 	// Move to custom path if specified
 	if outputPath != "" {
-		if err := os.Rename(path, outputPath); err != nil {
+		if err := moveFile(path, outputPath); err != nil {
 			fmt.Fprintf(os.Stderr, "Error moving backup to output path: %v\n", err)
 			os.Exit(1)
 		}
@@ -132,16 +112,34 @@ func backupCreate() {
 	fmt.Printf("File:      %s\n", filepath.Base(path))
 	fmt.Printf("Path:      %s\n", path)
 	fmt.Printf("Size:      %s\n", formatBytes(getFileSize(path)))
-	fmt.Printf("Version:   %s\n", backup.Version)
-	fmt.Printf("Created:   %s\n", backup.CreatedAt.Format("2006-01-02 15:04:05"))
+	fmt.Printf("Version:   %s\n", created.Version)
+	fmt.Printf("Created:   %s\n", created.CreatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Println()
 	fmt.Println("Backup Contents:")
-	fmt.Printf("  Workspaces:     %d\n", backup.Metadata.Workspaces)
-	fmt.Printf("  Souls:          %d\n", backup.Metadata.Souls)
-	fmt.Printf("  Alert Channels: %d\n", backup.Metadata.AlertChannels)
-	fmt.Printf("  Alert Rules:    %d\n", backup.Metadata.AlertRules)
-	fmt.Printf("  Status Pages:   %d\n", backup.Metadata.StatusPages)
-	fmt.Printf("  Journeys:       %d\n", backup.Metadata.Journeys)
+	fmt.Printf("  Workspaces:     %d\n", created.Metadata.Workspaces)
+	fmt.Printf("  Souls:          %d\n", created.Metadata.Souls)
+	fmt.Printf("  Alert Channels: %d\n", created.Metadata.AlertChannels)
+	fmt.Printf("  Alert Rules:    %d\n", created.Metadata.AlertRules)
+	fmt.Printf("  Status Pages:   %d\n", created.Metadata.StatusPages)
+	fmt.Printf("  Journeys:       %d\n", created.Metadata.Journeys)
+}
+
+// createBackup writes a backup to <data>/backups: directly when the server is
+// stopped, through the server when it runs.
+func createBackup(compress, includeHistory bool) (*backup.Backup, string, error) {
+	store, err := openLocalStorage()
+	if errors.Is(err, storage.ErrDataDirLocked) {
+		return requestLiveBackup(getDataDir(), liveBackupRequest{Compress: compress, IncludeHistory: includeHistory})
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("open storage: %w", err)
+	}
+	defer store.Close()
+	mgr := backup.NewManager(store, getDataDir(), errorLogger())
+	if err := mgr.Init(); err != nil {
+		return nil, "", err
+	}
+	return mgr.Create(context.Background(), backupOptions(compress, includeHistory))
 }
 
 // openLocalBackupManager validates the selected configuration even for
