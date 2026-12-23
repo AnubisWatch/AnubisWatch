@@ -948,7 +948,7 @@ All errors follow this format:
 
 ## Rate Limiting
 
-API requests are rate limited to 100 requests per minute per IP address.
+API requests are rate limited to 600 requests per minute per IP address.
 
 **Rate Limit Headers:**
 ```

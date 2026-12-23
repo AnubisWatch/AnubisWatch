@@ -10,6 +10,9 @@ type PreVoteRequest struct {
 	CandidateID  string `json:"candidate_id"`
 	LastLogIndex uint64 `json:"last_log_index"`
 	LastLogTerm  uint64 `json:"last_log_term"`
+	// CandidateAddr is where the candidate can be reached, so a member recorded
+	// under an address nobody can dial is heard from again.
+	CandidateAddr string `json:"candidate_addr,omitempty"`
 }
 
 // PreVoteResponse is the response to a PreVote RPC
@@ -27,6 +30,9 @@ type RequestVoteRequest struct {
 	LastLogTerm  uint64 `json:"last_log_term"`
 	// Pre-vote extension: carry over pre-vote term
 	PreVoteTerm uint64 `json:"pre_vote_term,omitempty"`
+	// CandidateAddr is where the candidate can be reached, so a member recorded
+	// under an address nobody can dial is heard from again.
+	CandidateAddr string `json:"candidate_addr,omitempty"`
 }
 
 // RequestVoteResponse is the response to a RequestVote RPC

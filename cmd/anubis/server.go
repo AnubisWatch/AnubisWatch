@@ -494,6 +494,12 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		}
 	}
 	applyServerOptionOverrides(cfg, opts)
+	if detected, err := resolveAdvertiseAddr(cfg); err != nil {
+		return nil, err
+	} else if detected != "" {
+		logger.Info("announcing the detected address to the cluster; set --advertise-addr if other nodes reach this one elsewhere",
+			"advertise_addr", detected)
+	}
 
 	// Initialize telemetry
 	telemetryConfig := telemetry.DefaultConfig()
@@ -927,6 +933,9 @@ func applyEnvOverrides(cfg *core.Config, opts ServerOptions) {
 	}
 	if envBind := os.Getenv("ANUBIS_BIND_ADDR"); envBind != "" && opts.BindAddr == "" {
 		opts.BindAddr = envBind
+	}
+	if envAdvertise := os.Getenv("ANUBIS_ADVERTISE_ADDR"); envAdvertise != "" && opts.AdvertiseAddr == "" {
+		opts.AdvertiseAddr = envAdvertise
 	}
 	if envRaftPort := os.Getenv("ANUBIS_RAFT_PORT"); envRaftPort != "" && opts.BindAddr == "" {
 		opts.BindAddr = "0.0.0.0:" + envRaftPort
@@ -1549,6 +1558,14 @@ func (a *clusterAdapter) IsClustered() bool {
 		return false
 	}
 	return a.mgr.IsClustered()
+}
+
+// ReadinessProblem says why this node cannot serve requests yet, or "".
+func (a *clusterAdapter) ReadinessProblem() string {
+	if a.mgr == nil {
+		return ""
+	}
+	return a.mgr.ReadinessProblem()
 }
 
 func (a *clusterAdapter) GetStatus() *api.ClusterStatus {

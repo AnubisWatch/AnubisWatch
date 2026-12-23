@@ -35,7 +35,7 @@ export function Dashboards() {
     <>
       <div className="space-y-8 animate-fade-in">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-cinzel font-bold gradient-gold-shine tracking-wider">Custom Dashboards</h1>
           <p className="text-gray-400 font-cormorant italic mt-1">Build your own views with configurable widgets</p>

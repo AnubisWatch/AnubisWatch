@@ -29,7 +29,7 @@ info:
 
     ## Rate Limiting
     API requests are rate limited per IP and per user:
-    - 100 requests/minute for standard endpoints
+    - 600 requests/minute for standard endpoints
     - 10 requests/minute for authentication endpoints
     - 20 requests/minute for sensitive operations
 

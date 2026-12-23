@@ -562,7 +562,7 @@ export function Alerts() {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-gray-700/50" role="tablist" aria-label="Alerts sections">
+      <div className="overflow-x-auto flex items-center gap-2 border-b border-gray-700/50" role="tablist" aria-label="Alerts sections">
         {[
           { id: 'rules' as const, label: 'Alert Rules', count: stats.totalRules },
           { id: 'channels' as const, label: 'Channels', count: stats.totalChannels },
@@ -575,7 +575,7 @@ export function Alerts() {
             aria-selected={activeTab === tab.id}
             aria-controls={`alerts-panel-${tab.id}`}
             id={`alerts-tab-${tab.id}`}
-            className={`px-6 py-3 font-medium text-sm transition-all border-b-2 flex items-center gap-2 ${
+            className={`px-6 py-3 shrink-0 font-medium text-sm transition-all border-b-2 flex items-center gap-2 ${
               activeTab === tab.id
                 ? 'text-amber-400 border-amber-400'
                 : 'text-gray-400 border-transparent hover:text-white'

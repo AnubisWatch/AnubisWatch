@@ -30,16 +30,16 @@ func TestRateLimitIsSharedAcrossRoutes(t *testing.T) {
 	server.router.Handle(http.MethodGet, "/limit-b", sharedQuotaRoute)
 	t.Cleanup(func() { _ = server.Stop(context.Background()) })
 
-	for i := 0; i < 100; i++ {
+	for i := 0; i < rateLimitDefault; i++ {
 		if got := sharedQuotaRequest(server.router, "/limit-a").Code; got != http.StatusOK {
 			t.Fatalf("setup request %d returned %d, want 200", i+1, got)
 		}
 	}
 	if got := sharedQuotaRequest(server.router, "/limit-a").Code; got != http.StatusTooManyRequests {
-		t.Fatalf("control: request 101 on the same route returned %d, want 429", got)
+		t.Fatalf("control: the first request over the limit on the same route returned %d, want 429", got)
 	}
 	if got := sharedQuotaRequest(server.router, "/limit-b").Code; got != http.StatusTooManyRequests {
-		t.Fatalf("FAIL: request 102 from the same IP used a fresh per-route quota: got %d, want 429", got)
+		t.Fatalf("FAIL: the next request from the same IP used a fresh per-route quota: got %d, want 429", got)
 	}
 	t.Log("PASS: the IP quota is shared across routes")
 }

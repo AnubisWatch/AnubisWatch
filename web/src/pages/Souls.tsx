@@ -189,7 +189,7 @@ export function Souls() {
 
   const stats = useMemo(() => ({
     total: souls.length,
-    active: souls.filter(s => s.enabled).length,
+    active: souls.filter(s => s.enabled && s.status === 'healthy').length,
     disabled: souls.filter(s => !s.enabled).length,
     issues: souls.filter(s => s.status === 'unhealthy' || s.status === 'degraded').length,
     types: new Set(souls.map(s => s.type)).size

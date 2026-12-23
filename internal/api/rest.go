@@ -320,8 +320,11 @@ func parsePagination(r *http.Request, defaultLimit, maxLimit int) (offset, limit
 	}
 
 	limit, _ = strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > maxLimit {
+	switch {
+	case limit <= 0:
 		limit = defaultLimit
+	case limit > maxLimit:
+		limit = maxLimit
 	}
 
 	return offset, limit
@@ -867,6 +870,10 @@ func (s *RESTServer) handleReady(ctx *Context) error {
 				checks["cluster"] = "standalone"
 			} else if status.State != "leader" && status.State != "follower" {
 				checks["cluster"] = fmt.Sprintf("unhealthy: %s", status.State)
+			} else if rc, ok := s.cluster.(interface{ ReadinessProblem() string }); ok {
+				if problem := rc.ReadinessProblem(); problem != "" {
+					checks["cluster"] = "unhealthy: " + problem
+				}
 			}
 		}
 	}
@@ -1423,6 +1430,22 @@ func (s *RESTServer) soulWithLatestJudgmentAt(soul *core.Soul, windows []*core.M
 	return response
 }
 
+// countSouls counts the workspace's souls.
+func (s *RESTServer) countSouls(workspace string) (int, error) {
+	const page = 1000
+	total := 0
+	for {
+		souls, err := s.store.ListSoulsNoCtx(workspace, total, page)
+		if err != nil {
+			return 0, err
+		}
+		total += len(souls)
+		if len(souls) < page {
+			return total, nil
+		}
+	}
+}
+
 func (s *RESTServer) handleListSouls(ctx *Context) error {
 	workspace := ctx.Workspace
 	offset, limit := parsePagination(ctx.Request, 20, 100)
@@ -1446,9 +1469,19 @@ func (s *RESTServer) handleListSouls(ctx *Context) error {
 		data = append(data, s.soulWithLatestJudgmentAt(soul, windows, now))
 	}
 
+	total := offset + len(souls)
+	if hasMore || len(souls) == 0 && offset > 0 {
+		total, err = s.countSouls(workspace)
+		if err != nil {
+			s.logger.Error("failed to count souls", "error", err, "workspace", workspace)
+			return ctx.Error(http.StatusInternalServerError, "failed to retrieve souls")
+		}
+	}
+
 	response := PaginatedResponse{
 		Data: data,
 		Pagination: Pagination{
+			Total:   total,
 			Offset:  offset,
 			Limit:   limit,
 			HasMore: hasMore,
@@ -3787,10 +3820,12 @@ func (s *RESTServer) validatePathParams(handler Handler) Handler {
 	}
 }
 
-// Rate limits, per minute. Authenticated users additionally get twice these
+// Rate limits, per minute. The default budget has to carry the dashboard: one
+// page load is about 7 requests and people behind one NAT share an address.
+// Guessing credentials is bounded by rateLimitAuth, not by it. Authenticated users additionally get twice these
 // budgets across all of their addresses (userRateLimited).
 const (
-	rateLimitDefault   = 100
+	rateLimitDefault   = 600
 	rateLimitAuth      = 10
 	rateLimitSensitive = 20
 	rateLimitWindow    = time.Minute

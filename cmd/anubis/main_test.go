@@ -3566,6 +3566,7 @@ func TestDirSize(t *testing.T) {
 
 // Test findConfig with local file
 func TestFindConfig_LocalFile(t *testing.T) {
+	t.Setenv("ANUBIS_CONFIG", "") // TestMain points it at a temporary config
 	tmpDir := t.TempDir()
 	oldDir, _ := os.Getwd()
 	os.Chdir(tmpDir)

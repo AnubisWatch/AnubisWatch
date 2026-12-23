@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Clusters form with the documented commands.** A node binding `0.0.0.0`
+  announced exactly that: joins were refused, and a bootstrap node started but
+  followers could not reach it, so they refused every login with 503. Nodes now
+  announce a detected address (`--advertise-addr` or the new
+  `ANUBIS_ADVERTISE_ADDR` sets it), and members learn the real address of a node that an
+  older version recorded as `0.0.0.0`, so an affected cluster repairs itself
+  once every node runs this version. The compose cluster profiles set it.
+- `/ready` answers 503 while a cluster node has not joined, sees no leader or
+  cannot reach it. It used to answer 200 while the node refused every login.
+- The dashboard no longer shows the login page when the server is busy or
+  restarting (429, 5xx, no answer): it waits and continues the session.
+- The sidebar shows the real overall state. It was a fixed "99.9% uptime".
+- The dashboard fits phone screens; pages were wider than the viewport.
+- "Breathing" on the Essence page counts healthy souls, not enabled ones.
+- `anubis status` reports a running server, its readiness and its soul counts
+  instead of "server may not be running".
+- `GET /api/v1/souls` reports the real `pagination.total` (it was always 0).
+
+### Changed
+
+- The general API rate limit is 600 requests a minute per IP address (it was
+  100, which a person clicking through the dashboard used up in seconds) and
+  1200 per user. Limits for logins and sensitive operations are unchanged.
+- List endpoints cap a `limit` above the maximum at the maximum instead of
+  silently returning the default page of 20.
+
 ## [0.3.7] - 2026-11-30
 
 ### Added

@@ -73,6 +73,7 @@ services:
       - ANUBIS_ADMIN_PASSWORD=${ANUBIS_ADMIN_PASSWORD:?set a strong admin password}
       - ANUBIS_CLUSTER_SECRET=${ANUBIS_CLUSTER_SECRET:-}
       - ANUBIS_NODE_ID=anubis-1
+      - ANUBIS_ADVERTISE_ADDR=anubis-1:7946
       - ANUBIS_BIND_ADDR=0.0.0.0:7946
       - ANUBIS_RAFT_PORT=7946
       - ANUBIS_LOG_LEVEL=info
@@ -105,6 +106,7 @@ services:
       - ANUBIS_ADMIN_PASSWORD=${ANUBIS_ADMIN_PASSWORD:?set a strong admin password}
       - ANUBIS_CLUSTER_SECRET=${ANUBIS_CLUSTER_SECRET:-}
       - ANUBIS_NODE_ID=anubis-2
+      - ANUBIS_ADVERTISE_ADDR=anubis-2:7946
       - ANUBIS_BIND_ADDR=0.0.0.0:7946
       - ANUBIS_RAFT_PORT=7946
       - ANUBIS_LOG_LEVEL=info
@@ -139,6 +141,7 @@ services:
       - ANUBIS_ADMIN_PASSWORD=${ANUBIS_ADMIN_PASSWORD:?set a strong admin password}
       - ANUBIS_CLUSTER_SECRET=${ANUBIS_CLUSTER_SECRET:-}
       - ANUBIS_NODE_ID=anubis-3
+      - ANUBIS_ADVERTISE_ADDR=anubis-3:7946
       - ANUBIS_BIND_ADDR=0.0.0.0:7946
       - ANUBIS_RAFT_PORT=7946
       - ANUBIS_LOG_LEVEL=info

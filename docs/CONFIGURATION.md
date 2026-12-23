@@ -212,7 +212,7 @@ storage:
 | `node_name` | string | Auto-generated | No | Human-readable node name |
 | `region` | string | `"default"` | No | Geographic region for routing |
 | `bind_addr` | string | `"0.0.0.0:7946"` | No | Address to bind Raft/gossip |
-| `advertise_addr` | string | Auto-detected | No | Address advertised to peers |
+| `advertise_addr` | string | Auto-detected | No | `host:port` the other nodes reach this one at (`--advertise-addr`, `ANUBIS_ADVERTISE_ADDR`). A specific `bind_addr` is announced as it is; for a wildcard bind, the address this host uses to reach the join target or its default route. Set it behind NAT or when addresses change |
 | `cluster_secret` | string | - | Conditional | Shared HMAC secret. It authenticates gossip and **every Raft RPC** (votes, pre-votes, AppendEntries, heartbeats, snapshots, forwarded writes, joins); see *Cluster traffic authentication* below. Must be identical on every node. Without it cluster traffic is unauthenticated and the node logs a warning at startup. Leave empty in single-node mode (`anubis serve --single`); the Helm chart enforces presence when `config.necropolis.enabled=true` |
 | `discovery` | object | - | No | Node discovery configuration |
 | `raft` | object | - | No | Raft consensus tuning |

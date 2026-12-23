@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -117,6 +118,72 @@ func systemWorkspaceIDs(ctx context.Context, store *storage.CobaltDB, souls []*c
 	return out
 }
 
+// printRunningServerStatus reports on the server that holds the data
+// directory, through its API.
+func printRunningServerStatus(apiURL, token string) {
+	client := &http.Client{Timeout: 5 * time.Second}
+	get := func(path string, out any) (int, error) {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL+path, nil)
+		if err != nil {
+			return 0, err
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode, json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+	}
+
+	var ready struct {
+		Checks map[string]string `json:"checks"`
+	}
+	code, err := get("/ready", &ready)
+	if code == 0 {
+		fmt.Printf("Server:     running (it holds the data directory), but %s does not answer: %v\n", apiURL, err)
+		return
+	}
+	if code == http.StatusOK {
+		fmt.Printf("Server:     ✓ running at %s\n", apiURL)
+	} else {
+		fmt.Printf("Server:     ✗ running at %s, but not ready\n", apiURL)
+		names := make([]string, 0, len(ready.Checks))
+		for name := range ready.Checks {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			fmt.Printf("  %-14s %s\n", name+":", ready.Checks[name])
+		}
+	}
+
+	var stats struct {
+		Souls struct {
+			Total    int `json:"total"`
+			Healthy  int `json:"healthy"`
+			Degraded int `json:"degraded"`
+			Dead     int `json:"dead"`
+		} `json:"souls"`
+	}
+	code, err = get("/api/v1/stats/overview", &stats)
+	fmt.Println()
+	switch {
+	case code == http.StatusUnauthorized:
+		fmt.Println("Run 'anubis login' to see soul counts.")
+	case err != nil || code != http.StatusOK:
+		fmt.Println("Soul counts are not available right now.")
+	default:
+		fmt.Println("Souls:")
+		fmt.Printf("  Total:     %d\n", stats.Souls.Total)
+		fmt.Printf("  ✓ Alive:   %d\n", stats.Souls.Healthy)
+		fmt.Printf("  ✗ Dead:    %d\n", stats.Souls.Dead)
+		fmt.Printf("  ~ Degraded: %d\n", stats.Souls.Degraded)
+	}
+}
+
 // statusCommand shows detailed system status
 func statusCommand() {
 	fmt.Println("⚖️  AnubisWatch System Status")
@@ -147,7 +214,11 @@ func statusCommand() {
 	// Try to open storage for detailed stats
 	store, err := openLocalStorage()
 	if err != nil {
-		fmt.Println("Storage:    Not accessible (server may not be running)")
+		if errors.Is(err, storage.ErrDataDirLocked) {
+			printRunningServerStatus(getAPIURL(), getAPIToken())
+			return
+		}
+		fmt.Printf("Storage:    Not accessible (%v)\n", err)
 		fmt.Println()
 		fmt.Println("Run 'anubis serve' to start the server.")
 		return

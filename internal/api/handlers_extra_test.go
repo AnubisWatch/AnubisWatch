@@ -1681,9 +1681,9 @@ func TestRateLimitMiddleware_UserRateExceeded(t *testing.T) {
 	// produced, which is why the per-user quota never applied in production.)
 	wrapped := server.rateLimitMiddleware(server.requireAuth(testHandler))
 
-	// Default limit is 100, user limit is 200 (2x)
+	// The user limit is twice the per-IP one.
 	// Use different IPs to bypass IP rate limiting but hit user limit
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 2*rateLimitDefault; i++ {
 		ip := fmt.Sprintf("172.16.%d.%d:1234", i/256, i%256)
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", "/api/v1/souls", nil)
@@ -1695,7 +1695,7 @@ func TestRateLimitMiddleware_UserRateExceeded(t *testing.T) {
 		}
 	}
 
-	// 201st request should hit user rate limit (from a new IP)
+	// The next request should hit user rate limit (from a new IP)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/v1/souls", nil)
 	req.RemoteAddr = "172.16.10.0:5678"
