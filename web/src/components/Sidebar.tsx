@@ -1,6 +1,7 @@
 import { NavLink, useLocation } from 'react-router-dom'
 import { LayoutDashboard, Ghost, Scale, Bell, Route, Network, Globe, Settings, LogOut, LayoutGrid, AlertOctagon, Wrench, X, ScrollText } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { api, type Stats } from '../api/client'
 import { useAuth } from '../api/hooks'
 import { DEFAULT_BRANDING, DEFAULT_LOGO, useBrandingStore } from '../stores/brandingStore'
 
@@ -37,6 +38,66 @@ const LotusDecoration = () => (
     <path d="M12 22C12 22 20 16 20 10C20 6 17 3 12 3C7 3 4 6 4 10C4 16 12 22 12 22ZM12 5C15 5 17 7 17 10C17 14 12 18 12 18C12 18 7 14 7 10C7 7 9 5 12 5Z"/>
   </svg>
 )
+
+type SoulCounts = Pick<Stats['souls'], 'total' | 'healthy' | 'dead' | 'degraded'>
+
+const REALM_STATUS_REFRESH_MS = 60_000
+
+// The overall state shown on every page. It polls slowly instead of following
+// every judgment: the overview is computed from 24 h of history.
+function RealmStatus() {
+  const [counts, setCounts] = useState<SoulCounts | null>(null)
+
+  useEffect(() => {
+    let active = true
+    const load = () => {
+      api
+        .get<Stats>('/stats/overview')
+        .then((stats) => { if (active) setCounts(stats?.souls ?? null) })
+        .catch(() => { if (active) setCounts(null) })
+    }
+    load()
+    const timer = window.setInterval(load, REALM_STATUS_REFRESH_MS)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  let title = 'Awaiting Judgment'
+  let detail = 'Status unknown'
+  let dot = 'bg-gray-500'
+  let text = 'text-gray-400'
+  if (counts) {
+    detail = counts.total === 0 ? 'No souls yet' : `${counts.healthy} of ${counts.total} healthy`
+    if (counts.dead > 0) {
+      title = 'Chaos Stirs'
+      dot = 'bg-rose-500'
+      text = 'text-rose-400'
+    } else if (counts.degraded > 0) {
+      title = 'Scales Trembling'
+      dot = 'bg-amber-500'
+      text = 'text-amber-400'
+    } else if (counts.healthy > 0) {
+      title = "Ma'at Balanced"
+      dot = 'bg-[#40E0D0]'
+      text = 'text-[#40E0D0]'
+    }
+  }
+
+  return (
+    <div role="status" className="relative p-4 bg-gradient-to-r from-[#1E4D2B]/20 to-[#1E4D2B]/5 rounded-xl border border-[#40E0D0]/20 overflow-hidden">
+      <div className="absolute inset-0 nile-wave opacity-30" />
+      <div className="relative flex items-center gap-3">
+        <div className={`w-3 h-3 rounded-full ${dot}`} />
+        <div className="flex-1">
+          <p className="text-sm font-cinzel font-semibold text-white">{title}</p>
+          <p className={`text-xs font-cormorant ${text}`}>{detail}</p>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export function Sidebar({ open = false, onClose }: SidebarProps = {}) {
   const location = useLocation()
@@ -181,21 +242,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps = {}) {
 
       {/* Status - Ancient Egypt themed */}
       <div className="p-4 space-y-3">
-        <div className="relative p-4 bg-gradient-to-r from-[#1E4D2B]/20 to-[#1E4D2B]/5 rounded-xl border border-[#40E0D0]/20 overflow-hidden">
-          {/* Nile wave decoration */}
-          <div className="absolute inset-0 nile-wave opacity-30" />
-
-          <div className="relative flex items-center gap-3">
-            <div className="relative">
-              <div className="w-3 h-3 rounded-full bg-[#40E0D0] animate-pulse shadow-lg shadow-[#40E0D0]/50" />
-              <div className="absolute inset-0 w-3 h-3 rounded-full bg-[#40E0D0] animate-ping opacity-75" />
-            </div>
-            <div className="flex-1">
-              <p className="text-sm font-cinzel font-semibold text-white">Ma'at Balanced</p>
-              <p className="text-xs text-[#40E0D0] font-cormorant">99.9% uptime</p>
-            </div>
-          </div>
-        </div>
+        <RealmStatus />
 
         {/* Logout button */}
         <button

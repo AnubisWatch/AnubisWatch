@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { Sidebar } from '../components/Sidebar'
@@ -10,7 +10,17 @@ vi.mock('../api/hooks', () => ({
   }),
 }))
 
+const mockGet = vi.fn()
+vi.mock('../api/client', () => ({ api: { get: (...args: unknown[]) => mockGet(...args) } }))
+
+const souls = (counts: object) => ({ souls: { total: 2, healthy: 0, dead: 0, degraded: 0, ...counts } })
+
 describe('Sidebar', () => {
+  beforeEach(() => {
+    mockGet.mockReset()
+    mockGet.mockResolvedValue(souls({ healthy: 2 }))
+  })
+
   it('renders Anubis logo and branding', () => {
     render(
       <MemoryRouter>
@@ -36,15 +46,33 @@ describe('Sidebar', () => {
     })
   })
 
-  it('renders status indicator', () => {
+  it.each([
+    [souls({ healthy: 2 }), "Ma'at Balanced", '2 of 2 healthy'],
+    [souls({ healthy: 1, dead: 1 }), 'Chaos Stirs', '1 of 2 healthy'],
+    [souls({ healthy: 1, degraded: 1 }), 'Scales Trembling', '1 of 2 healthy'],
+    [souls({ total: 0 }), 'Awaiting Judgment', 'No souls yet'],
+  ])('shows the real overall state %#', async (stats, title, detail) => {
+    mockGet.mockResolvedValue(stats)
     render(
       <MemoryRouter>
         <Sidebar />
       </MemoryRouter>
     )
 
-    expect(screen.getByText("Ma'at Balanced")).toBeInTheDocument()
-    expect(screen.getByText('99.9% uptime')).toBeInTheDocument()
+    expect(await screen.findByText(detail)).toBeInTheDocument()
+    expect(screen.getByText(title)).toBeInTheDocument()
+  })
+
+  it('does not claim health when the state is unknown', async () => {
+    mockGet.mockRejectedValue(new Error('offline'))
+    render(
+      <MemoryRouter>
+        <Sidebar />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('Status unknown')).toBeInTheDocument()
+    expect(screen.queryByText("Ma'at Balanced")).not.toBeInTheDocument()
   })
 
   it('renders logout button', () => {

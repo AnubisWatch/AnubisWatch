@@ -29,7 +29,7 @@ export function Layout() {
 			<div className="fixed inset-0 hieroglyph-pattern opacity-[0.08] pointer-events-none" />
 
 			<Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-			<div className="flex-1 flex min-h-screen flex-col relative z-10">
+			<div className="flex-1 min-w-0 flex min-h-screen flex-col relative z-10">
 				<Header onMenuClick={() => setSidebarOpen(true)} />
 				<main
 					id="main-content"

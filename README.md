@@ -234,20 +234,29 @@ Benefits over standalone:
 
 ### Multi-Node Cluster Mode
 
+Run three nodes (two cannot survive losing one). They need the same
+`ANUBIS_CLUSTER_SECRET` and must reach each other on TCP port 7946.
+
 ```bash
+# On every node: the same secret (generate it once with: openssl rand -hex 32)
+export ANUBIS_CLUSTER_SECRET='<shared-secret>'
+
 # First node
 ./anubis serve --cluster --bootstrap \
-  --node-name jackal-01 \
-  --region eu-west \
-  --bind 0.0.0.0:7946
+  --node-name jackal-01 --region eu-west \
+  --advertise-addr 10.0.0.1:7946
 
-# Additional node
-./anubis serve --cluster \
-  --join jackal-01:7946 \
-  --node-name jackal-02 \
-  --region us-east \
-  --bind 0.0.0.0:7946
+# Second and third node, with their own name and address
+./anubis serve --cluster --join 10.0.0.1:7946 \
+  --node-name jackal-02 --region us-east \
+  --advertise-addr 10.0.0.2:7946
 ```
+
+`--advertise-addr` is the address the other nodes reach this one at. Without
+it the node announces the address it uses to reach the join target, which is
+right on a plain network but not behind NAT; use a stable address or DNS name.
+`GET /ready` answers 200 only once the node has joined and reaches the leader;
+`anubis necropolis` shows the members.
 
 ## CLI
 
@@ -310,6 +319,7 @@ Useful environment variables:
 | `ANUBIS_API_TOKEN` | Token used by CLI commands that call the running API |
 | `ANUBIS_NODE_ID` | Cluster node name override |
 | `ANUBIS_BIND_ADDR` / `ANUBIS_RAFT_PORT` | Raft bind address/port |
+| `ANUBIS_ADVERTISE_ADDR` | Address other cluster nodes reach this one at (`host:port`) |
 | `ANUBIS_CLUSTER_SECRET` | Cluster shared secret |
 | `ANUBIS_CORS_ORIGINS` | Comma-separated CORS allowlist |
 

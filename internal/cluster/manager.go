@@ -70,6 +70,10 @@ func buildTLSPeerConfig(cfg *core.TLSPeerConfig) (*tls.Config, error) {
 
 // Manager handles cluster coordination
 type Manager struct {
+	readinessMu      sync.Mutex
+	readinessAt      time.Time
+	readinessProblem string
+
 	// failoverTimeout, when positive, replaces the distributor's default when
 	// Start creates it. It must be set before Start: the heartbeat loop reads
 	// the distributor's value from its own goroutine.
@@ -964,6 +968,51 @@ func (m *Manager) TableReadBarrier(table string, timeout time.Duration) (uint64,
 		return 0, &core.RaftError{Code: core.ErrNotLeader, Message: "standalone node"}
 	}
 	return node.TableReadBarrierOrForward(table, timeout)
+}
+
+// readinessCacheTTL bounds how often readiness probes cost a round trip to the
+// leader: /ready needs no authentication.
+const readinessCacheTTL = time.Second
+
+// readinessTimeout stays below the usual 3 s probe timeout.
+const readinessTimeout = 2 * time.Second
+
+// ReadinessProblem says why this node cannot serve requests, or "" when it
+// can. Every authenticated request needs a read barrier, so a node that has
+// not joined, sees no majority or cannot reach its leader answers only 503.
+func (m *Manager) ReadinessProblem() string {
+	if !m.isClustered {
+		return ""
+	}
+	m.readinessMu.Lock()
+	defer m.readinessMu.Unlock()
+	if !m.readinessAt.IsZero() && time.Since(m.readinessAt) < readinessCacheTTL {
+		return m.readinessProblem
+	}
+	m.readinessProblem = m.checkReadiness()
+	m.readinessAt = time.Now()
+	return m.readinessProblem
+}
+
+func (m *Manager) checkReadiness() string {
+	m.mu.RLock()
+	node := m.node
+	m.mu.RUnlock()
+	switch {
+	case node == nil:
+		return "raft node is not running"
+	case node.AwaitingJoin():
+		return "waiting to join the cluster"
+	case node.Leader() == "":
+		return "no leader"
+	}
+	// Only the shared authentication state is awaited: a node still catching
+	// up on judgments already serves.
+	_, err := node.TableReadBarrierOrForward("cluster-auth", readinessTimeout)
+	if err != nil && !errors.Is(err, raft.ErrReadIndexUnsupported) {
+		return "cannot reach the leader or a majority"
+	}
+	return ""
 }
 
 // Leader returns the current leader's ID

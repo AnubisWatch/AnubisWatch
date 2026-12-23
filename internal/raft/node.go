@@ -463,7 +463,12 @@ func (n *Node) Start() error {
 	if tt, ok := n.transport.(*TCPTransport); ok {
 		n.peerMu.RLock()
 		for _, peer := range n.peers {
-			tt.RegisterPeer(peer.ID, peer.Address)
+			// An address nobody can dial (0.0.0.0, announced by older
+			// versions) must stay unknown, so the real one can be learned
+			// from the leader's heartbeats.
+			if dialableAddr(peer.Address) {
+				tt.RegisterPeer(peer.ID, peer.Address)
+			}
 		}
 		n.peerMu.RUnlock()
 	}
@@ -961,10 +966,11 @@ func (n *Node) requestPreVotes(term, lastLogIndex, lastLogTerm uint64, peers []*
 			defer wg.Done()
 
 			req := &core.PreVoteRequest{
-				Term:         term,
-				CandidateID:  n.nodeID,
-				LastLogIndex: lastLogIndex,
-				LastLogTerm:  lastLogTerm,
+				Term:          term,
+				CandidateID:   n.nodeID,
+				LastLogIndex:  lastLogIndex,
+				LastLogTerm:   lastLogTerm,
+				CandidateAddr: n.advertiseAddr,
 			}
 
 			resp, err := n.transport.SendPreVote(p.ID, req)
@@ -1036,11 +1042,12 @@ func (n *Node) requestVotes(term, lastLogIndex, lastLogTerm uint64, peers []*Pee
 			defer wg.Done()
 
 			req := &core.RequestVoteRequest{
-				Term:         term,
-				CandidateID:  n.nodeID,
-				LastLogIndex: lastLogIndex,
-				LastLogTerm:  lastLogTerm,
-				PreVoteTerm:  term, // Indicate we completed pre-vote
+				Term:          term,
+				CandidateID:   n.nodeID,
+				LastLogIndex:  lastLogIndex,
+				LastLogTerm:   lastLogTerm,
+				PreVoteTerm:   term, // Indicate we completed pre-vote
+				CandidateAddr: n.advertiseAddr,
 			}
 
 			resp, err := n.transport.SendRequestVote(p.ID, req)
@@ -1270,10 +1277,12 @@ func (n *Node) handleRPC(rpc *rpcWrapper) {
 		rpc.respCh <- resp
 
 	case *core.RequestVoteRequest:
+		n.learnPeerAddr(cmd.CandidateID, cmd.CandidateAddr)
 		resp := n.handleRequestVote(cmd)
 		rpc.respCh <- resp
 
 	case *core.PreVoteRequest:
+		n.learnPeerAddr(cmd.CandidateID, cmd.CandidateAddr)
 		resp := n.handlePreVote(cmd)
 		rpc.respCh <- resp
 
@@ -1308,7 +1317,7 @@ func (n *Node) handleAppendEntries(req *core.AppendEntriesRequest) *core.AppendE
 	// Learn where the leader lives when it is not a configured peer (a node
 	// added at runtime, or a join address configured under another ID), so
 	// writes can be forwarded to it. A known address is never overwritten.
-	if req.LeaderAddr != "" && req.LeaderID != n.nodeID && dialableAddr(req.LeaderAddr) {
+	if req.LeaderID != n.nodeID && dialableAddr(req.LeaderAddr) {
 		if tt, ok := n.transport.(*TCPTransport); ok && !tt.HasPeer(req.LeaderID) {
 			tt.RegisterPeer(req.LeaderID, req.LeaderAddr)
 		}
@@ -1524,6 +1533,27 @@ func (n *Node) isLogMoreUpToDate(candidateLastLogTerm, candidateLastLogIndex uin
 
 	return candidateLastLogTerm > lastLogTerm ||
 		(candidateLastLogTerm == lastLogTerm && candidateLastLogIndex >= lastLogIndex)
+}
+
+// learnPeerAddr records where a member lives when no usable address is known
+// for it. Older versions let a bootstrap node announce 0.0.0.0; once another
+// node leads, nobody can send that member heartbeats and it stays out of the
+// cluster. Its election requests are the only thing that still arrives. A
+// known address is never overwritten, and only members are learned.
+func (n *Node) learnPeerAddr(id, addr string) {
+	if id == n.nodeID || !dialableAddr(addr) {
+		return
+	}
+	n.peerMu.RLock()
+	_, member := n.peers[id]
+	n.peerMu.RUnlock()
+	if !member {
+		return
+	}
+	if tt, ok := n.transport.(*TCPTransport); ok && !tt.HasPeer(id) {
+		tt.RegisterPeer(id, addr)
+		n.logger.Info("Learned the address of a member", "peer_id", id, "address", addr)
+	}
 }
 
 // handlePreVote processes PreVote RPC

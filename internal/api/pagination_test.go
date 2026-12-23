@@ -36,9 +36,8 @@ func TestParsePagination_LimitExceedsMax(t *testing.T) {
 	if offset != 0 {
 		t.Errorf("Expected offset 0, got %d", offset)
 	}
-	// When limit exceeds max, it falls back to default
-	if limit != 20 {
-		t.Errorf("Expected limit 20 (default), got %d", limit)
+	if limit != 100 {
+		t.Errorf("Expected limit 100 (max), got %d", limit)
 	}
 }
 
@@ -88,8 +87,7 @@ func TestParsePagination_CustomDefaults(t *testing.T) {
 func TestParsePagination_CustomMax(t *testing.T) {
 	req := httptest.NewRequest("GET", "/test?limit=500", nil)
 	_, limit := parsePagination(req, 20, 200)
-	// When limit exceeds max, it falls back to default
-	if limit != 20 {
-		t.Errorf("Expected limit 20 (default when exceeding max), got %d", limit)
+	if limit != 200 {
+		t.Errorf("Expected limit 200 (max), got %d", limit)
 	}
 }

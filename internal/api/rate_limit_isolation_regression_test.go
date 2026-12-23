@@ -44,7 +44,7 @@ func TestRateLimitSeparatesCredentialBudgetFromOrdinaryTraffic(t *testing.T) {
 }
 func TestRateLimitNormalizesClientPorts(t *testing.T) {
 	s := newRateBoundaryServer(t)
-	for i := 0; i < 100; i++ {
+	for i := 0; i < rateLimitDefault; i++ {
 		if got := rateBoundaryRequest(s, "GET", "/ordinary", "198.51.100.10:1"); got != 200 {
 			t.Fatalf("control: request %d status %d", i, got)
 		}

@@ -114,6 +114,22 @@ func (s *authTestServer) stop(t *testing.T) {
 func bootAuthServer(t *testing.T, configPath string, port int) *authTestServer {
 	t.Helper()
 
+	// TestMain exports ANUBIS_DATA_DIR, which wins over storage.path: without
+	// this every server booted here would share one data directory.
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Storage struct {
+			Path string `json:"path"`
+		} `json:"storage"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil || cfg.Storage.Path == "" {
+		t.Fatalf("config %s names no storage path: %v", configPath, err)
+	}
+	t.Setenv("ANUBIS_DATA_DIR", cfg.Storage.Path)
+
 	deps, err := BuildServerDependencies(ServerOptions{
 		ConfigPath: configPath,
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),

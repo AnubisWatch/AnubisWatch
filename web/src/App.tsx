@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { dispatchAuthSessionChanged } from "./api/authEvents";
 import { useAuth } from "./api/hooks";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Layout } from "./components/Layout";
@@ -83,8 +84,42 @@ const NotFound = lazy(() =>
 	import("./pages/NotFound").then((module) => ({ default: module.NotFound })),
 );
 
+const SESSION_RETRY_MS = 5000;
+
+// The session could not be checked (rate limited, server restarting, network).
+// It may well be valid, so wait for the server instead of asking for a login.
+function ServerUnavailable() {
+	useEffect(() => {
+		const timer = window.setInterval(
+			() => dispatchAuthSessionChanged({ state: "resync" }),
+			SESSION_RETRY_MS,
+		);
+		return () => window.clearInterval(timer);
+	}, []);
+
+	return (
+		<div
+			className="min-h-screen bg-gray-950 flex flex-col items-center justify-center gap-4 px-6 text-center"
+			role="status"
+		>
+			<div className="w-8 h-8 border-2 border-amber-500/30 border-t-amber-500 rounded-full animate-spin" />
+			<p className="text-lg font-semibold text-white">
+				Waiting for the server
+			</p>
+			<p className="text-sm text-gray-400">
+				It is busy or not answering. Your session is kept; this page retries
+				every few seconds.
+			</p>
+		</div>
+	);
+}
+
 function ProtectedRoute() {
-	const { isAuthenticated, loading, user } = useAuth();
+	const { isAuthenticated, loading, unavailable, user } = useAuth();
+
+	if (unavailable && !isAuthenticated) {
+		return <ServerUnavailable />;
+	}
 
 	if (loading) {
 		return (

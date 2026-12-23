@@ -96,7 +96,7 @@ export function WorkspaceSwitcher({ user, onWorkspaceSwitched }: WorkspaceSwitch
         aria-expanded={open}
       >
         {loading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Building2 className="h-4 w-4 shrink-0" />}
-        <span className="min-w-0 truncate text-xs font-cinzel font-semibold tracking-wide">{currentLabel}</span>
+        <span className="sr-only sm:not-sr-only sm:min-w-0 sm:truncate text-xs font-cinzel font-semibold tracking-wide">{currentLabel}</span>
         {canSwitch && <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[#D4AF37]/70" />}
       </button>
 

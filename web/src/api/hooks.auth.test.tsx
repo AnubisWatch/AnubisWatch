@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuth } from './hooks'
 import { dispatchAuthSessionChanged } from './authEvents'
-import type { User } from './client'
+import { ApiError, type User } from './client'
 
 const user: User = {
   id: 'user-1',
@@ -50,6 +50,24 @@ describe('useAuth cookie session synchronization', () => {
     await waitFor(() => expect(first.result.current.loading).toBe(false))
     expect(first.result.current.isAuthenticated).toBe(false)
     expect(second.result.current.isAuthenticated).toBe(false)
+  })
+
+  it.each([
+    [new ApiError(429, { error: 'Rate limit exceeded' }), true],
+    [new ApiError(503), true],
+    [new TypeError('Failed to fetch'), true],
+    [new ApiError(401), false],
+  ])('tells a busy server from an ended session: %s', async (error, unavailable) => {
+    mockGet.mockRejectedValue(error)
+    const hook = renderHook(() => useAuth())
+    await waitFor(() => expect(hook.result.current.loading).toBe(false))
+    expect(hook.result.current.isAuthenticated).toBe(false)
+    expect(hook.result.current.unavailable).toBe(unavailable)
+
+    mockGet.mockResolvedValue(user)
+    act(() => dispatchAuthSessionChanged({ state: 'resync' }))
+    await waitFor(() => expect(hook.result.current.isAuthenticated).toBe(true))
+    expect(hook.result.current.unavailable).toBe(false)
   })
 
   it('propagates logout immediately before the server request settles', async () => {

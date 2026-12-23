@@ -60,11 +60,11 @@ export function Header({ onMenuClick }: HeaderProps = {}) {
   }
 
   return (
-    <header className={`h-16 flex items-center justify-between px-6 sticky top-0 z-50 transition-all duration-300 sacred-geometry ${
+    <header className={`h-16 flex items-center justify-between gap-2 px-3 sm:px-6 sticky top-0 z-50 transition-all duration-300 sacred-geometry ${
       scrolled ? 'bg-gray-950/90 backdrop-blur-xl border-b border-[#D4AF37]/20 shadow-lg shadow-black/20' : 'bg-transparent'
     }`}>
       {/* Search with Egyptian styling */}
-      <div className="flex items-center gap-2 sm:gap-4 flex-1 max-w-md">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-4 flex-1 max-w-md">
         {/* Mobile nav toggle */}
         <button
           onClick={onMenuClick}
@@ -73,7 +73,7 @@ export function Header({ onMenuClick }: HeaderProps = {}) {
         >
           <Menu className="w-5 h-5" />
         </button>
-        <div className="relative flex-1 group">
+        <div className="relative min-w-0 flex-1 group">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 group-focus-within:text-[#D4AF37] transition-colors" />
           <input
             type="search"
@@ -108,7 +108,7 @@ export function Header({ onMenuClick }: HeaderProps = {}) {
       </div>
 
       {/* Right */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-1 sm:gap-3">
         <WorkspaceSwitcher user={user} />
 
         {/* Theme Toggle */}
@@ -141,12 +141,12 @@ export function Header({ onMenuClick }: HeaderProps = {}) {
         </button>
 
         {/* User Profile - Egyptian themed */}
-        <div className="flex items-center gap-3 pl-4 border-l border-[#D4AF37]/20">
+        <div className="flex items-center gap-3 sm:pl-4 sm:border-l border-[#D4AF37]/20">
           <div className="text-right hidden sm:block">
             <p className="text-sm font-cinzel font-semibold text-white tracking-wide">{user?.name || 'High Priest'}</p>
             <p className="text-xs text-[#D4AF37]/60 font-cormorant italic">{user?.email || 'priest@anubis.watch'}</p>
           </div>
-          <div className="relative group cursor-pointer">
+          <div className="relative group hidden cursor-pointer sm:block">
             <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#D4AF37] to-[#B8860B] flex items-center justify-center
                             shadow-lg shadow-[#D4AF37]/30 group-hover:shadow-[#D4AF37]/50 transition-all border-2 border-[#D4AF37]/50">
               <EyeOfHorus />

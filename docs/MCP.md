@@ -357,7 +357,7 @@ curl -X POST http://localhost:8080/mcp/tools/anubis_trigger_judgment \
 ## Security
 
 - All MCP requests require valid authentication
-- Rate limited to 100 requests per minute per token
+- Rate limited to 600 requests per minute per IP address
 - Sensitive operations (create, delete) require admin role
 - All actions are logged to audit log
 

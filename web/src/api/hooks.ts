@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { api, ApiResponse, Soul, Judgment, SoulUptime, UptimeRange, AlertChannel, AlertRule, Incident, Stats, ClusterStatus, StatusPage, User, CustomDashboard } from './client'
+import { api, ApiError, ApiResponse, Soul, Judgment, SoulUptime, UptimeRange, AlertChannel, AlertRule, Incident, Stats, ClusterStatus, StatusPage, User, CustomDashboard } from './client'
 import { fetchAllPages } from './pagination'
 import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import {
@@ -451,6 +451,7 @@ function fetchCurrentUser(): Promise<User> {
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
+  const [unavailable, setUnavailable] = useState(false)
   const syncSequence = useRef(0)
 
   const syncSession = useCallback(async () => {
@@ -459,6 +460,7 @@ export function useAuth() {
     try {
       const currentUser = await fetchCurrentUser()
       if (sequence === syncSequence.current) {
+        setUnavailable(false)
         setUser(currentUser)
         dispatchAuthSessionChanged({ state: 'authenticated', user: currentUser })
       }
@@ -468,7 +470,16 @@ export function useAuth() {
       // comes from a successful server-side session validation.
       if (sequence === syncSequence.current) {
         setUser(null)
-        dispatchAuthSessionChanged({ state: 'anonymous' })
+        // Rate limited (429), a server error or no answer says nothing about
+        // the session: only a refusal ends it. Showing the login page here
+        // would look like a logout.
+        if (!(error instanceof ApiError) || error.status === 429 || error.status >= 500) {
+          setUnavailable(true)
+          setLoading(false)
+        } else {
+          setUnavailable(false)
+          dispatchAuthSessionChanged({ state: 'anonymous' })
+        }
       }
       throw error
     }
@@ -481,12 +492,14 @@ export function useAuth() {
       if (change?.state !== 'authenticated') recentUser = null
       if (change?.state === 'anonymous') {
         ++syncSequence.current
+        setUnavailable(false)
         setUser(null)
         setLoading(false)
         return
       }
       if (change?.state === 'authenticated') {
         ++syncSequence.current
+        setUnavailable(false)
         setUser(change.user)
         setLoading(false)
         return
@@ -522,5 +535,5 @@ export function useAuth() {
     await api.post('/auth/logout')
   }
 
-  return { user, loading, login, logout, isAuthenticated: !!user }
+  return { user, loading, unavailable, login, logout, isAuthenticated: !!user }
 }
