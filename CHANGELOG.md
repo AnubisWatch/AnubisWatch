@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of "server may not be running".
 - `GET /api/v1/souls` reports the real `pagination.total` (it was always 0).
 
+### Security
+
+- Built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix the standard
+  library and HTTP/2 vulnerabilities GO-2026-7037 to GO-2026-7052.
+
 ### Changed
 
 - The general API rate limit is 600 requests a minute per IP address (it was

@@ -24,7 +24,7 @@ This project and everyone participating in it is governed by our commitment to:
 
 ### Prerequisites
 
-- Go 1.27.3, selected by `go.mod`'s toolchain directive (module language minimum: Go 1.26)
+- Go 1.27.5, selected by `go.mod`'s toolchain directive (module language minimum: Go 1.26)
 - Node.js 22 and pnpm 10 for the dashboard, matching CI
 - Git
 
