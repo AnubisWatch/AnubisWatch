@@ -382,6 +382,7 @@ func (m *Manager) startOutboxDeliveries() {
 // other souls go on until a send fails, which ends this round.
 func (m *Manager) deliverChannel(items []core.PendingAlertDelivery) {
 	blocked := make(map[string]bool)
+	repeated := repeatedByNewer(items)
 	for i := range items {
 		select {
 		case <-m.stopCh:
@@ -391,6 +392,12 @@ func (m *Manager) deliverChannel(items []core.PendingAlertDelivery) {
 		item := &items[i]
 		if reason := m.undeliverable(item); reason != "" {
 			if m.dropPending(item, reason) {
+				m.outboxPending.Add(-1)
+			}
+			continue
+		}
+		if repeated[i] {
+			if m.dropPending(item, "repeated by a newer notification") {
 				m.outboxPending.Add(-1)
 			}
 			continue
@@ -416,6 +423,33 @@ func (m *Manager) deliverChannel(items []core.PendingAlertDelivery) {
 			return
 		}
 	}
+}
+
+// repeatedByNewer finds the reminders that piled up behind a send that did not
+// succeed. While a soul stays down its rule repeats the alert after every
+// cooldown; a channel that comes back needs the latest one, not all of them.
+// Only neighbours with the same status count, so down, up, down stays three.
+func repeatedByNewer(items []core.PendingAlertDelivery) []bool {
+	type source struct{ rule, soul string }
+	repeated := make([]bool, len(items))
+	last := make(map[source]int)
+	stuck := make(map[source]bool)
+	for i := range items {
+		event := &items[i].Event
+		key := source{event.RuleID, event.SoulID}
+		j, seen := last[key]
+		same := seen && event.RuleID != "" &&
+			dedupStatus(&items[j].Event) == dedupStatus(event) &&
+			items[j].ChannelFingerprint == items[i].ChannelFingerprint
+		// The first of a row was tried without success; those after it only
+		// waited for it and have no attempts of their own.
+		stuck[key] = same && (stuck[key] || items[j].Attempts > 0)
+		if stuck[key] {
+			repeated[j] = true
+		}
+		last[key] = i
+	}
+	return repeated
 }
 
 // undeliverable says why a record can never be delivered, or returns "".

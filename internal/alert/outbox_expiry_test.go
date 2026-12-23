@@ -102,3 +102,56 @@ func TestOutboxChangedChannelStillGetsNewAlerts(t *testing.T) {
 		t.Fatalf("pending=%v calls=%d; want the new alert sent and only the old one kept", left, d.calls["c"])
 	}
 }
+
+// Every cooldown of a long outage adds a reminder. A channel that was down
+// meanwhile gets the latest one, and every change of status.
+func TestOutboxSendsOnlyTheLatestReminder(t *testing.T) {
+	m, db, d := newOutboxRig(t)
+	add := func(id string, status core.SoulStatus, age time.Duration) {
+		t.Helper()
+		if err := m.persistDelivery(&core.AlertRule{ID: "r", Channels: []string{"c"}}, &core.AlertEvent{
+			ID: id, RuleID: "r", SoulID: "s", WorkspaceID: "default", Status: status, Timestamp: time.Now().Add(-age),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.fail["c"] = true
+	add("down-1", core.SoulDead, 60*time.Minute)
+	m.flushOutbox()
+	add("down-2", core.SoulDead, 55*time.Minute)
+	add("down-3", core.SoulDead, 50*time.Minute)
+	add("up", core.SoulAlive, 45*time.Minute)
+	add("down-again", core.SoulDead, 40*time.Minute)
+	m.flushOutbox()
+	if left := pendingIDs(t, db); len(left) != 3 {
+		t.Fatalf("pending=%v; want down-3, up and down-again", left)
+	}
+
+	d.fail["c"] = false
+	before := d.calls["c"]
+	items, err := db.ListPendingAlertDeliveries("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range items {
+		items[i].NextAttempt = time.Time{}
+		if err := db.SavePendingAlertDelivery(&items[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.flushOutbox()
+	if left := pendingIDs(t, db); len(left) != 0 || d.calls["c"]-before != 3 {
+		t.Fatalf("pending=%v sent=%d; want 3 sent and nothing left", left, d.calls["c"]-before)
+	}
+}
+
+// Alerts that were never tried are all sent, also with a very short cooldown.
+func TestOutboxKeepsUntriedAlerts(t *testing.T) {
+	m, _, d := newOutboxRig(t)
+	admit(t, m, "a", time.Now().Add(-2*time.Second))
+	admit(t, m, "b", time.Now().Add(-time.Second))
+	m.flushOutbox()
+	if d.calls["c"] != 2 {
+		t.Fatalf("sent=%d, want 2", d.calls["c"])
+	}
+}
