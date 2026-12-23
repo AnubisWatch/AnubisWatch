@@ -787,7 +787,9 @@ DELETE /api/v1/status-pages/:id/announcements/:announcementId
 
 ## Workspaces
 
-Multi-tenant workspace management.
+Every monitor, channel, rule and account role belongs to a workspace. An
+installation has one, `default`; there is no API or dashboard function yet that
+adds another.
 
 Workspace reads and mutations are scoped to the authenticated user's current
 workspace. Requests for another workspace return `403 Forbidden`.
@@ -807,7 +809,10 @@ Authorization: Bearer <token>
 
 Returns only workspaces visible to the authenticated user.
 
-### Create Workspace
+### Create the Workspace Record
+
+Creates the record (name, slug, description) of the workspace you are signed in
+to. It does not add a workspace: a second call returns `409 Conflict`.
 
 ```http
 POST /api/v1/workspaces

@@ -2928,10 +2928,14 @@ paths:
               $ref: '#/components/schemas/WorkspaceInput'
       responses:
         '201':
-          description: Workspace created
+          description: Workspace record created
+        '409':
+          description: The current workspace already has a record
       security:
       - BearerAuth: []
-      summary: Create workspace
+      summary: Create the record of the current workspace
+      description: Names the workspace the caller is signed in to. It does not
+        add another workspace.
       tags:
       - Workspaces
   /api/v1/workspaces/{id}:

@@ -123,8 +123,8 @@ Embedded B+Tree database with encryption at rest. No external database. No migra
 #### 📊 Synthetic Monitoring
 Multi-step user journeys with variable extraction. Test your login flow, checkout process, or API workflows. Duat Journeys go where simple checks can't.
 
-#### 🎭 Multi-Tenant
-SaaS-ready workspace isolation. Run one instance for your entire company. Each team gets their own souls, alerts, and dashboards.
+#### 🎭 Team Accounts
+Invite your team and give each person a role. Data is stored and authorized per workspace; creating additional workspaces is not available yet.
 
 #### 🤖 MCP-Native
 AI agent integration out of the box. Ask Claude, Cursor, or your MCP client: "What's the status of production?" AnubisWatch responds.
@@ -251,7 +251,7 @@ WebSocket-powered live updates. No page refresh. Watch judgments roll in as they
 | **Synthetic Monitoring** | ✅ Multi-step journeys | ❌ No | ❌ No | ✅ Yes (SaaS) |
 | **Embedded Dashboard** | ✅ React 19 (compiled) | ⚠️ Vue.js (separate) | ❌ Web UI | ✅ Web UI |
 | **Embedded Storage** | ✅ CobaltDB (encrypted) | ⚠️ SQLite (plaintext) | ❌ Cloud DB | ❌ Cloud DB |
-| **Multi-Tenant** | ✅ Workspace isolation | ❌ Single tenant | ❌ Single tenant | ❌ Teams add-on |
+| **Multi-Tenant** | ⚠️ One workspace, with roles | ❌ Single tenant | ❌ Single tenant | ❌ Teams add-on |
 | **MCP Integration** | ✅ Native | ❌ No | ❌ No | ❌ No |
 | **Cost** | ✅ 100% Free (Apache 2.0) | ✅ Free (GPL) | ⚠️ Freemium | ❌ $29+/mo |
 | **Cluster Mode** | ✅ Built-in Raft | ❌ No clustering | ❌ Cloud only | ❌ Cloud only |

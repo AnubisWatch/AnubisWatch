@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
+### Added
+
+- On a standalone node, rule, recovery and flapping notifications are stored
+  with their incident and retried until the channel accepts them, across
+  restarts. They used to wait in memory and were lost with the process.
+  `/metrics` reports the pending and failed counts.
+- A rule with auto-resolve sends one recovery notification when it resolves an
+  incident.
+  A notification still undelivered after 24 hours, or whose channel was
+  deleted, is dropped with a warning in the log.
+
+### Documentation
+
+- The API reference says what `POST /api/v1/workspaces` does: it creates the
+  record of the workspace you are signed in to, not an additional workspace.
+  AnubisWatch has no way yet to add a second one.
+
 ## [0.3.11] - 2026-12-23
 
 ### Fixed
@@ -39,15 +58,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The first published release with these changes: v0.3.8 was tagged but never
 released, because its dependency check failed.
-
-### Added
-
-- On a standalone node, rule, recovery and flapping notifications are stored
-  with their incident and retried until the channel accepts them, across
-  restarts. They used to wait in memory and were lost with the process.
-  `/metrics` reports the pending and failed counts.
-- A rule with auto-resolve sends one recovery notification when it resolves an
-  incident.
 
 ### Added
 

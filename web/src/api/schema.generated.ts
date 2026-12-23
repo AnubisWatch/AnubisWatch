@@ -5214,7 +5214,10 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create workspace */
+        /**
+         * Create the record of the current workspace
+         * @description Names the workspace the caller is signed in to. It does not add another workspace.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5228,8 +5231,15 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Workspace created */
+                /** @description Workspace record created */
                 201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The current workspace already has a record */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };

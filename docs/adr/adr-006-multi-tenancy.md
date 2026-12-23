@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted
+Accepted. Isolation is implemented; creating workspaces beyond `default` through
+the API or the dashboard is not.
 
 ## Context
 
