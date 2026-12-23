@@ -17,6 +17,37 @@ type workspaceAwareMetricsStorage struct {
 	soulsByWorkspace map[string][]*core.Soul
 }
 
+type queueMetricsAlertManager struct {
+	*mockAlertManager
+}
+
+func (*queueMetricsAlertManager) GetStats() core.AlertManagerStats {
+	return core.AlertManagerStats{QueuePending: 7, QueueCapacity: 1000, QueueDropped: 3, OutboxPending: 4, OutboxPersistFailed: 2, TransitionRetriesPending: 6, TransitionRetriesCapacity: 10000, TransitionRetriesDropped: 5}
+}
+
+func TestMetricsExposeAlertQueuePressureAndLoss(t *testing.T) {
+	server := NewRESTServer(core.ServerConfig{}, core.AuthConfig{}, newMockStorage(), &mockProbeEngine{}, &queueMetricsAlertManager{&mockAlertManager{}}, &mockAuthenticator{}, &mockClusterManager{}, nil, nil, nil, nil, newTestLogger())
+	rec := httptest.NewRecorder()
+	server.router.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d", rec.Code)
+	}
+	for _, want := range []string{
+		"# TYPE anubis_alert_queue_pending gauge\nanubis_alert_queue_pending 7\n",
+		"# TYPE anubis_alert_queue_capacity gauge\nanubis_alert_queue_capacity 1000\n",
+		"# TYPE anubis_alert_queue_dropped_total counter\nanubis_alert_queue_dropped_total 3\n",
+		"# TYPE anubis_alert_outbox_pending gauge\nanubis_alert_outbox_pending 4\n",
+		"# TYPE anubis_alert_outbox_persist_failed_total counter\nanubis_alert_outbox_persist_failed_total 2\n",
+		"# TYPE anubis_alert_transition_retry_pending gauge\nanubis_alert_transition_retry_pending 6\n",
+		"# TYPE anubis_alert_transition_retry_capacity gauge\nanubis_alert_transition_retry_capacity 10000\n",
+		"# TYPE anubis_alert_transition_retry_dropped_total counter\nanubis_alert_transition_retry_dropped_total 5\n",
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("metrics missing %q", want)
+		}
+	}
+}
+
 func (m *workspaceAwareMetricsStorage) ListSoulsNoCtx(workspace string, offset, limit int) ([]*core.Soul, error) {
 	souls := append([]*core.Soul(nil), m.soulsByWorkspace[workspace]...)
 	if offset >= len(souls) {

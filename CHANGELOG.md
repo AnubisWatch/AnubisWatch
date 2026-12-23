@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- On a standalone node, rule, recovery and flapping notifications are stored
+  with their incident and retried until the channel accepts them, across
+  restarts. They used to wait in memory and were lost with the process.
+  `/metrics` reports the pending and failed counts.
+- A rule with auto-resolve sends one recovery notification when it resolves an
+  incident.
+
+### Added
+
 - `install.sh` sets up a working server on Linux: an `anubis` user, a config
   with a generated password, and a systemd service that starts at boot. Run
   again, it upgrades the installation. `scripts/install.sh`, whose service

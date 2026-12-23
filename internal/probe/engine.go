@@ -205,6 +205,7 @@ type soulRunner struct {
 	interval   time.Duration
 	ticker     *time.Ticker
 	cancel     context.CancelFunc
+	ctx        context.Context
 	lastStatus core.SoulStatus
 	// startDelay is the offset before the first check; set once at start.
 	startDelay time.Duration
@@ -358,7 +359,7 @@ func (e *Engine) AssignSouls(souls []*core.Soul) {
 			// (held above) also guards e.circuitBreakers — keep the
 			// two maps' lifecycles in sync.
 			delete(e.circuitBreakers, id)
-			e.forgetSoul(id)
+			e.forgetSoul(id, runner.getSoul())
 			e.logger.Info("soul unassigned", "soul", id)
 		}
 	}
@@ -444,7 +445,7 @@ func (e *Engine) UpsertSoul(soul *core.Soul) {
 			existing.ticker.Stop()
 			delete(e.souls, soul.ID)
 			delete(e.circuitBreakers, soul.ID)
-			e.forgetSoul(soul.ID)
+			e.forgetSoul(soul.ID, existing.getSoul())
 		}
 		return
 	}
@@ -467,25 +468,36 @@ func (e *Engine) RemoveSoul(soulID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	var soul *core.Soul
 	if runner, ok := e.souls[soulID]; ok {
+		soul = runner.getSoul()
 		runner.cancel()
 		runner.ticker.Stop()
 		delete(e.souls, soulID)
 	}
 	delete(e.circuitBreakers, soulID)
-	e.forgetSoul(soulID)
+	e.forgetSoul(soulID, soul)
 }
 
 // forgetSoul drops per-soul checker state (heartbeat progress) for a soul
 // this engine no longer runs.
-func (e *Engine) forgetSoul(soulID string) {
-	if e.registry == nil {
+func (e *Engine) forgetSoul(soulID string, soul *core.Soul) {
+	if e.registry != nil {
+		if c, ok := e.registry.Get(core.CheckHeartbeat); ok {
+			if f, ok := c.(soulForgetter); ok {
+				f.Forget(soulID)
+			}
+		}
+	}
+	e.forgetTransitionRetries(soul)
+}
+
+func (e *Engine) forgetTransitionRetries(soul *core.Soul) {
+	if soul == nil {
 		return
 	}
-	if c, ok := e.registry.Get(core.CheckHeartbeat); ok {
-		if f, ok := c.(soulForgetter); ok {
-			f.Forget(soulID)
-		}
+	if f, ok := e.alerter.(interface{ ForgetSoulTransitionRetries(string, string) }); ok {
+		f.ForgetSoulTransitionRetries(soul.WorkspaceID, soul.ID)
 	}
 }
 
@@ -532,6 +544,7 @@ func (e *Engine) startSoul(soul *core.Soul, startDelay time.Duration) {
 		interval:   interval,
 		ticker:     time.NewTicker(interval),
 		cancel:     cancel,
+		ctx:        ctx,
 		startDelay: startDelay,
 		kick:       make(chan struct{}, 1),
 	}
@@ -541,6 +554,16 @@ func (e *Engine) startSoul(soul *core.Soul, startDelay time.Duration) {
 	go func() {
 		defer e.wg.Done()
 		defer runner.ticker.Stop()
+		defer func() {
+			// A check may already be inside the alert manager when removed.
+			// Clear any retry it produced before exiting, unless a replacement
+			// runner has since been assigned.
+			e.mu.RLock()
+			if e.souls[soul.ID] == nil {
+				e.forgetTransitionRetries(runner.getSoul())
+			}
+			e.mu.RUnlock()
+		}()
 
 		// Carry flap state over from the last stored judgment (a previous
 		// runner, owner or process) before the first check.
@@ -735,6 +758,11 @@ func (e *Engine) judgeSoul(ctx context.Context, runner *soulRunner) {
 	if onJudgment := e.onJudgment.Load(); onJudgment != nil {
 		(*onJudgment)(judgment)
 	}
+	// A callback can overlap unassignment or replacement of this runner.
+	// Do not alert on a result belonging to a cancelled assignment.
+	if ctx.Err() != nil || runner.getSoul() != assignedSoul {
+		return
+	}
 
 	// Evaluate alert rules
 	prevStatus := runner.swapStatus(judgment.Status)
@@ -755,6 +783,7 @@ func (e *Engine) TriggerImmediate(ctx context.Context, soulID string) (*core.Jud
 	e.mu.RLock()
 	runner, ok := e.souls[soulID]
 	e.mu.RUnlock()
+	assigned := ok
 
 	if !ok {
 		if e.store == nil {
@@ -776,6 +805,17 @@ func (e *Engine) TriggerImmediate(ctx context.Context, soulID string) (*core.Jud
 	}
 
 	soul := runner.getSoul()
+	if assigned {
+		defer func() {
+			// Manual checks run outside the runner goroutine. If unassigned
+			// during alert evaluation, clear any late retry unless replaced.
+			e.mu.RLock()
+			if e.souls[soulID] == nil {
+				e.forgetTransitionRetries(soul)
+			}
+			e.mu.RUnlock()
+		}()
+	}
 
 	checker, ok := e.registry.Get(soul.Type)
 	if !ok {
@@ -788,6 +828,12 @@ func (e *Engine) TriggerImmediate(ctx context.Context, soulID string) (*core.Jud
 
 	checkCtx, cancel := context.WithTimeout(ctx, soulTimeout(soul))
 	defer cancel()
+	// A manual check of an assigned soul must stop if that assignment is
+	// removed or replaced while the check is running.
+	if runner.ctx != nil {
+		stop := context.AfterFunc(runner.ctx, cancel)
+		defer stop()
+	}
 
 	// The concurrency limit applies to every check, including manual ones: the REST
 	// force-check endpoint, the MCP force_check tool and the gRPC ForceCheck RPC all
@@ -860,10 +906,19 @@ func (e *Engine) TriggerImmediate(ctx context.Context, soulID string) (*core.Jud
 	if onJudgment := e.onJudgment.Load(); onJudgment != nil {
 		(*onJudgment)(judgment)
 	}
+	if runner.ctx != nil && runner.ctx.Err() != nil {
+		return nil, runner.ctx.Err()
+	}
+	if err := checkCtx.Err(); err != nil {
+		return nil, err
+	}
 
 	prevStatus := runner.swapStatus(judgment.Status)
 	if e.alerter != nil {
 		e.alerter.ProcessJudgment(soul, prevStatus, judgment)
+	}
+	if runner.ctx != nil && runner.ctx.Err() != nil {
+		return nil, runner.ctx.Err()
 	}
 	e.markJudgment()
 

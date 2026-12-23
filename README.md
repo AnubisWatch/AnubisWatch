@@ -24,9 +24,11 @@ AnubisWatch is a self-hosted uptime, synthetic monitoring, alerting, and status-
 The current completion target is a standalone binary or Docker container with
 persistent storage. Follow [Binary and Docker installation](docs/deployment/binary-and-docker.md)
 for current commands, authentication, retention, backup and rollback boundaries.
-The opt-in cluster deployment has separate prerequisites; do not scale one
-standalone data volume. Unsupported quotas, branding and subscription delivery
-are documented in that guide.
+The opt-in cluster deployment has separate prerequisites and remains
+experimental; do not scale one standalone data volume. Quota and subscription
+behavior and limitations are documented in that guide. The
+[product release plan](docs/PRODUCT_RELEASE_PLAN.md) sets out the standalone
+acceptance scope and the evidence still needed.
 
 ### Gate-Level Status
 
@@ -70,7 +72,7 @@ under the parent check, with their own pass/fail annotation in the PR.
 | Pharaoh | The Raft leader |
 | Necropolis | The cluster |
 | Feather | The embedded CobaltDB storage engine |
-| Duat | The real-time WebSocket/SSE event layer |
+| Duat | The multi-step Journey execution subsystem |
 
 ## Quick Start
 

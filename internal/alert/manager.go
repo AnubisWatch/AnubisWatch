@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
@@ -15,17 +16,21 @@ import (
 // Manager handles alert routing and delivery
 // The high priest who receives omens and dispatches messengers
 type Manager struct {
-	mu          sync.RWMutex
-	dedupMu     sync.Mutex        // serializes enqueue claims, persistence and release
-	dedupClaims map[string]string // dedup key -> owning event ID; guarded by history.Mu
-	channels    map[string]*core.AlertChannel
-	rules       map[string]*core.AlertRule
-	history     *core.AlertHistory
-	incidents   map[string]*core.Incident
+	mu              sync.RWMutex
+	dedupMu         sync.Mutex        // serializes enqueue claims, persistence and release
+	incidentWriteMu sync.Mutex        // serializes local incident state changes and their writes
+	dedupClaims     map[string]string // dedup key -> owning event ID; guarded by history.Mu
+	channels        map[string]*core.AlertChannel
+	rules           map[string]*core.AlertRule
+	history         *core.AlertHistory
+	incidents       map[string]*core.Incident
 	// failureStreak tracks consecutive non-alive judgments per (ruleID, soulID).
 	// Used by the consecutive_failures condition to know when a streak crosses
 	// its threshold. Reset to 0 by any non-failure judgment.
 	failureStreak map[string]int
+	// Failed transition admissions are kept only in memory until a later
+	// judgment can retry them. Protected by mu and bounded by retryLimit.
+	failedTransitions map[transitionRetryKey]transitionRetry
 	// flapBaselines holds, per flapping soul, the status it had when
 	// flapping started (guarded by mu).
 	flapBaselines map[string]core.SoulStatus
@@ -35,18 +40,30 @@ type Manager struct {
 	// firing on the first matching judgment. Guarded by mu. Keyed by soulID and
 	// holding only the latest status, so a status change resets the clock and
 	// the map stays bounded by the number of souls rather than growing per rule.
-	statusSince map[string]statusHold
-	rateSamples map[string][]rateSample
+	statusSince      map[string]statusHold
+	statusGeneration uint64
+	rateSamples      map[string][]rateSample
 
 	// Dispatchers
 	dispatchers map[core.AlertChannelType]ChannelDispatcher
 
 	// State
-	running  bool
-	stopping bool
-	stopCh   chan struct{}
-	stopDone chan struct{}
-	queue    chan *core.AlertEvent
+	running                bool
+	stopping               bool
+	stopCh                 chan struct{}
+	stopDone               chan struct{}
+	queue                  chan *core.AlertEvent
+	queueDropped           atomic.Uint64
+	transitionRetryDropped atomic.Uint64
+	outboxPersistFailed    atomic.Uint64
+	outboxPending          atomic.Int64
+	outbox                 DeliveryOutbox
+	outboxWake             chan struct{}
+	outboxReady            chan struct{}
+	outboxReadyOnce        sync.Once
+	outboxMu               sync.Mutex             // guards outboxBusy
+	outboxBusy             map[outboxChannel]bool // channels being delivered to
+	outboxSends            sync.WaitGroup
 
 	// Worker tracking
 	wg sync.WaitGroup
@@ -124,8 +141,10 @@ func (m *Manager) notifyAlert(event *core.AlertEvent) {
 
 // statusHold records when a soul first entered a given status.
 type statusHold struct {
-	Status core.SoulStatus
-	Since  time.Time
+	Status      core.SoulStatus
+	Since       time.Time
+	Generation  uint64
+	WorkspaceID string
 }
 
 // ChannelDispatcher sends notifications to a specific channel type
@@ -170,6 +189,7 @@ func NewManager(storage AlertStorage, logger *slog.Logger) *Manager {
 		dispatchers:   make(map[core.AlertChannelType]ChannelDispatcher),
 		stopCh:        make(chan struct{}),
 		queue:         make(chan *core.AlertEvent, 1000),
+		outboxWake:    make(chan struct{}, 1),
 		logger:        logger.With("component", "alert_manager"),
 		storage:       storage,
 	}
@@ -239,6 +259,10 @@ func (m *Manager) Start() error {
 			defer m.wg.Done()
 			m.worker()
 		}()
+	}
+	if m.outbox != nil {
+		m.wg.Add(1)
+		go func() { defer m.wg.Done(); m.runOutbox() }()
 	}
 
 	// Start escalation checker
@@ -408,6 +432,9 @@ func (m *Manager) RegisterRule(rule *core.AlertRule) error {
 			return fmt.Errorf("save rule: %w", err)
 		}
 	}
+	m.mu.Lock()
+	m.clearRuleTransitionRetriesLocked(rule.ID)
+	m.mu.Unlock()
 
 	m.logger.Info("Rule registered",
 		"id", rule.ID,
@@ -445,6 +472,7 @@ func (m *Manager) DeleteRule(id string) error {
 
 	m.mu.Lock()
 	delete(m.rules, id)
+	m.clearRuleTransitionRetriesLocked(id)
 	m.mu.Unlock()
 
 	if m.storage != nil {
@@ -480,6 +508,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 				}
 			}
 		}
+		m.discardChangedTransitionRetriesLocked(defaultWorkspace(soul.WorkspaceID), soul.ID, judgment.Status)
 		m.mu.Unlock()
 		m.logger.Debug("Alert suppressed by active maintenance window",
 			"soul_id", soul.ID,
@@ -515,11 +544,13 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 	// Check each rule
 	for _, rule := range rules {
 		if !rule.Enabled {
+			m.discardTransitionRetry(rule, soul)
 			continue
 		}
 
 		// Check if rule applies to this soul
 		if !m.ruleApplies(rule, soul) {
+			m.discardTransitionRetry(rule, soul)
 			continue
 		}
 
@@ -531,8 +562,9 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 
 		// Refresh the per-soul status clock before conditions run, so
 		// status_for can measure how long the current status has held.
-		m.noteStatus(soul.ID, judgment.Status)
+		statusGeneration := m.noteWorkspaceStatus(soul.WorkspaceID, soul.ID, judgment.Status)
 
+		evaluationPrev := m.transitionRetryPrevious(rule, soul, rulePrev, judgment.Status)
 		if flapChange != "" {
 			m.enqueueFlapNotice(rule, soul, prevStatus, judgment, flapChange)
 		}
@@ -541,14 +573,29 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 		}
 
 		// Check conditions
-		triggered := m.checkConditions(rule, rulePrev, judgment)
+		triggered := m.checkConditions(rule, evaluationPrev, judgment)
 		if !triggered {
 			// On a healthy judgment, auto-resolve any open incident for
 			// this (rule, soul) pair if the rule has AutoResolve enabled.
 			// This is the "recovery" path — rule didn't trigger, but we
 			// might still have an open incident from a prior failure.
 			if judgment.Status == core.SoulAlive && rule.AutoResolve {
-				m.autoResolveOpenIncident(rule.ID, soul)
+				if m.outbox != nil {
+					m.resolveWithOutbox(rule, soul, rulePrev, judgment)
+					continue
+				}
+				if m.autoResolveOpenIncident(rule.ID, soul) {
+					// One recovery belongs to each incident, even if another
+					// incident recovered inside the rule's cooldown window.
+					event := &core.AlertEvent{
+						ID: generateAlertID(), RuleID: rule.ID, SoulID: soul.ID,
+						SoulName: soul.Name, WorkspaceID: soul.WorkspaceID,
+						Status: core.SoulAlive, PrevStatus: rulePrev, Judgment: judgment,
+						Message: judgment.Message, Details: m.extractDetails(judgment),
+						Severity: core.SeverityInfo, Timestamp: time.Now().UTC(),
+					}
+					m.enqueueRecovery(rule, event)
+				}
 			}
 			continue
 		}
@@ -565,7 +612,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 			SoulName:    soul.Name,
 			WorkspaceID: soul.WorkspaceID,
 			Status:      judgment.Status,
-			PrevStatus:  rulePrev,
+			PrevStatus:  evaluationPrev,
 			Judgment:    judgment,
 			Message:     judgment.Message,
 			Details:     m.extractDetails(judgment),
@@ -577,9 +624,12 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 		// /api/v1/incidents. Idempotent: if there's already an open
 		// incident for this (rule, soul) pair, append the event to it
 		// rather than creating a duplicate.
-		m.recordIncident(rule, soul, event)
-
-		m.enqueueAlert(rule, event)
+		if m.outbox != nil {
+			m.recordIncidentWithOutbox(rule, soul, event, statusGeneration)
+		} else {
+			m.recordIncident(rule, soul, event)
+			m.enqueueAlert(rule, event)
+		}
 	}
 }
 
@@ -653,10 +703,19 @@ func (m *Manager) enqueueAlert(rule *core.AlertRule, event *core.AlertEvent) {
 		m.logger.Debug("Alert deduplicated", "rule", rule.Name, "soul_id", event.SoulID)
 		return
 	}
+	if m.outbox != nil {
+		if err := m.persistDelivery(rule, event); err != nil {
+			m.outboxPersistFailed.Add(1)
+			m.releaseDedupLocked(event)
+			m.logger.Error("Failed to persist notification", "soul_id", event.SoulID, "error", err)
+		}
+		return
+	}
 	m.persistDedup(event)
 	select {
 	case m.queue <- event:
 	default:
+		m.queueDropped.Add(1)
 		m.releaseDedupLocked(event)
 		m.logger.Warn("Alert queue full, dropping event", "soul_id", event.SoulID)
 	}
@@ -668,6 +727,7 @@ func (m *Manager) enqueueAlert(rule *core.AlertRule, event *core.AlertEvent) {
 // reality. Without this, alert rules fire and notifications dispatch but
 // the incident inbox stays empty forever.
 func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *core.AlertEvent) {
+	release := m.lockStandaloneIncidentWrite()
 	m.mu.Lock()
 	for _, inc := range m.incidents {
 		if inc.RuleID == rule.ID && inc.SoulID == soul.ID && inc.Status != core.IncidentResolved {
@@ -681,6 +741,7 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 						"incident_id", incToSave.ID, "error", err)
 				}
 			}
+			release()
 			return
 		}
 	}
@@ -705,6 +766,7 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 				"soul_id", soul.ID, "rule_id", rule.ID, "error", err)
 		}
 	}
+	release()
 	notify()
 	m.logger.Info("Incident opened",
 		"incident_id", incident.ID,
@@ -716,7 +778,7 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 // autoResolveOpenIncident finds the open incident for the given (rule,
 // soul) and marks it resolved with "auto-resolved" as the resolver,
 // when the rule has AutoResolve=true and the soul has recovered.
-func (m *Manager) autoResolveOpenIncident(ruleID string, soul *core.Soul) {
+func (m *Manager) autoResolveOpenIncident(ruleID string, soul *core.Soul) bool {
 	m.mu.Lock()
 	var target *core.Incident
 	for _, inc := range m.incidents {
@@ -727,7 +789,7 @@ func (m *Manager) autoResolveOpenIncident(ruleID string, soul *core.Soul) {
 	}
 	if target == nil {
 		m.mu.Unlock()
-		return
+		return false
 	}
 	now := time.Now().UTC()
 	target.Status = core.IncidentResolved
@@ -749,6 +811,7 @@ func (m *Manager) autoResolveOpenIncident(ruleID string, soul *core.Soul) {
 		"incident_id", incToSave.ID,
 		"soul_id", soul.ID,
 		"rule_id", ruleID)
+	return true
 }
 
 func (m *Manager) isSuppressedByMaintenance(soul *core.Soul, now time.Time) bool {
@@ -1165,10 +1228,10 @@ func (m *Manager) failureStreakCount(ruleID, soulID string) int {
 	return m.failureStreak[key]
 }
 
-// noteStatus records when a soul first entered its current status, restarting
+// noteWorkspaceStatus records when a soul first entered its current status, restarting
 // the dwell clock whenever the status changes. Callers must invoke it once per
 // judgment, before conditions are evaluated.
-func (m *Manager) noteStatus(soulID string, status core.SoulStatus) {
+func (m *Manager) noteWorkspaceStatus(workspace, soulID string, status core.SoulStatus) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// Lazy-init: Manager is also built as a struct literal in some callers,
@@ -1176,10 +1239,13 @@ func (m *Manager) noteStatus(soulID string, status core.SoulStatus) {
 	if m.statusSince == nil {
 		m.statusSince = make(map[string]statusHold)
 	}
-	if hold, ok := m.statusSince[soulID]; ok && hold.Status == status {
-		return
+	workspace = defaultWorkspace(workspace)
+	if hold, ok := m.statusSince[soulID]; ok && defaultWorkspace(hold.WorkspaceID) == workspace && hold.Status == status {
+		return hold.Generation
 	}
-	m.statusSince[soulID] = statusHold{Status: status, Since: time.Now()}
+	m.statusGeneration++
+	m.statusSince[soulID] = statusHold{Status: status, Since: time.Now(), Generation: m.statusGeneration, WorkspaceID: workspace}
+	return m.statusGeneration
 }
 
 // statusHeldFor reports whether the soul has been in its current status for at
@@ -1620,7 +1686,7 @@ func (m *Manager) compareFloatValue(actual float64, operator string, expected fl
 
 // generateAlertID generates a unique alert ID
 func generateAlertID() string {
-	return fmt.Sprintf("alert_%d_%s", time.Now().Unix(), generateShortID())
+	return "alert_" + core.GenerateID()
 }
 
 func generateIncidentID() string {
@@ -1635,18 +1701,30 @@ func generateShortID() string {
 func (m *Manager) GetStats() core.AlertManagerStats {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	retryCapacity := 0
+	if m.outbox != nil {
+		retryCapacity = transitionRetryLimit
+	}
 
 	return core.AlertManagerStats{
-		TotalAlerts:        m.stats.totalAlerts,
-		SentAlerts:         m.stats.sentAlerts,
-		FailedAlerts:       m.stats.failedAlerts,
-		AcknowledgedAlerts: m.stats.acknowledgedAlerts,
-		ResolvedAlerts:     m.stats.resolvedAlerts,
-		RateLimitedAlerts:  m.stats.rateLimitedAlerts,
-		FilteredAlerts:     m.stats.filteredAlerts,
-		ActiveIncidents:    len(m.incidents),
-		LastAlertTime:      m.stats.lastAlertTime,
-		VerdictsBySeverity: m.copyVerdictsBySeverity(),
+		TotalAlerts:               m.stats.totalAlerts,
+		SentAlerts:                m.stats.sentAlerts,
+		FailedAlerts:              m.stats.failedAlerts,
+		AcknowledgedAlerts:        m.stats.acknowledgedAlerts,
+		ResolvedAlerts:            m.stats.resolvedAlerts,
+		RateLimitedAlerts:         m.stats.rateLimitedAlerts,
+		FilteredAlerts:            m.stats.filteredAlerts,
+		QueuePending:              len(m.queue),
+		QueueCapacity:             cap(m.queue),
+		QueueDropped:              m.queueDropped.Load(),
+		OutboxPersistFailed:       m.outboxPersistFailed.Load(),
+		OutboxPending:             m.outboxPending.Load(),
+		TransitionRetriesPending:  len(m.failedTransitions),
+		TransitionRetriesCapacity: retryCapacity,
+		TransitionRetriesDropped:  m.transitionRetryDropped.Load(),
+		ActiveIncidents:           len(m.incidents),
+		LastAlertTime:             m.stats.lastAlertTime,
+		VerdictsBySeverity:        m.copyVerdictsBySeverity(),
 	}
 }
 
@@ -1690,16 +1768,19 @@ type DurableIncidentStore interface {
 // take seconds — and the in-memory incident only changes once it succeeded;
 // a failed write is returned instead of being logged and reported as success.
 func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core.Incident, time.Time), onApplied func()) error {
+	release := m.lockStandaloneIncidentWrite()
 	m.mu.RLock()
 	incident, ok := m.incidents[incidentID]
 	if !ok {
 		m.mu.RUnlock()
+		release()
 		return &core.NotFoundError{Entity: "incident", ID: incidentID}
 	}
 	// Fail-closed: require workspace match (never skip when empty). Another
 	// workspace's incident is reported as missing, so its ID is not confirmed.
 	if workspaceOrDefault(incident.WorkspaceID) != workspaceOrDefault(workspace) {
 		m.mu.RUnlock()
+		release()
 		return &core.NotFoundError{Entity: "incident", ID: incidentID}
 	}
 	updated := *incident
@@ -1717,6 +1798,7 @@ func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core
 			err = m.storage.SaveIncident(&updated)
 		}
 		if err != nil {
+			release()
 			m.logger.Error("Failed to save incident", "incident_id", incidentID, "error", err)
 			return fmt.Errorf("save incident: %w", err)
 		}
@@ -1735,6 +1817,7 @@ func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core
 	onApplied()
 	notify := m.incidentNotifier(current)
 	m.mu.Unlock()
+	release()
 	notify()
 	return nil
 }

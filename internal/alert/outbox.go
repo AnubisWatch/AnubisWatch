@@ -1,0 +1,456 @@
+package alert
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/AnubisWatch/anubiswatch/internal/core"
+)
+
+// DeliveryOutbox stores pending per-channel notifications on a standalone node.
+type DeliveryOutbox interface {
+	ListWorkspaceIDs() []string
+	SavePendingAlertDeliveries([]*core.PendingAlertDelivery) error
+	SavePendingAlertDelivery(*core.PendingAlertDelivery) error
+	SaveIncidentAndPendingAlertDeliveries(*core.Incident, []*core.PendingAlertDelivery) error
+	ListPendingAlertDeliveries(string) ([]core.PendingAlertDelivery, error)
+	DeletePendingAlertDelivery(string, string, string) error
+}
+
+// SetDeliveryOutbox must be called before Start and before accepting judgments.
+func (m *Manager) SetDeliveryOutbox(store DeliveryOutbox) {
+	m.outbox = store
+	m.outboxReady = make(chan struct{})
+}
+
+// EnableDeliveryOutbox starts replay after configured channels are loaded.
+func (m *Manager) EnableDeliveryOutbox() {
+	if m.outboxReady != nil {
+		m.outboxReadyOnce.Do(func() { close(m.outboxReady) })
+	}
+}
+
+func channelFingerprint(ch *core.AlertChannel) (string, error) {
+	config := *ch
+	config.CreatedAt, config.UpdatedAt = time.Time{}, time.Time{}
+	data, err := json.Marshal(config)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:]), nil
+}
+
+// persistDelivery snapshots eligible channel identities before acknowledging
+// admission. Changed channels are fenced at delivery to prevent old messages
+// from being sent to a newly configured destination.
+func (m *Manager) persistDelivery(rule *core.AlertRule, event *core.AlertEvent) error {
+	records, err := m.prepareDeliveries(rule, event)
+	if err != nil {
+		return err
+	}
+	if len(records) == 0 {
+		m.logger.Warn("Alert has no eligible channel", "rule", rule.ID, "soul_id", event.SoulID)
+		m.notifyAlert(event)
+		return nil
+	}
+	if err := m.outbox.SavePendingAlertDeliveries(records); err != nil {
+		return err
+	}
+	m.notifyAlert(event)
+	m.wakeOutbox()
+	return nil
+}
+
+func (m *Manager) prepareDeliveries(rule *core.AlertRule, event *core.AlertEvent) ([]*core.PendingAlertDelivery, error) {
+	eventCopy := *event
+	eventCopy.WorkspaceID = defaultWorkspace(event.WorkspaceID)
+	m.mu.RLock()
+	seen := make(map[string]bool)
+	var records []*core.PendingAlertDelivery
+	var filtered uint64
+	for _, id := range rule.Channels {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ch := m.channels[id]
+		if ch == nil || defaultWorkspace(ch.WorkspaceID) != eventCopy.WorkspaceID {
+			continue
+		}
+		channelEvent := eventCopy
+		channelEvent.ChannelID, channelEvent.ChannelType = ch.ID, ch.Type
+		if !ch.ShouldNotify(&channelEvent) {
+			filtered++
+			continue
+		}
+		fingerprint, err := channelFingerprint(ch)
+		if err != nil {
+			m.mu.RUnlock()
+			return nil, fmt.Errorf("fingerprint channel: %w", err)
+		}
+		records = append(records, &core.PendingAlertDelivery{Event: eventCopy, ChannelID: ch.ID, ChannelFingerprint: fingerprint})
+	}
+	m.mu.RUnlock()
+	if filtered > 0 {
+		m.mu.Lock()
+		m.stats.filteredAlerts += filtered
+		m.mu.Unlock()
+	}
+	return records, nil
+}
+
+func (m *Manager) wakeOutbox() {
+	select {
+	case m.outboxWake <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) lockStandaloneIncidentWrite() func() {
+	if m.outbox == nil {
+		return func() {}
+	}
+	m.incidentWriteMu.Lock()
+	return m.incidentWriteMu.Unlock
+}
+
+// recordIncidentWithOutbox commits a rule-triggered incident and its eligible
+// notification records together. Deduplicated checks still update the incident
+// history, but do not create another delivery.
+func (m *Manager) recordIncidentWithOutbox(rule *core.AlertRule, soul *core.Soul, event *core.AlertEvent, statusGeneration uint64) {
+	m.dedupMu.Lock()
+	duplicate := m.isDuplicate(rule, event)
+	var records []*core.PendingAlertDelivery
+	var err error
+	if !duplicate {
+		records, err = m.prepareDeliveries(rule, event)
+		if err != nil {
+			m.releaseDedupLocked(event)
+			m.rememberFailedTransition(rule, soul, event, statusGeneration)
+			m.dedupMu.Unlock()
+			m.outboxPersistFailed.Add(1)
+			m.logger.Error("Failed to prepare alert notification", "soul_id", soul.ID, "error", err)
+			return
+		}
+	}
+	m.incidentWriteMu.Lock()
+	m.mu.Lock()
+	workspace := defaultWorkspace(soul.WorkspaceID)
+	var target *core.Incident
+	for _, incident := range m.incidents {
+		if incident.RuleID == rule.ID && incident.SoulID == soul.ID && workspaceOrDefault(incident.WorkspaceID) == workspace && incident.Status != core.IncidentResolved {
+			target = incident
+			break
+		}
+	}
+	created := target == nil
+	var updated core.Incident
+	if created {
+		updated = core.Incident{ID: generateIncidentID(), RuleID: rule.ID, SoulID: soul.ID, SoulName: soul.Name,
+			WorkspaceID: workspace, Status: core.IncidentOpen, Severity: event.Severity, StartedAt: event.Timestamp,
+			Events: []core.AlertEvent{*event}}
+	} else {
+		updated = *target
+		updated.WorkspaceID = workspace
+		updated.Events = append(append([]core.AlertEvent(nil), target.Events...), *event)
+	}
+	if err := m.outbox.SaveIncidentAndPendingAlertDeliveries(&updated, records); err != nil {
+		m.mu.Unlock()
+		m.incidentWriteMu.Unlock()
+		if !duplicate {
+			m.releaseDedupLocked(event)
+			m.rememberFailedTransition(rule, soul, event, statusGeneration)
+		}
+		m.dedupMu.Unlock()
+		m.outboxPersistFailed.Add(1)
+		m.logger.Error("Failed to persist alert incident", "soul_id", soul.ID, "error", err)
+		return
+	}
+	if created {
+		target = &updated
+		m.incidents[updated.ID] = target
+	} else {
+		*target = updated
+	}
+	m.clearCommittedTransitionLocked(rule, soul, event)
+	var notify func()
+	if created {
+		notify = m.incidentNotifier(target)
+	}
+	m.mu.Unlock()
+	m.incidentWriteMu.Unlock()
+	m.dedupMu.Unlock()
+	if notify != nil {
+		notify()
+	}
+	if !duplicate {
+		if len(records) == 0 {
+			m.logger.Warn("Alert has no eligible channel", "rule", rule.ID, "soul_id", soul.ID)
+		}
+		m.notifyAlert(event)
+		if len(records) > 0 {
+			m.wakeOutbox()
+		}
+	}
+}
+
+// resolveWithOutbox commits the resolved incident and its recovery deliveries
+// together. On failure the incident remains open and a later healthy judgment
+// can retry without relying on a volatile notification queue.
+func (m *Manager) resolveWithOutbox(rule *core.AlertRule, soul *core.Soul, previous core.SoulStatus, judgment *core.Judgment) {
+	m.mu.RLock()
+	hasOpenIncident := false
+	for _, incident := range m.incidents {
+		if incident.RuleID == rule.ID && incident.SoulID == soul.ID && workspaceOrDefault(incident.WorkspaceID) == defaultWorkspace(soul.WorkspaceID) && incident.Status != core.IncidentResolved {
+			hasOpenIncident = true
+			break
+		}
+	}
+	m.mu.RUnlock()
+	if !hasOpenIncident {
+		return
+	}
+	event := &core.AlertEvent{
+		ID: generateAlertID(), RuleID: rule.ID, SoulID: soul.ID,
+		SoulName: soul.Name, WorkspaceID: defaultWorkspace(soul.WorkspaceID),
+		Status: core.SoulAlive, PrevStatus: previous, Judgment: judgment,
+		Message: judgment.Message, Details: m.extractDetails(judgment),
+		Severity: core.SeverityInfo, Timestamp: time.Now().UTC(),
+	}
+	records, err := m.prepareDeliveries(rule, event)
+	if err != nil {
+		m.outboxPersistFailed.Add(1)
+		m.logger.Error("Failed to prepare recovery notification", "soul_id", soul.ID, "error", err)
+		return
+	}
+	m.incidentWriteMu.Lock()
+	m.mu.Lock()
+	var target *core.Incident
+	for _, incident := range m.incidents {
+		if incident.RuleID == rule.ID && incident.SoulID == soul.ID && workspaceOrDefault(incident.WorkspaceID) == defaultWorkspace(soul.WorkspaceID) && incident.Status != core.IncidentResolved {
+			target = incident
+			break
+		}
+	}
+	if target == nil {
+		m.mu.Unlock()
+		m.incidentWriteMu.Unlock()
+		return
+	}
+	updated := *target
+	updated.WorkspaceID = defaultWorkspace(updated.WorkspaceID)
+	now := time.Now().UTC()
+	updated.Status = core.IncidentResolved
+	updated.ResolvedAt = &now
+	updated.ResolvedBy = "auto-resolved"
+	if err := m.outbox.SaveIncidentAndPendingAlertDeliveries(&updated, records); err != nil {
+		m.mu.Unlock()
+		m.incidentWriteMu.Unlock()
+		m.outboxPersistFailed.Add(1)
+		m.logger.Error("Failed to persist incident recovery", "incident_id", updated.ID, "error", err)
+		return
+	}
+	*target = updated
+	m.stats.resolvedAlerts++
+	notify := m.incidentNotifier(target)
+	m.mu.Unlock()
+	m.incidentWriteMu.Unlock()
+	notify()
+	if len(records) == 0 {
+		m.logger.Warn("Recovery has no eligible channel", "rule", rule.ID, "soul_id", soul.ID)
+	}
+	m.notifyAlert(event)
+	if len(records) > 0 {
+		m.wakeOutbox()
+	}
+}
+
+func (m *Manager) enqueueRecovery(rule *core.AlertRule, event *core.AlertEvent) {
+	if m.outbox != nil {
+		if err := m.persistDelivery(rule, event); err != nil {
+			m.outboxPersistFailed.Add(1)
+			m.logger.Error("Failed to persist recovery notification", "soul_id", event.SoulID, "error", err)
+		}
+		return
+	}
+	select {
+	case m.queue <- event:
+	default:
+		m.queueDropped.Add(1)
+		m.logger.Warn("Alert queue full, dropping recovery event", "soul_id", event.SoulID)
+	}
+}
+
+func (m *Manager) runOutbox() {
+	select {
+	case <-m.stopCh:
+		return
+	case <-m.outboxReady:
+	}
+	defer m.outboxSends.Wait()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.stopCh:
+			return
+		case <-ticker.C:
+		case <-m.outboxWake:
+		}
+		m.startOutboxDeliveries()
+	}
+}
+
+type outboxChannel struct{ workspace, channel string }
+
+// startOutboxDeliveries sends the due records, each channel on its own: a
+// destination that does not answer takes the whole delivery timeout for every
+// record, which must not hold up the channels that work. One goroutine per
+// channel keeps the order for each soul and never sends a record twice at once.
+// Only one caller may run it at a time.
+func (m *Manager) startOutboxDeliveries() {
+	// Channels still sending are skipped. This is decided before the records
+	// are read: a list read while a channel is sending may hold records that
+	// it completes before the list is used.
+	m.outboxMu.Lock()
+	busy := make(map[outboxChannel]bool, len(m.outboxBusy))
+	for key := range m.outboxBusy {
+		busy[key] = true
+	}
+	m.outboxMu.Unlock()
+
+	var pending int64
+	scanFailed := false
+	due := make(map[outboxChannel][]core.PendingAlertDelivery)
+	for _, ws := range m.outbox.ListWorkspaceIDs() {
+		items, err := m.outbox.ListPendingAlertDeliveries(ws)
+		if err != nil {
+			m.logger.Error("Failed to load notification outbox", "workspace", ws, "error", err)
+			scanFailed = true
+			continue
+		}
+		pending += int64(len(items))
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].Event.Timestamp.Equal(items[j].Event.Timestamp) {
+				return items[i].Event.ID < items[j].Event.ID
+			}
+			return items[i].Event.Timestamp.Before(items[j].Event.Timestamp)
+		})
+		for _, item := range items {
+			if key := (outboxChannel{ws, item.ChannelID}); !busy[key] {
+				due[key] = append(due[key], item)
+			}
+		}
+	}
+	if !scanFailed {
+		m.outboxPending.Store(pending)
+	}
+	for key, items := range due {
+		m.outboxMu.Lock()
+		if m.outboxBusy == nil {
+			m.outboxBusy = make(map[outboxChannel]bool)
+		}
+		m.outboxBusy[key] = true
+		m.outboxMu.Unlock()
+		m.outboxSends.Add(1)
+		go func() {
+			defer m.outboxSends.Done()
+			m.deliverChannel(items)
+			m.outboxMu.Lock()
+			delete(m.outboxBusy, key)
+			m.outboxMu.Unlock()
+		}()
+	}
+}
+
+// deliverChannel sends one channel's records in order. A soul whose older
+// record is waiting for its retry keeps its newer ones back; the channel's
+// other souls go on until a send fails, which ends this round.
+func (m *Manager) deliverChannel(items []core.PendingAlertDelivery) {
+	blocked := make(map[string]bool)
+	for i := range items {
+		select {
+		case <-m.stopCh:
+			return
+		default:
+		}
+		item := &items[i]
+		if blocked[item.Event.SoulID] {
+			continue
+		}
+		if time.Now().Before(item.NextAttempt) {
+			blocked[item.Event.SoulID] = true
+			continue
+		}
+		switch m.deliverPending(item) {
+		case deliveryDone:
+			m.outboxPending.Add(-1)
+		case deliveryDeferred:
+			blocked[item.Event.SoulID] = true
+		case deliveryFailed:
+			return
+		}
+	}
+}
+
+type deliveryResult int
+
+const (
+	deliveryDone     deliveryResult = iota
+	deliveryDeferred                // this record waits
+	deliveryFailed                  // the destination did not accept it
+)
+
+func (m *Manager) deliverPending(item *core.PendingAlertDelivery) deliveryResult {
+	m.mu.RLock()
+	ch := m.channels[item.ChannelID]
+	m.mu.RUnlock()
+	if ch == nil || defaultWorkspace(ch.WorkspaceID) != item.Event.WorkspaceID {
+		m.deferPending(item, "channel unavailable")
+		return deliveryDeferred
+	}
+	fingerprint, err := channelFingerprint(ch)
+	if err != nil || fingerprint != item.ChannelFingerprint {
+		m.deferPending(item, "channel configuration changed")
+		return deliveryDeferred
+	}
+	if m.isRateLimited(ch, &item.Event) {
+		m.mu.Lock()
+		m.stats.rateLimitedAlerts++
+		m.mu.Unlock()
+		m.deferPending(item, "channel rate limited")
+		return deliveryDeferred
+	}
+	event := item.Event
+	event.ChannelID, event.ChannelType = ch.ID, ch.Type
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	err = m.sendToChannel(ctx, &event, ch)
+	cancel()
+	if err != nil {
+		m.deferPending(item, "delivery failed")
+		return deliveryFailed
+	}
+	if err := m.outbox.DeletePendingAlertDelivery(item.Event.WorkspaceID, item.Event.ID, item.ChannelID); err != nil {
+		m.logger.Error("Failed to complete notification", "channel", item.ChannelID, "error", err)
+		return deliveryDeferred
+	}
+	return deliveryDone
+}
+
+func (m *Manager) deferPending(item *core.PendingAlertDelivery, reason string) {
+	if item.Attempts < 1_000_000 {
+		item.Attempts++
+	}
+	delay := time.Second << min(item.Attempts, 8)
+	item.NextAttempt = time.Now().UTC().Add(delay)
+	if err := m.outbox.SavePendingAlertDelivery(item); err != nil {
+		m.logger.Error("Failed to persist notification retry", "channel", item.ChannelID, "error", err)
+	}
+	m.logger.Warn("Notification remains pending", "channel", item.ChannelID, "reason", reason, "retry_after", delay)
+}

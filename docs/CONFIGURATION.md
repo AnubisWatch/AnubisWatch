@@ -1043,7 +1043,7 @@ channels:
 |-------|------|---------|-------------|
 | `integration_key` | string | - | PagerDuty integration key |
 | `severity_map` | object | - | Custom severity mapping |
-| `auto_resolve` | boolean | `true` | Auto-resolve on recovery |
+| `auto_resolve` | boolean | `true` | Auto-resolve an open incident on recovery and queue a recovery notification to the rule's channels |
 
 #### PagerDuty Example
 

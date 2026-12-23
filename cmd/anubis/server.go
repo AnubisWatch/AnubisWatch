@@ -126,6 +126,7 @@ func (s *Server) Start(ctx context.Context) error {
 		} else {
 			logger.Info("alert manager started")
 			loadConfiguredAlerts(cfg, s.deps.AlertManager, logger)
+			s.deps.AlertManager.EnableDeliveryOutbox()
 		}
 	}
 
@@ -675,6 +676,11 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	}
 	alertStorage := &alertStorageAdapter{store: store, work: work, quota: quota}
 	alertMgr := alert.NewManager(alertStorage, logger)
+	// Standalone nodes own their disk. Cluster delivery needs replicated
+	// ownership and must not use a node-local outbox as a shared queue.
+	if work == nil {
+		alertMgr.SetDeliveryOutbox(store)
+	}
 
 	// Initialize probe engine
 	probeStore := &probeStorageAdapter{store: store, timeseries: timeSeries}

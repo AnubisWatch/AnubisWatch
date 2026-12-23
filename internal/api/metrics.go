@@ -383,6 +383,31 @@ func (s *RESTServer) buildAlertMetrics() string {
 	out += "# TYPE anubis_alerts_filtered_total counter\n"
 	out += fmt.Sprintf("anubis_alerts_filtered_total %d\n", stats.FilteredAlerts)
 
+	out += "# HELP anubis_alert_queue_pending Alert events waiting in the in-memory dispatch queue on this node\n"
+	out += "# TYPE anubis_alert_queue_pending gauge\n"
+	out += fmt.Sprintf("anubis_alert_queue_pending %d\n", stats.QueuePending)
+	out += "# HELP anubis_alert_queue_capacity Capacity of the in-memory dispatch queue on this node\n"
+	out += "# TYPE anubis_alert_queue_capacity gauge\n"
+	out += fmt.Sprintf("anubis_alert_queue_capacity %d\n", stats.QueueCapacity)
+	out += "# HELP anubis_alert_queue_dropped_total Alert events dropped because the dispatch queue was full since this process started\n"
+	out += "# TYPE anubis_alert_queue_dropped_total counter\n"
+	out += fmt.Sprintf("anubis_alert_queue_dropped_total %d\n", stats.QueueDropped)
+	out += "# HELP anubis_alert_outbox_persist_failed_total Alert events not admitted because outbox persistence failed since process start\n"
+	out += "# TYPE anubis_alert_outbox_persist_failed_total counter\n"
+	out += fmt.Sprintf("anubis_alert_outbox_persist_failed_total %d\n", stats.OutboxPersistFailed)
+	out += "# HELP anubis_alert_outbox_pending Approximate pending per-channel standalone deliveries at the last complete scan\n"
+	out += "# TYPE anubis_alert_outbox_pending gauge\n"
+	out += fmt.Sprintf("anubis_alert_outbox_pending %d\n", stats.OutboxPending)
+	out += "# HELP anubis_alert_transition_retry_pending Failed transitions retained in memory for reevaluation\n"
+	out += "# TYPE anubis_alert_transition_retry_pending gauge\n"
+	out += fmt.Sprintf("anubis_alert_transition_retry_pending %d\n", stats.TransitionRetriesPending)
+	out += "# HELP anubis_alert_transition_retry_capacity Maximum failed transitions retained in memory\n"
+	out += "# TYPE anubis_alert_transition_retry_capacity gauge\n"
+	out += fmt.Sprintf("anubis_alert_transition_retry_capacity %d\n", stats.TransitionRetriesCapacity)
+	out += "# HELP anubis_alert_transition_retry_dropped_total Failed transition retry attempts not retained because capacity was full since process start\n"
+	out += "# TYPE anubis_alert_transition_retry_dropped_total counter\n"
+	out += fmt.Sprintf("anubis_alert_transition_retry_dropped_total %d\n", stats.TransitionRetriesDropped)
+
 	out += "# HELP anubis_active_incidents Number of currently active incidents\n"
 	out += "# TYPE anubis_active_incidents gauge\n"
 	out += fmt.Sprintf("anubis_active_incidents %d\n", stats.ActiveIncidents)

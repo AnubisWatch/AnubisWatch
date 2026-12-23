@@ -21,6 +21,10 @@ func TestQueueOverflowReleasesDedupReservation(t *testing.T) {
 	}
 	dropped := event("drop", "overflow")
 	manager.enqueueAlert(rule, dropped)
+	stats := manager.GetStats()
+	if stats.QueueDropped != 1 || stats.QueuePending != 1 || stats.QueueCapacity != 1 {
+		t.Fatalf("overflow metrics = %+v, want dropped=1 pending=1 capacity=1", stats)
+	}
 	key := dedupKey(rule.ID, dropped.SoulID, dropped.Status)
 	if _, exists := manager.history.Entries[key]; exists {
 		t.Fatal("dropped event consumed local dedup")
@@ -40,6 +44,24 @@ func TestQueueOverflowReleasesDedupReservation(t *testing.T) {
 	manager.enqueueAlert(rule, event("repeat", "overflow"))
 	if len(manager.queue) != 0 {
 		t.Fatal("accepted event was not deduplicated")
+	}
+}
+
+func TestRecoveryQueueOverflowIsCounted(t *testing.T) {
+	m := NewManager(nil, newTestLogger())
+	m.queue = make(chan *core.AlertEvent, 1)
+	rule := &core.AlertRule{ID: "r", Name: "down", Enabled: true, AutoResolve: true,
+		Scope: core.RuleScope{Type: "all"}, Channels: []string{"ch"},
+		Conditions: []core.AlertCondition{{Type: "consecutive_failures", Threshold: 1}}}
+	if err := m.RegisterRule(rule); err != nil {
+		t.Fatal(err)
+	}
+	soul := &core.Soul{ID: "s", WorkspaceID: "default"}
+	m.ProcessJudgment(soul, core.SoulAlive, &core.Judgment{Status: core.SoulDead})
+	m.ProcessJudgment(soul, core.SoulDead, &core.Judgment{Status: core.SoulAlive})
+	stats := m.GetStats()
+	if stats.QueueDropped != 1 || stats.QueuePending != 1 || stats.QueueCapacity != 1 {
+		t.Fatalf("recovery overflow metrics = %+v, want dropped=1 pending=1 capacity=1", stats)
 	}
 }
 
