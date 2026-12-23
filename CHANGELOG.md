@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-23
+
+### Fixed
+
+- **Workspaces other than `default` keep alerting after a restart.** Their
+  alert channels and rules were not loaded at start, upgrades included, so
+  they sent nothing until each channel and rule was saved again.
+- When the cluster leader changes while a change is being saved, the API no
+  longer says "retry shortly": the change may have been saved, and repeating it
+  could create a second rule or monitor. The answer has the code
+  `outcome_unknown`.
+
 ## [0.3.10] - 2026-12-23
 
 ### Fixed

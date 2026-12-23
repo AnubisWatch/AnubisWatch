@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1777,7 +1778,28 @@ func (a *alertStorageAdapter) GetChannel(id string, workspace string) (*core.Ale
 }
 
 func (a *alertStorageAdapter) ListChannels(workspace string) ([]*core.AlertChannel, error) {
-	return a.store.ListAlertChannels(workspace)
+	return listAcrossWorkspaces(a.store, workspace, a.store.ListAlertChannels)
+}
+
+// listAcrossWorkspaces lists one workspace's records, or every workspace's
+// when none is named: the alert manager serves them all.
+func listAcrossWorkspaces[T any](store *storage.CobaltDB, workspace string, list func(string) ([]T, error)) ([]T, error) {
+	if workspace != "" {
+		return list(workspace)
+	}
+	ids := store.ListWorkspaceIDs()
+	if !slices.Contains(ids, "default") {
+		ids = append(ids, "default")
+	}
+	var all []T
+	for _, id := range ids {
+		items, err := list(id)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, items...)
+	}
+	return all, nil
 }
 
 func (a *alertStorageAdapter) DeleteChannel(id string, workspace string) error {
@@ -1805,7 +1827,7 @@ func (a *alertStorageAdapter) GetRule(id string, workspace string) (*core.AlertR
 }
 
 func (a *alertStorageAdapter) ListRules(workspace string) ([]*core.AlertRule, error) {
-	return a.store.ListAlertRules(workspace)
+	return listAcrossWorkspaces(a.store, workspace, a.store.ListAlertRules)
 }
 
 func (a *alertStorageAdapter) DeleteRule(id string, workspace string) error {

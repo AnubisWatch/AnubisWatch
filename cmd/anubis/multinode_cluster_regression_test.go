@@ -509,6 +509,13 @@ func postJSON(t *testing.T, client *http.Client, url string, body any) string {
 		if resp.StatusCode != http.StatusServiceUnavailable || time.Now().After(deadline) {
 			break
 		}
+		if strings.Contains(string(raw), "outcome_unknown") {
+			// It may have been saved: creating it again would make two.
+			time.Sleep(2 * time.Second)
+			if id := findByName(t, client, url, body); id != "" {
+				return id
+			}
+		}
 		time.Sleep(250 * time.Millisecond)
 	}
 	if resp.StatusCode != http.StatusCreated {
@@ -521,6 +528,35 @@ func postJSON(t *testing.T, client *http.Client, url string, body any) string {
 		t.Fatalf("POST %s returned no id: %s", url, raw)
 	}
 	return created.ID
+}
+
+// findByName returns the id of the listed resource named like body, or "".
+func findByName(t *testing.T, client *http.Client, url string, body any) string {
+	t.Helper()
+	want, _ := body.(map[string]any)["name"].(string)
+	resp, err := client.Get(url)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var items []map[string]any
+	if json.Unmarshal(raw, &items) != nil {
+		var page struct {
+			Data []map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatalf("GET %s answered %d: %s", url, resp.StatusCode, raw)
+		}
+		items = page.Data
+	}
+	for _, item := range items {
+		if item["name"] == want {
+			id, _ := item["id"].(string)
+			return id
+		}
+	}
+	return ""
 }
 
 // countingChecker stands in for the TCP checker: it records which node ran

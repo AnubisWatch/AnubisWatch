@@ -4231,7 +4231,9 @@ const leaderRetryAfterSeconds = 2
 // leaderUnavailable answers 503 with Retry-After when err says the write could
 // not reach a Raft leader -- an election is in progress or this node is cut off
 // from the majority. Such a write was not applied and is safe to retry, unlike
-// a 500. handled reports whether it wrote that response; for any other error
+// a 500, except when the leader changed while the write was in flight: that
+// answer carries the code "outcome_unknown" and no Retry-After, because the
+// write may have been saved. handled reports whether it wrote that response; for any other error
 // it writes nothing and returns false. (It used to return ctx.JSON's result,
 // which is nil on success, so callers fell through and appended a second
 // "internal server error" body to the 503.)
@@ -4243,6 +4245,11 @@ func (s *RESTServer) leaderUnavailable(ctx *Context, err error) (bool, error) {
 	s.logger.Warn("write refused: no cluster leader", "error", err, "path", ctx.Request.URL.Path)
 	ctx.Response.Header().Set("Retry-After", strconv.Itoa(leaderRetryAfterSeconds))
 	body := map[string]string{"error": "cluster leader unavailable; retry shortly"}
+	if core.WriteOutcomeUnknown(err) {
+		ctx.Response.Header().Del("Retry-After")
+		body["error"] = "the cluster leader changed while saving; the change may have been saved, check before trying again"
+		body["code"] = "outcome_unknown"
+	}
 	if raftErr.NodeID != "" {
 		body["leader"] = raftErr.NodeID
 	}

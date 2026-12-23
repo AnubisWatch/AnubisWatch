@@ -7259,7 +7259,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The cluster has no reachable Raft leader (an election is in progress or this node is cut off from the majority). The write was not applied and can be retried after Retry-After seconds. The body may name the last known leader. */
+        /** @description The cluster has no reachable Raft leader (an election is in progress or this node is cut off from the majority). The write was not applied and can be retried after Retry-After seconds. The body may name the last known leader. With code `outcome_unknown` the leader changed while the write was in flight: it may have been saved, so check before repeating it. */
         LeaderUnavailableError: {
             headers: {
                 "Retry-After"?: number;
@@ -7269,6 +7269,8 @@ export interface components {
                 "application/json": {
                     error?: string;
                     leader?: string;
+                    /** @enum {string} */
+                    code?: "outcome_unknown";
                 };
             };
         };

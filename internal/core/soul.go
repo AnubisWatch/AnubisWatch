@@ -778,6 +778,14 @@ func LeaderUnavailable(err error) (*RaftError, bool) {
 	return nil, false
 }
 
+// WriteOutcomeUnknown reports whether err means the leader accepted the write
+// but lost leadership before it could confirm it. The write may still take
+// effect, so repeating it blindly can apply it twice.
+func WriteOutcomeUnknown(err error) bool {
+	var raftErr *RaftError
+	return errors.As(err, &raftErr) && raftErr.Code == ErrLeadershipLost
+}
+
 // Common Raft error codes
 const (
 	ErrNotLeader          = "NOT_LEADER"
