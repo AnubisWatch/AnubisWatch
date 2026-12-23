@@ -1154,6 +1154,9 @@ func writeError(err error, what string) error {
 	}
 	if raftErr, unavailable := core.LeaderUnavailable(err); unavailable {
 		msg := what + ": cluster leader unavailable; retry shortly"
+		if core.WriteOutcomeUnknown(err) {
+			return status.Error(codes.Unavailable, what+": the cluster leader changed while saving; the change may have been saved, check before trying again")
+		}
 		if raftErr.NodeID != "" {
 			msg += " (leader " + raftErr.NodeID + ")"
 		}
