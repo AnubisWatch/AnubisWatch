@@ -74,7 +74,18 @@ under the parent check, with their own pass/fail annotation in the PR.
 
 ## Quick Start
 
-### One-Click Run (Recommended)
+### Install On A Server (Recommended)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AnubisWatch/anubiswatch/main/install.sh | bash
+```
+
+On Linux with systemd this installs and starts the `anubis` service and prints
+the dashboard address and login. Upgrade later with `sudo anubis upgrade`: it
+copies the data first and rolls back a version that does not come up. Details,
+and the three-node setup, are in the [deployment guide](docs/deployment/guide.md).
+
+### Run From Source
 
 ```bash
 git clone https://github.com/AnubisWatch/anubiswatch.git
@@ -296,6 +307,7 @@ anubis config set server.port 9443
 
 anubis status
 anubis health
+anubis upgrade --check
 anubis logs --follow
 anubis export souls
 anubis export config

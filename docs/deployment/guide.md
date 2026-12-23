@@ -1,10 +1,8 @@
 # Deployment Guide
 
-For the current standalone binary/Docker installation and recovery procedure,
-use [Binary and Docker installation](binary-and-docker.md). The examples below
-are historical and include optional cluster/Kubernetes paths; they are not the
-current release acceptance contract. Code defaults and generated configs may
-use different ports, so read the selected config.
+Installing on Linux servers: one node, a three-node cluster, upgrades. For
+running the binary or the container by hand, backup and recovery, see
+[Binary and Docker installation](binary-and-docker.md).
 
 ## Table of Contents
 
@@ -17,138 +15,89 @@ use different ports, so read the selected config.
 
 ## Quick Start
 
-### Binary Installation
-
 ```bash
-# Download latest release
-curl -L https://github.com/AnubisWatch/AnubisWatch/releases/latest/download/anubis-linux-amd64 -o anubis
-chmod +x anubis
-
-# Initialize configuration
-./anubis init
-
-# Start server (single-node mode — no cluster peers, no leader election)
-./anubis serve --single
+curl -fsSL https://raw.githubusercontent.com/AnubisWatch/anubiswatch/main/install.sh | bash
 ```
 
-> `--single` runs the node standalone: it self-elects as leader, gossip is
-> disabled, and `ANUBIS_CLUSTER_SECRET` is not required. Set the secret
-> (and remove `--single`) only when you scale to multiple nodes — the
-> Helm chart enforces this in `deploy/helm/anubiswatch/templates/secret.yaml`
-> by failing the install when `config.necropolis.enabled=true` and the
-> secret is empty.
-
-Access the dashboard at `http://localhost:8080`
+On Linux with systemd this installs the `anubis` service, starts it, enables it
+at boot and prints the dashboard address and login. Set
+`ANUBIS_ADMIN_PASSWORD` before the command to choose the password.
 
 ## Single Node Deployment
 
-### Configuration
-
-Create `anubis.yaml`:
-
-```yaml
-server:
-  host: 0.0.0.0
-  port: 8080
-  tls:
-    enabled: true
-    cert: /etc/anubis/server.crt
-    key: /etc/anubis/server.key
-
-storage:
-  path: /var/lib/anubis/data
-
-logging:
-  level: info
-  format: json
-
-channels:
-  - name: smtp
-    type: email
-    email:
-      smtp_host: smtp.gmail.com
-      smtp_port: 587
-      username: alerts@example.com
-      password: ${SMTP_PASSWORD}
-      from: alerts@example.com
-      to: [ops@example.com]
-```
-
-### Systemd Service
-
-Create `/etc/systemd/system/anubis.service`:
-
-```ini
-[Unit]
-Description=AnubisWatch Monitoring Platform
-After=network.target
-
-[Service]
-Type=simple
-User=anubis
-Group=anubis
-ExecStart=/usr/local/bin/anubis serve --config /etc/anubis/anubis.yaml
-Restart=always
-RestartSec=5
-Environment="SMTP_PASSWORD=secret"
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable and start:
+| What | Where |
+|------|-------|
+| Binary | `/usr/local/bin/anubis` |
+| Config | `/etc/anubis/anubis.json` (`root:anubis`, 0640) |
+| Extra settings | `/etc/anubis/anubis.env`, optional, `NAME=value` lines |
+| Data and logs | `/var/lib/anubis` |
+| Unit | `/etc/systemd/system/anubis.service`, runs as user `anubis` |
 
 ```bash
-sudo systemctl enable anubis
-sudo systemctl start anubis
+sudo systemctl restart anubis      # after changing the config
+sudo journalctl -u anubis -f
+sudo anubis status
+sudo anubis login                  # then: sudo anubis watch https://example.com
 ```
+
+The dashboard is served over plain HTTP on port 8080 of every interface. Put it
+behind a TLS proxy, or set `server.tls`, before using it across an untrusted
+network. Change the unit with `systemctl edit anubis`.
+
+### Upgrade
+
+```bash
+sudo anubis upgrade --check
+sudo anubis upgrade
+```
+
+The download is checked against the release's checksums. The service is stopped,
+its data directory is copied to `/var/lib/anubis.backup-<version>-<time>`, and
+the new version has to become ready. If it does not, the previous binary and
+data are put back and the command fails; what the failed version wrote is kept
+in `/var/lib/anubis/.failed-upgrade-<time>`. Copies are never deleted for you.
+
+Versions before 0.3.8 have no `upgrade` command: run the installer again, which
+does the same for an installation it finds at the paths above. If you wrote your
+own unit, download the release and run
+`sudo ./anubis-linux-amd64 upgrade --binary ./anubis-linux-amd64 --target /usr/local/bin/anubis --service <unit>`.
 
 ## Multi-Node Cluster
 
-### Bootstrap First Node
+Multi-node operation is still experimental. Use three nodes: two cannot survive
+losing one. They must reach each other on TCP 7946; keep that port closed to
+everyone else.
+
+Install every node with the command above. Then stop it, and give each its
+settings in `/etc/anubis/anubis.env` (`chmod 600`). The secret is the same
+everywhere (`openssl rand -hex 32`):
 
 ```bash
-# On node-1
-anubis serve \
-  --bootstrap \
-  --node-id node-1 \
-  --bind-addr 0.0.0.0:7946 \
-  --advertise-addr 10.0.0.1:7946
+sudo systemctl stop anubis
+
+# first node, 10.0.0.1
+ANUBIS_CLUSTER_SECRET=<shared-secret>
+ANUBIS_ARGS=--cluster --bootstrap --node-name jackal-01 --advertise-addr 10.0.0.1:7946
+
+# second node, 10.0.0.2 (the third likewise, with its own name and address)
+ANUBIS_CLUSTER_SECRET=<shared-secret>
+ANUBIS_ARGS=--cluster --join 10.0.0.1:7946 --node-name jackal-02 --advertise-addr 10.0.0.2:7946
 ```
 
-### Join Additional Nodes
+Start the first node, then the others: `sudo systemctl start anubis`. The first
+node's administrator and monitors become the cluster's; what the others had is
+replaced. Check any node:
 
 ```bash
-# On node-2
-anubis serve \
-  --join 10.0.0.1:7946 \
-  --node-id node-2 \
-  --bind-addr 0.0.0.0:7946 \
-  --advertise-addr 10.0.0.2:7946
-
-# On node-3
-anubis serve \
-  --join 10.0.0.1:7946 \
-  --node-id node-3 \
-  --bind-addr 0.0.0.0:7946 \
-  --advertise-addr 10.0.0.3:7946
+curl -s localhost:8080/ready       # 200 once it joined and reaches the leader
+sudo anubis login && sudo anubis necropolis
 ```
 
-### Verify Cluster
+A load balancer in front of the nodes should check `/ready`.
 
-```bash
-# Check cluster status
-anubis necropolis
-
-# Output:
-# Necropolis Status
-# ================
-# Node ID: node-1
-# State: Leader
-# Term: 5
-# Leader: node-1
-# Peers: 3
-```
+**Upgrade** one node at a time with `sudo anubis upgrade`, waiting for `/ready`
+before the next. If the new version does not come up, a cluster node gets its
+previous binary back but keeps its data: a voter must not go back in time.
 
 ## Docker Deployment
 
@@ -330,14 +279,9 @@ For an operator-focused deployment, smoke-test, and rollback flow, use the
 ### Backup & Recovery
 
 ```bash
-# Create encrypted backup
-kubectl exec -it anubiswatch-0 -n anubiswatch -- /bin/anubis backup --encrypt
-
-# Restore backup (generated key stored at <data dir>/backup.key, outside backups/)
-kubectl exec -it anubiswatch-0 -n anubiswatch -- /bin/anubis restore --input backup.db
-
-# Set backup encryption key (via env var)
-ANUBIS_BACKUP_ENCRYPTION_KEY=$(openssl rand -hex 32)   # 64-char hex, or a raw key
+# With the server stopped; see docs/BACKUP.md
+anubis backup create --include-history --output ./backup.json.gz
+anubis restore ./backup.json.gz
 ```
 
 ### CORS Configuration

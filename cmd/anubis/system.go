@@ -823,7 +823,12 @@ func hasArg(args []string, flag string) bool {
 // probeServerHealth GETs <apiURL>/health. Certificate verification is skipped
 // only for loopback addresses, where the server commonly runs with a
 // self-signed certificate and there is no network path to spoof.
-func probeServerHealth(apiURL string) error {
+func probeServerHealth(apiURL string) error { return probeServer(apiURL, "/health") }
+
+// localServerAnswers reports whether this host's server answers 200 on path.
+func localServerAnswers(path string) bool { return probeServer(getAPIURL(), path) == nil }
+
+func probeServer(apiURL, path string) error {
 	u, err := url.Parse(apiURL)
 	if err != nil {
 		return err
@@ -835,7 +840,7 @@ func probeServerHealth(apiURL string) error {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
 	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL+"/health", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL+path, nil)
 	if err != nil {
 		return err
 	}

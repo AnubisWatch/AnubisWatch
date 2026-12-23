@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `install.sh` sets up a working server on Linux: an `anubis` user, a config
+  with a generated password, and a systemd service that starts at boot. Run
+  again, it upgrades the installation. `scripts/install.sh`, whose service
+  used a user it never created, is gone.
+- `anubis upgrade` installs a newer release: it verifies the checksum, copies
+  the data directory, restarts the service and waits until the new version is
+  ready. Otherwise it puts the previous version back, and on a standalone node
+  the data too. `--check` only reports.
+
 ### Fixed
 
 - **Clusters form with the documented commands.** A node binding `0.0.0.0`

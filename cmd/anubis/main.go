@@ -55,6 +55,8 @@ func main() {
 			backupCommand()
 		case "restore":
 			restoreCommand()
+		case "upgrade":
+			upgradeCommand()
 		case "status":
 			statusCommand()
 		case "export":
@@ -110,6 +112,7 @@ Commands:
   backup          Create or manage backups
   restore         Restore from backup
   status          Show detailed system status
+  upgrade         Install a newer release, with backup and automatic rollback
   export          Export souls/config, or a soul's judgments (export judgments)
   report sla      SLA report: availability, downtime, MTTR, error budget
   logs            View recent logs
