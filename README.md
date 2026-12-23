@@ -206,7 +206,7 @@ AnubisWatch supports three deployment modes:
 |------|-------------|----------|
 | **Standalone** | No Raft, single process | Development, homelab |
 | **Single-Node** | Raft enabled, self-elected leader | Self-hosted production |
-| **Cluster** | Multi-node Raft consensus | High availability production |
+| **Cluster** | Multi-node Raft consensus (experimental) | Surviving the loss of a server |
 
 ### Standalone Mode (Default)
 
@@ -244,6 +244,10 @@ Benefits over standalone:
 - Journaled state machine for crash recovery
 
 ### Multi-Node Cluster Mode
+
+On servers set up with `install.sh`, `sudo anubis cluster init` on the first one
+prints the command that installs and joins the others; see the
+[deployment guide](docs/deployment/guide.md#multi-node-cluster). By hand:
 
 Run three nodes (two cannot survive losing one). They need the same
 `ANUBIS_CLUSTER_SECRET` and must reach each other on TCP port 7946.

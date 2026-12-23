@@ -2493,12 +2493,14 @@ func (n *Node) restoreLatestSnapshot() error {
 // leader. It becomes a snapshot at index 1, which every joining node installs
 // before anything else; that also replaces whatever the joining node had.
 //
-// Only a node that starts a cluster by itself may do this: nodes bootstrapped
+// Only a node that starts a cluster by itself may do this, with --bootstrap or
+// as the single node it is until others join. Nodes started
 // together from a static peer list would each claim a different index 1.
 func (n *Node) adoptExistingState() error {
 	fresh := n.currentTerm == 0 && n.votedFor == "" && n.commitIndex == 0 && n.lastApplied == 0 &&
 		n.logBase == 0 && len(n.log) == 1 && n.lastSnapshotIndex == 0
-	if !fresh || !n.config.Bootstrap || n.snapshot == nil || n.stable == nil || n.fsm == nil {
+	joining := len(n.config.Join) > 0 && !n.config.Bootstrap // see startJoining
+	if !fresh || joining || n.snapshot == nil || n.stable == nil || n.fsm == nil {
 		return nil
 	}
 	n.peerMu.RLock()

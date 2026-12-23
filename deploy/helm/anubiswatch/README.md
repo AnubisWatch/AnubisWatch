@@ -9,17 +9,19 @@ Single-binary uptime and synthetic monitoring platform that needs no external ru
 
 ## Installation
 
-### Add the repository (when published)
+### Get the chart
+
+The chart is not in a Helm repository; install it from a checkout:
 
 ```bash
-helm repo add anubiswatch https://charts.anubis.watch
-helm repo update
+git clone https://github.com/AnubisWatch/anubiswatch
+cd anubiswatch
 ```
 
 ### Install the chart
 
 ```bash
-helm install anubiswatch anubiswatch/anubiswatch \
+helm install anubiswatch ./deploy/helm/anubiswatch \
   --namespace anubiswatch \
   --create-namespace \
   --set secrets.adminPassword="$ANUBIS_ADMIN_PASSWORD"
@@ -28,7 +30,7 @@ helm install anubiswatch anubiswatch/anubiswatch \
 ### Install with custom values
 
 ```bash
-helm install anubiswatch anubiswatch/anubiswatch \
+helm install anubiswatch ./deploy/helm/anubiswatch \
   --namespace anubiswatch \
   --create-namespace \
   -f values-production.yaml
@@ -119,7 +121,7 @@ change/reset operation. Storage encryption-key rotation requires a verified
 re-encryption/recovery procedure before changing the runtime secret.
 
 ```bash
-helm upgrade anubiswatch anubiswatch/anubiswatch \
+helm upgrade anubiswatch ./deploy/helm/anubiswatch \
   --namespace anubiswatch \
   -f values.yaml
 ```
