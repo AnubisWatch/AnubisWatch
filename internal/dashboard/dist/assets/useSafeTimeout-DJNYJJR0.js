@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime-BLXQ4ufn.js";import{i as t}from"./react-core-CZzIithV.js";var n=e(t(),1);function r(){let e=n.useRef(new Set);return n.useEffect(()=>{let t=e.current;return()=>{t.forEach(clearTimeout),t.clear()}},[]),n.useCallback((t,n)=>{let r=setTimeout(()=>{e.current.delete(r),t()},n);e.current.add(r)},[])}export{r as t};
