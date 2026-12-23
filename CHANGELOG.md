@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-23
+
+### Fixed
+
+- The API and gRPC accepted an alert rule naming a channel that does not exist.
+  Such a rule opened incidents and notified nobody. It is refused with 400.
+- The dashboard marks a rule whose channel was deleted, and names the rules that
+  use a channel before deleting it.
+
 ## [0.5.0] - 2026-12-23
 
 ### Changed

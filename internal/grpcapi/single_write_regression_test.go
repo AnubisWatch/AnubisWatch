@@ -45,6 +45,7 @@ func TestGRPCChannelAndRuleWritesFailWhenActivationFails(t *testing.T) {
 		t.Fatal("channel written to storage outside the alert engine")
 	}
 
+	store.channels["ch_1"] = &core.AlertChannel{ID: "ch_1", WorkspaceID: "default"}
 	_, err = srv.CreateRule(testUserContext(), &v1.CreateRuleRequest{
 		Name: "r", ConditionType: "consecutive_failures", ChannelId: "ch_1", Enabled: true,
 		Config: map[string]string{"threshold": "3"},

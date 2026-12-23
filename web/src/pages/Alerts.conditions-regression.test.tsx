@@ -77,4 +77,23 @@ describe('alert rule conditions', () => {
     await waitFor(() => expect(sent('POST')).toBeTruthy())
     expect(sent('POST').conditions).toEqual([expect.objectContaining(expected)])
   })
+
+  it("says when a rule's channel no longer exists, and drops it on edit", async () => {
+    rules = [{ ...customRule, channels: ['gone', 'c1'] }]
+    mount()
+    expect(await screen.findByText('Deleted channel')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit rule Recovered' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Rule' }))
+    await waitFor(() => expect(sent('PUT')).toBeTruthy())
+    expect(sent('PUT').channels).toEqual(['c1'])
+  })
+
+  it('names the rules that lose a channel before it is deleted', async () => {
+    rules = [customRule]
+    mount()
+    await screen.findByText('Status changes from down to up')
+    fireEvent.click(screen.getByRole('tab', { name: /channels/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete channel Ops' }))
+    expect(screen.getByText(/will no longer send alerts to it/)).toHaveTextContent('Recovered')
+  })
 })

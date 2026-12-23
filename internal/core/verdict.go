@@ -58,6 +58,35 @@ type AlertRule struct {
 	CreatedAt   time.Time         `json:"created_at" yaml:"-"`
 }
 
+// UnknownChannel returns the first channel the rule names that does not exist,
+// or "". Such a rule raises incidents but notifies nobody. Channels that
+// previous, the stored version of the rule, already named are accepted: a rule
+// whose channel was deleted later must still be editable.
+func (r *AlertRule) UnknownChannel(previous *AlertRule, exists func(id string) bool) string {
+	accepted := map[string]bool{}
+	if previous != nil {
+		for _, id := range previous.channelIDs() {
+			accepted[id] = true
+		}
+	}
+	for _, id := range r.channelIDs() {
+		if !accepted[id] && !exists(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+func (r *AlertRule) channelIDs() []string {
+	ids := append([]string(nil), r.Channels...)
+	if r.Escalation != nil {
+		for _, stage := range r.Escalation.Stages {
+			ids = append(ids, stage.Channels...)
+		}
+	}
+	return ids
+}
+
 // RuleScope defines what souls the rule applies to
 type RuleScope struct {
 	Type       string   `json:"type" yaml:"type"` // all, tag, type, specific

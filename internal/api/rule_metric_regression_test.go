@@ -16,7 +16,7 @@ import (
 // that silently never alerts.
 
 func ruleMetricServer() (*RESTServer, *mockAlertManager) {
-	alert := &mockAlertManager{}
+	alert := &mockAlertManager{channels: map[string]*core.AlertChannel{"channel-1": {ID: "channel-1", WorkspaceID: "default"}}}
 	router := &Router{routes: make(map[string]map[string]Handler)}
 	server := &RESTServer{
 		config:     core.ServerConfig{Host: "localhost", Port: 8080},

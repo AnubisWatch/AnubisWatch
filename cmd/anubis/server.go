@@ -929,7 +929,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 			logger,
 			grpcTLSConfig,
 			cfg.Server.GRPCReflection,
-		).SetAlertRegistrar(alertMgr)
+		).SetAlertRegistrar(alertMgr).SetReadBarrier(clusterAdapt.ReadBarrier)
 	}
 
 	built = true
@@ -1666,6 +1666,15 @@ func (a *clusterAdapter) ApplyMutation(cmd core.FSMCommand, timeout time.Duratio
 }
 
 // AddNode adds a voting member at runtime (POST /api/v1/cluster/nodes).
+// ReadBarrier returns once this node has every write committed before the call.
+func (a *clusterAdapter) ReadBarrier() error {
+	if !a.IsClustered() {
+		return nil
+	}
+	_, err := a.mgr.ReadBarrier(5 * time.Second)
+	return err
+}
+
 func (a *clusterAdapter) AddNode(id, address, region string) error {
 	if a.mgr == nil {
 		return api.ErrClusterDisabled

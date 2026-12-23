@@ -32,7 +32,9 @@ func TestCreateHandlers_EnabledDefaultsToTrue(t *testing.T) {
 			if explicit != "" {
 				body = strings.TrimSuffix(body, "}") + `,"enabled":` + explicit + `}`
 			}
-			server := newTestServerWithStorage(newMockStorage())
+			store := newMockStorage()
+			store.channels["c1"] = &core.AlertChannel{ID: "c1", WorkspaceID: "default"}
+			server := newTestServerWithStorage(store)
 			rec := httptest.NewRecorder()
 			ctx := &Context{
 				Request:   httptest.NewRequest("POST", "/", strings.NewReader(body)),
@@ -61,9 +63,10 @@ func TestCreateHandlers_EnabledDefaultsToTrue(t *testing.T) {
 
 func TestHandleUpdateRule_KeepsCreatedAt(t *testing.T) {
 	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	alert := &mockAlertManager{rules: map[string]*core.AlertRule{
-		"r1": {ID: "r1", WorkspaceID: "default", Name: "r", CreatedAt: created},
-	}}
+	alert := &mockAlertManager{
+		rules:    map[string]*core.AlertRule{"r1": {ID: "r1", WorkspaceID: "default", Name: "r", CreatedAt: created}},
+		channels: map[string]*core.AlertChannel{"c1": {ID: "c1", WorkspaceID: "default"}},
+	}
 	server := NewRESTServer(core.ServerConfig{Port: 8080}, core.AuthConfig{Enabled: core.BoolPtr(true)}, newMockStorage(), &mockProbeEngine{}, alert, &mockAuthenticator{}, &mockClusterManager{}, nil, nil, nil, nil, newTestLogger())
 	rec := httptest.NewRecorder()
 	ctx := &Context{
