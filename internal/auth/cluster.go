@@ -102,6 +102,7 @@ type ClusterAuthenticator struct {
 	store   ClusterStateStore
 	seed    json.RawMessage
 	stopped bool
+	joined  bool // see UseClusterAccounts; set before use
 	// importedRevision is the shared revision a.local mirrors; 0 forces the
 	// next sync to import. Guarded by mu.
 	importedRevision uint64
@@ -175,6 +176,27 @@ func NewClusterAuthenticator(local *LocalAuthenticator, store ClusterStateStore)
 		return nil, err
 	}
 	return &ClusterAuthenticator{local: local, store: store, seed: seed}, nil
+}
+
+// ErrAuthenticatorStopped is returned after Shutdown.
+var ErrAuthenticatorStopped = errors.New("authenticator is stopped")
+
+// UseClusterAccounts marks a node that joined an existing cluster. Its own
+// accounts must never become the cluster's: while the shared state was still
+// empty, a login attempt on such a node replaced the first node's
+// administrator with its own. Call it before the authenticator is used.
+func (a *ClusterAuthenticator) UseClusterAccounts() { a.joined = true }
+
+// Initialize shares this node's accounts if the cluster has none yet, instead
+// of leaving that to whichever node gets the first login.
+func (a *ClusterAuthenticator) Initialize() error {
+	if err := a.barrier(); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, err := a.sync()
+	return err
 }
 
 func validateClusterAuthData(raw []byte) error {
@@ -358,7 +380,7 @@ func (a *ClusterAuthenticator) sync() (*ClusterAuthState, error) {
 
 func (a *ClusterAuthenticator) syncShared() (*ClusterAuthState, error) {
 	if a.stopped {
-		return nil, errors.New("authenticator is stopped")
+		return nil, ErrAuthenticatorStopped
 	}
 	for attempt := 0; attempt < 8; attempt++ {
 		state, err := a.store.Load()
@@ -377,6 +399,9 @@ func (a *ClusterAuthenticator) syncShared() (*ClusterAuthState, error) {
 				a.importedRevision = state.Revision
 			}
 			return state, nil
+		}
+		if a.joined {
+			return nil, errors.New("the cluster's first node has not shared its accounts yet; retry")
 		}
 		id, err := generateToken()
 		if err != nil {
@@ -446,8 +471,18 @@ func (a *ClusterAuthenticator) Authenticate(token string) (*api.User, error) {
 	}
 	return a.local.Authenticate(token)
 }
-func (a *ClusterAuthenticator) Login(email, password string) (user *api.User, token string, err error) {
-	err = a.mutate(func() error { var e error; user, token, e = a.local.Login(email, password); return e })
+func (a *ClusterAuthenticator) Login(email, password string) (*api.User, string, error) {
+	return a.LoginFrom(email, password, "")
+}
+
+// LoginFrom is Login with the caller's address, so that wrong guesses from one
+// address do not lock the account for everybody else.
+func (a *ClusterAuthenticator) LoginFrom(email, password, clientIP string) (user *api.User, token string, err error) {
+	err = a.mutate(func() error {
+		var e error
+		user, token, e = a.local.LoginFrom(email, password, clientIP)
+		return e
+	})
 	if err != nil {
 		return nil, "", err
 	}
