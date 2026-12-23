@@ -588,6 +588,12 @@ jobs:
       - name: Smoke downloaded binary
         run: ./scripts/downloaded-binary-smoke.sh "$PWD/anubis"
 
+      - name: Install, upgrade and roll back a systemd service
+        run: sudo env "PATH=$PATH" ./scripts/install-upgrade_test.sh
+
+      - name: Install a three-node cluster and lose its leader
+        run: ./scripts/cluster-install_test.sh
+
       - name: Run integration tests
         run: go test -v -tags=integration ./internal/api/... ./internal/probe/...
 

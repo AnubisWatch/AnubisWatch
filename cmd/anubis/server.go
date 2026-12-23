@@ -65,6 +65,8 @@ type Server struct {
 	logger *slog.Logger
 	stopCh chan struct{}
 
+	stopControl func() // ends the control socket; nil when it is not served
+
 	// failOnce guards a single close of stopCh; startupErr records why a
 	// critical component tore the server down so the process can exit non-zero.
 	failOnce   sync.Once
@@ -238,6 +240,17 @@ func (s *Server) Start(ctx context.Context) error {
 		logger.Info("gRPC API server initialized", "addr", fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.GRPCPort))
 	}
 
+	// Live backups are a convenience: a file system without Unix sockets, or a
+	// path too long for one, must not keep the monitoring from starting.
+	if s.deps.Store != nil {
+		stop, err := startControlSocket(cfg.Storage.Path, s.deps.Store, logger)
+		if err != nil {
+			logger.Warn("live backup is unavailable; stop the server to back it up", "err", err)
+		} else {
+			s.stopControl = stop
+		}
+	}
+
 	logger.Info("AnubisWatch is ready. The judgment begins.")
 	return nil
 }
@@ -304,6 +317,10 @@ func (s *Server) Stop(ctx context.Context) error {
 	// Shutdown authenticator
 	if s.deps.Authenticator != nil {
 		s.deps.Authenticator.Shutdown()
+	}
+
+	if s.stopControl != nil {
+		s.stopControl()
 	}
 
 	// Stop storage maintenance before the store it writes to closes.

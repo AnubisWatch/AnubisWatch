@@ -32,7 +32,7 @@ AnubisWatch v{{VERSION}} is now available. {{BRIEF_DESCRIPTION}}
 brew install AnubisWatch/anubiswatch/anubiswatch
 
 # Linux (curl-pipe-sh)
-curl -fsSL https://anubis.watch/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/AnubisWatch/anubiswatch/main/install.sh | bash
 
 # Docker
 docker pull ghcr.io/anubiswatch/anubiswatch:{{VERSION}}
@@ -217,7 +217,7 @@ This is the initial beta release of AnubisWatch. Built from the ground up with z
 brew install AnubisWatch/anubiswatch/anubiswatch
 
 # Linux
-curl -fsSL https://anubis.watch/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/AnubisWatch/anubiswatch/main/install.sh | bash
 
 # Docker
 docker pull ghcr.io/anubiswatch/anubiswatch:0.0.1

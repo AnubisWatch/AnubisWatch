@@ -7,6 +7,9 @@ standalone container against the same volume does not provide HA.
 
 ## Binary installation
 
+To run a Linux server as a systemd service, use the installer described in the
+[deployment guide](guide.md); this section sets the binary up by hand.
+
 Download the archive for your platform from the release and verify its SHA256
 against `checksums.txt`. The release publishes `.tar.gz` archives and a Windows
 `.zip`; extract the archive before running the binary. For a source build, use

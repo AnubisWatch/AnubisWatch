@@ -25,72 +25,47 @@ RPO/RTO must be measured for the actual host and backup schedule.
 
 ## Backup Strategies
 
-### Strategy 1: Simple File Copy (Single Node)
+### Strategy 1: `anubis backup create` (recommended)
 
-For single-node deployments:
-
-```bash
-#!/bin/bash
-# backup-anubis.sh
-
-BACKUP_DIR="/backup/anubis"
-DATA_DIR="/var/lib/anubis"
-TIMESTAMP=$(date +%Y%m%d-%H%M%S)
-
-# Create backup directory
-mkdir -p "$BACKUP_DIR/$TIMESTAMP"
-
-# Stop the sole writer; required for a consistent filesystem copy
-systemctl stop anubis
-
-# Copy data directory
-cp -r "$DATA_DIR" "$BACKUP_DIR/$TIMESTAMP/data"
-
-# Copy config
-cp /etc/anubis/anubis.yaml "$BACKUP_DIR/$TIMESTAMP/"
-
-# Restart service
-systemctl start anubis
-
-# Compress backup
-tar -czf "$BACKUP_DIR/anubis-backup-$TIMESTAMP.tar.gz" \
-    -C "$BACKUP_DIR/$TIMESTAMP" .
-
-# Remove uncompressed copy
-rm -rf "$BACKUP_DIR/$TIMESTAMP"
-
-# Clean old backups (keep 30 days)
-find "$BACKUP_DIR" -name "anubis-backup-*.tar.gz" -mtime +30 -delete
-
-echo "Backup completed: $BACKUP_DIR/anubis-backup-$TIMESTAMP.tar.gz"
-```
-
-### Strategy 2: Hot Backup with rsync
-
-For minimal downtime:
+Works while the server runs, on a standalone node and on any cluster node:
 
 ```bash
-#!/bin/bash
-# hot-backup-anubis.sh
-
-BACKUP_DIR="/backup/anubis"
-DATA_DIR="/var/lib/anubis"
-TIMESTAMP=$(date +%Y%m%d-%H%M%S)
-
-# Initial sync (while running)
-rsync -av --delete "$DATA_DIR/" "$BACKUP_DIR/$TIMESTAMP/"
-
-# Required final sync with the writer stopped
-# Stop writes for 1-2 seconds
-systemctl stop anubis
-rsync -av "$DATA_DIR/" "$BACKUP_DIR/$TIMESTAMP/"
-systemctl start anubis
-
-# Compress and cleanup
-tar -czf "$BACKUP_DIR/anubis-backup-$TIMESTAMP.tar.gz" \
-    -C "$BACKUP_DIR/$TIMESTAMP" .
-rm -rf "$BACKUP_DIR/$TIMESTAMP"
+sudo anubis backup create --output /backup/anubis-$(date +%Y%m%d-%H%M%S).json.gz
 ```
+
+The archive holds monitors, channels, rules, status pages, journeys, dashboards,
+incidents and user accounts; `--include-history` adds the last 7 days of
+results. It is plain JSON with your channel secrets in it, so store it as
+carefully as the data directory. It does not contain the config file: copy
+`/etc/anubis` too.
+
+The running server writes the file itself, asked through a Unix socket in
+`<data>/control`, which only root and the server's user can open. The server
+keeps accepting changes meanwhile, so a change made during the backup may or may
+not be in it. Without `--output` the archive stays in `<data>/backups`.
+
+Restore with the server stopped:
+
+```bash
+sudo systemctl stop anubis
+sudo anubis restore /backup/anubis-20261223-020000.json.gz
+sudo systemctl start anubis
+```
+
+On another machine add `--allow-unsigned`: the archive is signed with
+`<data>/backup.key`, which only the original server has.
+
+### Strategy 2: Copy of the data directory
+
+An exact copy, including history. The server must be stopped while copying:
+
+```bash
+sudo systemctl stop anubis
+sudo cp -a /var/lib/anubis "/backup/anubis-$(date +%Y%m%d-%H%M%S)"
+sudo systemctl start anubis
+```
+
+`anubis upgrade` makes such a copy by itself before every upgrade.
 
 ### Strategy 3: Cluster Backup (Multi-Node)
 
@@ -139,8 +114,9 @@ After=anubis.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/scripts/backup-anubis.sh
-User=root
+UMask=0077
+ExecStartPre=/bin/mkdir -p /backup
+ExecStart=/bin/sh -c 'exec /usr/local/bin/anubis backup create --output /backup/anubis-$$(date +%%Y%%m%%d-%%H%%M%%S).json.gz'
 ```
 
 Create `/etc/systemd/system/anubis-backup.timer`:
@@ -148,7 +124,6 @@ Create `/etc/systemd/system/anubis-backup.timer`:
 ```ini
 [Unit]
 Description=Run AnubisWatch backup daily
-Requires=anubis-backup.service
 
 [Timer]
 OnCalendar=daily
@@ -169,7 +144,7 @@ systemctl start anubis-backup.timer
 ```bash
 # /etc/cron.d/anubis-backup
 # Daily backup at 2:00 AM
-0 2 * * * root /opt/scripts/backup-anubis.sh >> /var/log/anubis-backup.log 2>&1
+0 2 * * * root /usr/local/bin/anubis backup create --output /backup/anubis-$(date +\%Y\%m\%d).json.gz >> /var/log/anubis-backup.log 2>&1
 ```
 
 ---

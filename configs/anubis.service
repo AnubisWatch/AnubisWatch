@@ -1,5 +1,8 @@
+# Installed by install.sh as /etc/systemd/system/anubis.service.
+# Change settings with "systemctl edit anubis" or in /etc/anubis/anubis.env;
+# this file is replaced by the installer.
 [Unit]
-Description=AnubisWatch Uptime Monitoring
+Description=AnubisWatch uptime monitoring
 Documentation=https://github.com/AnubisWatch/anubiswatch
 After=network-online.target
 Wants=network-online.target
@@ -8,31 +11,27 @@ Wants=network-online.target
 Type=simple
 User=anubis
 Group=anubis
-
-# Environment
-Environment="ANUBIS_CONFIG=/etc/anubis/anubis.yaml"
-Environment="ANUBIS_DATA_DIR=/var/lib/anubis/data"
-Environment="ANUBIS_LOG_LEVEL=info"
-Environment="ANUBIS_LOG_FORMAT=json"
-
-# Executable
-ExecStart=/usr/local/bin/anubis serve
-ExecReload=/bin/kill -HUP $MAINPID
-
-# Restart policy
+Environment=ANUBIS_CONFIG=/etc/anubis/anubis.json
+Environment=ANUBIS_ARGS=
+# Optional: ANUBIS_CLUSTER_SECRET, ANUBIS_ENCRYPTION_KEY, ANUBIS_ARGS ...
+EnvironmentFile=-/etc/anubis/anubis.env
+# Runs as root: commands such as "sudo anubis restore" leave root's files.
+ExecStartPre=+/bin/chown -Rh anubis:anubis /var/lib/anubis
+ExecStart=/usr/local/bin/anubis serve $ANUBIS_ARGS
+WorkingDirectory=/var/lib/anubis
 Restart=always
-RestartSec=10
+RestartSec=5
+TimeoutStopSec=60
 
-# Security hardening
+# ICMP checks and ports below 1024.
+AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/anubis
-
-# Resource limits
 LimitNOFILE=65536
-LimitNPROC=4096
 
 [Install]
 WantedBy=multi-user.target

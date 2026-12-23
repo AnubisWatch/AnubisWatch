@@ -53,7 +53,7 @@ Geometric Anubis jackal silhouette with EKG heartbeat line running horizontally 
 ### Hero Code Block
 ```bash
 # Install and start in 30 seconds
-curl -fsSL https://anubis.watch/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/AnubisWatch/anubiswatch/main/install.sh | bash
 anubis init
 anubis serve
 ```
@@ -273,7 +273,7 @@ WebSocket-powered live updates. No page refresh. Watch judgments roll in as they
 brew install AnubisWatch/anubiswatch/anubiswatch
 
 # Linux (curl-pipe-sh)
-curl -fsSL https://anubis.watch/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/AnubisWatch/anubiswatch/main/install.sh | bash
 
 # Docker
 docker run -d --name anubis \
