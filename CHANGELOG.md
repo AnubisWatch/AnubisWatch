@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-23
+
+### Fixed
+
+- After a notification channel was unreachable for a while, it receives only the
+  latest reminder of an ongoing outage, and every change of status. It received
+  one reminder per cooldown: with the default 5 minutes, up to 288 a day for
+  each monitor that was down.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added

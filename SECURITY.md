@@ -33,7 +33,7 @@ AnubisWatch is pre-1.0 software (`v0.x.y`). Only the **latest minor release** re
 
 | Version | Supported | Notes |
 |---|---|---|
-| `v0.4.x` (latest: `v0.4.0`) | ✅ Active | Current release line |
+| `v0.4.x` (latest: `v0.4.1`) | ✅ Active | Current release line |
 | `v0.3.x` | ⚠️ Security fixes only for 30 days | Upgrade to `v0.4.x` |
 | `v0.2.x` | ❌ Unsupported | Upgrade to `v0.4.x` |
 | `v0.1.x` | ❌ Unsupported | Upgrade to `v0.4.x` |
