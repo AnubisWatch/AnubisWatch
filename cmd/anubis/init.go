@@ -440,20 +440,28 @@ func defaultDataDir(goos string) string {
 	}
 }
 
+// generateSecurePassword returns a password the server accepts: a random one
+// without a lowercase letter, an uppercase letter or a digit is drawn again,
+// because about 1 in 100 would fail the password policy and stop the server
+// from starting.
 func generateSecurePassword() string {
 	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*"
-	length := 16
-	result := make([]byte, length)
-	for i := range result {
-		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
-		if err != nil {
-			// Fallback to time-based (should never happen with crypto/rand)
-			result[i] = chars[time.Now().UnixNano()%int64(len(chars))]
-			continue
+	for {
+		result := make([]byte, 16)
+		for i := range result {
+			n, err := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
+			if err != nil {
+				panic(fmt.Sprintf("crypto/rand: %v", err))
+			}
+			result[i] = chars[n.Int64()]
 		}
-		result[i] = chars[n.Int64()]
+		pass := string(result)
+		if strings.ContainsAny(pass, "abcdefghijklmnopqrstuvwxyz") &&
+			strings.ContainsAny(pass, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") &&
+			strings.ContainsAny(pass, "0123456789") {
+			return pass
+		}
 	}
-	return string(result)
 }
 
 // generateEncryptionKey returns 32 random bytes as 64 hex characters, the

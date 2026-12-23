@@ -334,3 +334,20 @@ func TestInitConfig_FileExists(t *testing.T) {
 		t.Errorf("Expected config exists error, got: %s", string(output))
 	}
 }
+
+// About 1 in 100 generated passwords used to break the password policy, so the
+// server of a fresh installation did not start.
+func TestGeneratedPasswordsMeetThePolicy(t *testing.T) {
+	for range 20000 {
+		pass := generateSecurePassword()
+		var upper, lower, digit bool
+		for _, r := range pass {
+			upper = upper || (r >= 'A' && r <= 'Z')
+			lower = lower || (r >= 'a' && r <= 'z')
+			digit = digit || (r >= '0' && r <= '9')
+		}
+		if len(pass) != 16 || !upper || !lower || !digit {
+			t.Fatalf("a generated password of %d characters lacks a required class (upper %v, lower %v, digit %v)", len(pass), upper, lower, digit)
+		}
+	}
+}
