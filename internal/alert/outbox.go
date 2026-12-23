@@ -5,12 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
+
+// maxPendingAge is how long a notification is worth delivering. After a long
+// outage of a channel, alerts from days ago would only bury the current ones.
+const maxPendingAge = 24 * time.Hour
 
 // DeliveryOutbox stores pending per-channel notifications on a standalone node.
 type DeliveryOutbox interface {
@@ -381,6 +386,17 @@ func (m *Manager) deliverChannel(items []core.PendingAlertDelivery) {
 		default:
 		}
 		item := &items[i]
+		if reason := m.undeliverable(item); reason != "" {
+			if m.dropPending(item, reason) {
+				m.outboxPending.Add(-1)
+			}
+			continue
+		}
+		// A record for the channel's earlier configuration is not sent unless
+		// that configuration comes back, so newer alerts do not wait for it.
+		if m.channelChanged(item) {
+			continue
+		}
 		if blocked[item.Event.SoulID] {
 			continue
 		}
@@ -397,6 +413,52 @@ func (m *Manager) deliverChannel(items []core.PendingAlertDelivery) {
 			return
 		}
 	}
+}
+
+// undeliverable says why a record can never be delivered, or returns "".
+func (m *Manager) undeliverable(item *core.PendingAlertDelivery) string {
+	if ts := item.Event.Timestamp; !ts.IsZero() && time.Since(ts) > maxPendingAge {
+		return "older than 24 hours"
+	}
+	// A channel that is only missing from memory (it could not be loaded) is
+	// not a deleted one: storage has to confirm it.
+	if m.pendingChannel(item) == nil && m.storage != nil {
+		_, err := m.storage.GetChannel(item.ChannelID, item.Event.WorkspaceID)
+		var missing *core.NotFoundError
+		if errors.As(err, &missing) {
+			return "channel deleted"
+		}
+	}
+	return ""
+}
+
+func (m *Manager) pendingChannel(item *core.PendingAlertDelivery) *core.AlertChannel {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ch := m.channels[item.ChannelID]
+	if ch == nil || defaultWorkspace(ch.WorkspaceID) != defaultWorkspace(item.Event.WorkspaceID) {
+		return nil
+	}
+	return ch
+}
+
+func (m *Manager) channelChanged(item *core.PendingAlertDelivery) bool {
+	ch := m.pendingChannel(item)
+	if ch == nil {
+		return true
+	}
+	fingerprint, err := channelFingerprint(ch)
+	return err != nil || fingerprint != item.ChannelFingerprint
+}
+
+func (m *Manager) dropPending(item *core.PendingAlertDelivery, reason string) bool {
+	if err := m.outbox.DeletePendingAlertDelivery(item.Event.WorkspaceID, item.Event.ID, item.ChannelID); err != nil {
+		m.logger.Error("Failed to drop notification", "channel", item.ChannelID, "error", err)
+		return false
+	}
+	m.logger.Warn("Notification dropped", "channel", item.ChannelID, "soul_id", item.Event.SoulID,
+		"event_id", item.Event.ID, "created", item.Event.Timestamp, "attempts", item.Attempts, "reason", reason)
+	return true
 }
 
 type deliveryResult int

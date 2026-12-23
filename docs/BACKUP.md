@@ -28,7 +28,7 @@ restored channel configuration. Restoring an older backup can resend a message
 already delivered after that backup was taken. During a restore rehearsal,
 isolate outbound notification traffic or use test-only destinations; changing
 a destination fences its old pending messages until the original configuration
-is restored. Existing in-memory cluster queues are not included in an archive.
+is restored or they are 24 hours old, when they are dropped. Existing in-memory cluster queues are not included in an archive.
 
 ---
 

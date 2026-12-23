@@ -135,8 +135,9 @@ configured through the UI, and restart/restore remain unverified.
   on its own, so one that does not answer does not delay the others; failed
   deliveries are retried with capped backoff and
   only the delivered channel's record is removed.
-  Channel changes or deletion fence pending records until the original channel
-  configuration is restored. A receiver can get duplicates if it accepts a
+  Records are dropped, with a warning in the log, after 24 hours or when their
+  channel is deleted. Changing a channel fences its pending records until the
+  original configuration is restored; newer alerts do not wait for them. A receiver can get duplicates if it accepts a
   message before completion is persisted. On a standalone node, opening or
   updating a rule-triggered incident and admitting its deliveries commit in
   one WAL batch, as do automatic resolution and recovery deliveries. Judgments
