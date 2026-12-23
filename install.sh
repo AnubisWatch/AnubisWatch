@@ -11,6 +11,7 @@
 #   VERSION=v0.3.8              install this release instead of the latest
 #   ANUBIS_NO_SERVICE=1         install the binary only
 #   ANUBIS_ADMIN_PASSWORD=...   initial admin password (default: generated)
+#   ANUBIS_JOIN=<token>         join a cluster ("anubis cluster token" prints it)
 #   ANUBIS_BINARY=/path/anubis  install this file instead of downloading
 #   ANUBIS_SKIP_CHECKSUM=1      do not verify the download (not recommended)
 
@@ -202,17 +203,24 @@ main() {
     need_root
 
     if ! has_systemd || [ "${ANUBIS_NO_SERVICE:-0}" = 1 ]; then
+        [ -z "${ANUBIS_JOIN:-}" ] || die "ANUBIS_JOIN needs the systemd service"
         install_binary
         printf '\nNext:\n  anubis init     # creates ./anubis.json and prints the login\n  anubis serve\n'
         return
     fi
     if [ -e "$UNIT" ] && [ -x "$BIN" ]; then
+        [ -z "${ANUBIS_JOIN:-}" ] || die "already installed; use: sudo anubis cluster join <token>"
         upgrade_service
         return
     fi
 
     install_binary
     install_service
+    if [ -n "${ANUBIS_JOIN:-}" ]; then
+        # Not an argument: other users could read it in the process list.
+        printf '%s\n' "$ANUBIS_JOIN" | $SUDO env ANUBIS_CONFIG="$CONFIG" "$BIN" cluster join -
+        LOGIN=""
+    fi
     local port host
     port="$($SUDO sed -n 's/^ *"port": *\([0-9]*\).*/\1/p' "$CONFIG" | head -n 1)"
     host="$(hostname -I 2>/dev/null | awk '{print $1}')"

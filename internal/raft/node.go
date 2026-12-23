@@ -444,6 +444,9 @@ func (n *Node) Start() error {
 	if err := n.restoreLog(); err != nil {
 		return fmt.Errorf("failed to restore log: %w", err)
 	}
+	if err := n.adoptExistingState(); err != nil {
+		return fmt.Errorf("failed to bring the existing data into the cluster: %w", err)
+	}
 	// Membership entries in the log are in effect whether or not they have
 	// committed: a pending change survives the restart.
 	n.mu.Lock()
@@ -2482,6 +2485,56 @@ func (n *Node) restoreLatestSnapshot() error {
 	}
 	n.log = []core.RaftLogEntry{{Index: meta.Index, Term: meta.Term}}
 	return nil
+}
+
+// adoptExistingState makes the data a server had before it became the first
+// node of a cluster part of the replicated state. That data predates the log,
+// so nodes that join would never receive it and it would vanish with the next
+// leader. It becomes a snapshot at index 1, which every joining node installs
+// before anything else; that also replaces whatever the joining node had.
+//
+// Only a node that starts a cluster by itself may do this: nodes bootstrapped
+// together from a static peer list would each claim a different index 1.
+func (n *Node) adoptExistingState() error {
+	fresh := n.currentTerm == 0 && n.votedFor == "" && n.commitIndex == 0 && n.lastApplied == 0 &&
+		n.logBase == 0 && len(n.log) == 1 && n.lastSnapshotIndex == 0
+	if !fresh || !n.config.Bootstrap || n.snapshot == nil || n.stable == nil || n.fsm == nil {
+		return nil
+	}
+	n.peerMu.RLock()
+	peers := len(n.peers)
+	n.peerMu.RUnlock()
+	if peers > 0 {
+		return nil
+	}
+	command, err := n.fsm.Snapshot()
+	if err != nil {
+		return err
+	}
+	const index, term = 1, 1
+	sink, err := n.snapshot.Create(1, index, term, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := sink.Write(command.Value); err != nil {
+		_ = sink.Cancel()
+		return err
+	}
+	if err := sink.Close(); err != nil {
+		return err
+	}
+	// A crash before the hard state is written leaves only the snapshot, which
+	// the next start restores to this same position.
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.currentTerm = term
+	n.logBase, n.logBaseTerm = index, term
+	n.log = []core.RaftLogEntry{{Index: index, Term: term}}
+	n.commitIndex, n.lastApplied, n.lastSnapshotIndex = index, index, index
+	if fsm, ok := n.fsm.(interface{ SetLastApplied(uint64) }); ok {
+		fsm.SetLastApplied(index)
+	}
+	return n.persistHardStateLocked()
 }
 
 func (n *Node) restoreLog() error {

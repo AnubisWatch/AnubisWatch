@@ -55,6 +55,8 @@ func main() {
 			backupCommand()
 		case "restore":
 			restoreCommand()
+		case "cluster":
+			clusterCommand()
 		case "upgrade":
 			upgradeCommand()
 		case "status":
@@ -102,6 +104,7 @@ Commands:
   judge <name>    Force-check a specific soul
   judge --all     Force-check all souls now
   check <name>    Alias for judge <name>
+  cluster         Set up a cluster node (init, join, token)
   summon <addr>   Add node to cluster
   banish <id>     Remove node from cluster
   necropolis      Show cluster status

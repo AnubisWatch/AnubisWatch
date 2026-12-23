@@ -17,10 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the data directory, restarts the service and waits until the new version is
   ready. Otherwise it puts the previous version back, and on a standalone node
   the data too. `--check` only reports.
+- `anubis cluster init` and `anubis cluster join` turn installed servers into a
+  cluster; `ANUBIS_JOIN=<token>` makes the installer join in the same step.
 - `anubis backup create` works while the server runs.
 
 ### Fixed
 
+- A server that became the first node of a cluster kept the data it already
+  had to itself: other nodes never received it, and it was gone with the next
+  leader. It is now part of the replicated state, and joining nodes start from
+  it. In a cluster set up by an earlier version, save such a monitor once more
+  on the node that has it to replicate it.
 - **Clusters form with the documented commands.** A node binding `0.0.0.0`
   announced exactly that: joins were refused, and a bootstrap node started but
   followers could not reach it, so they refused every login with 503. Nodes now

@@ -68,25 +68,30 @@ Multi-node operation is still experimental. Use three nodes: two cannot survive
 losing one. They must reach each other on TCP 7946; keep that port closed to
 everyone else.
 
-Install every node with the command above. Then stop it, and give each its
-settings in `/etc/anubis/anubis.env` (`chmod 600`). The secret is the same
-everywhere (`openssl rand -hex 32`):
+Install the first server as above, then:
 
 ```bash
-sudo systemctl stop anubis
-
-# first node, 10.0.0.1
-ANUBIS_CLUSTER_SECRET=<shared-secret>
-ANUBIS_ARGS=--cluster --bootstrap --node-name jackal-01 --advertise-addr 10.0.0.1:7946
-
-# second node, 10.0.0.2 (the third likewise, with its own name and address)
-ANUBIS_CLUSTER_SECRET=<shared-secret>
-ANUBIS_ARGS=--cluster --join 10.0.0.1:7946 --node-name jackal-02 --advertise-addr 10.0.0.2:7946
+sudo anubis cluster init          # add --advertise-addr <ip> if it detects the wrong one
 ```
 
-Start the first node, then the others: `sudo systemctl start anubis`. The first
-node's administrator and monitors become the cluster's; what the others had is
-replaced. Check any node:
+It prints the command for the other two, which installs and joins in one step:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AnubisWatch/anubiswatch/main/install.sh | ANUBIS_JOIN=<token> bash
+```
+
+A server that already runs AnubisWatch joins with
+`sudo anubis cluster join <token>`. The first node's accounts and monitors are
+the cluster's; what a joining server had is backed up to
+`/var/lib/anubis/backups` and replaced. The token contains the cluster secret:
+treat it like a password. `sudo anubis cluster token` prints it again.
+
+These commands write the node's settings to `/etc/anubis/anubis.env`. To run a
+node some other way, pass the same settings yourself: `ANUBIS_CLUSTER_SECRET`,
+and `anubis serve --cluster --node-name <name> --advertise-addr <ip>:7946` with
+`--bootstrap` on the first node or `--join <first-ip>:7946` on the others.
+
+Check any node:
 
 ```bash
 curl -s localhost:8080/ready       # 200 once it joined and reaches the leader
