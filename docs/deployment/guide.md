@@ -141,18 +141,18 @@ This creates a 3-node cluster with:
 ### Using Helm
 
 ```bash
-# Add repository (when published)
-helm repo add anubiswatch https://charts.anubis.watch
-helm repo update
+# The chart is not in a Helm repository; use a checkout
+git clone https://github.com/AnubisWatch/anubiswatch
+cd anubiswatch
 
 # Install with default values
-helm install anubiswatch anubiswatch/anubiswatch \
+helm install anubiswatch ./deploy/helm/anubiswatch \
   --namespace anubiswatch \
   --create-namespace \
   --set secrets.adminPassword="$ANUBIS_ADMIN_PASSWORD"
 
 # Install with custom values
-helm install anubiswatch anubiswatch/anubiswatch \
+helm install anubiswatch ./deploy/helm/anubiswatch \
   --namespace anubiswatch \
   --create-namespace \
   -f values-production.yaml
