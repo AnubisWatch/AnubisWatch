@@ -70,7 +70,10 @@ TOKEN="$(on 0 "anubis cluster token")"
 for i in 1 2; do
     on "$i" "cd /root && ANUBIS_JOIN='$TOKEN' ANUBIS_BINARY=/root/anubis bash install.sh" || fail "node $i did not join"
 done
-login 0
+# Before anything else touches the accounts: they are the first node's, even if
+# a node that joined with accounts of its own gets the first login.
+eventually login 2 || fail "the first node's account does not work on a node that joined"
+login 0 || fail "the first node's own account stopped working"
 on 0 "anubis watch https://example.org --name after-cluster"
 
 on 0 "systemctl stop anubis"
