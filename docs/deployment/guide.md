@@ -57,7 +57,7 @@ the new version has to become ready. If it does not, the previous binary and
 data are put back and the command fails; what the failed version wrote is kept
 in `/var/lib/anubis/.failed-upgrade-<time>`. Copies are never deleted for you.
 
-Versions before 0.3.8 have no `upgrade` command: run the installer again, which
+Versions before 0.3.9 have no `upgrade` command: run the installer again, which
 does the same for an installation it finds at the paths above. If you wrote your
 own unit, download the release and run
 `sudo ./anubis-linux-amd64 upgrade --binary ./anubis-linux-amd64 --target /usr/local/bin/anubis --service <unit>`.
@@ -141,18 +141,18 @@ This creates a 3-node cluster with:
 ### Using Helm
 
 ```bash
-# Add repository (when published)
-helm repo add anubiswatch https://charts.anubis.watch
-helm repo update
+# The chart is not in a Helm repository; use a checkout
+git clone https://github.com/AnubisWatch/anubiswatch
+cd anubiswatch
 
 # Install with default values
-helm install anubiswatch anubiswatch/anubiswatch \
+helm install anubiswatch ./deploy/helm/anubiswatch \
   --namespace anubiswatch \
   --create-namespace \
   --set secrets.adminPassword="$ANUBIS_ADMIN_PASSWORD"
 
 # Install with custom values
-helm install anubiswatch anubiswatch/anubiswatch \
+helm install anubiswatch ./deploy/helm/anubiswatch \
   --namespace anubiswatch \
   --create-namespace \
   -f values-production.yaml

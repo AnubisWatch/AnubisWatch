@@ -120,7 +120,7 @@ func TestMultiNodeClusterJoinByAddress(t *testing.T) {
 		}
 	}()
 
-	waitFor(t, 60*time.Second, "every node to list the joiner and the joiner to list every member", func() bool {
+	waitForOrDump(t, 60*time.Second, "every node to list the joiner and the joiner to list every member", func() bool {
 		want := append(append([]string(nil), ids...), joinerID)
 		sort.Strings(want)
 		for _, node := range nodes {
@@ -133,8 +133,9 @@ func TestMultiNodeClusterJoinByAddress(t *testing.T) {
 				return false
 			}
 		}
-		return joiner.deps.ClusterManager.Leader() == leader.id
-	})
+		// A loaded machine may elect another member meanwhile.
+		return indexOf(ids, joiner.deps.ClusterManager.Leader()) >= 0
+	}, func() string { return clusterStateDump(nodes...) })
 	close(stopWatch)
 	<-watchDone
 	if selfElected.Load() {

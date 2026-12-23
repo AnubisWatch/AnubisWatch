@@ -208,6 +208,9 @@ func (s *Server) Start(ctx context.Context) error {
 			logger.Info("cluster manager initialized", "clustered", s.deps.ClusterManager.IsClustered())
 		}
 	}
+	if shared, ok := s.deps.Authenticator.(*auth.ClusterAuthenticator); ok {
+		go shareClusterAccounts(shared, s.stopCh, logger)
+	}
 	if s.deps.ClusterWork != nil {
 		s.deps.ClusterWork.start()
 	}
@@ -254,6 +257,23 @@ func (s *Server) Start(ctx context.Context) error {
 
 	logger.Info("AnubisWatch is ready. The judgment begins.")
 	return nil
+}
+
+// shareClusterAccounts retries until the cluster has its accounts: at start
+// there is no leader yet, or this node is still waiting to join.
+func shareClusterAccounts(shared *auth.ClusterAuthenticator, stop <-chan struct{}, logger *slog.Logger) {
+	for {
+		err := shared.Initialize()
+		if err == nil || errors.Is(err, auth.ErrAuthenticatorStopped) {
+			return
+		}
+		logger.Debug("cluster accounts are not available yet", "err", err)
+		select {
+		case <-stop:
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 // Stop gracefully shuts down the server
@@ -654,6 +674,9 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		if err != nil {
 			local.Shutdown()
 			return nil, fmt.Errorf("initialize shared cluster authentication: %w", err)
+		}
+		if r := cfg.Necropolis.Raft; len(r.Join) > 0 && !r.Bootstrap {
+			shared.UseClusterAccounts()
 		}
 		authenticator = shared
 	}

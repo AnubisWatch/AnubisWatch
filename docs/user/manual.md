@@ -440,7 +440,7 @@ curl http://localhost:8080/ready
 
 ### Getting Help
 
-- **Documentation**: https://docs.anubis.watch
+- **Documentation**: https://github.com/AnubisWatch/AnubisWatch/tree/main/docs
 - **GitHub Issues**: https://github.com/AnubisWatch/AnubisWatch/issues
 - **Community**: https://discord.gg/anubiswatch
 - **Email**: support@anubis.watch
