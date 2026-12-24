@@ -371,7 +371,8 @@ describe("SoulDetail", () => {
 	it("shows no data instead of 100% for periods without checks", () => {
 		mockUseSoulUptime.mockReturnValue(uptimeFixture(noChecks, windowOf(4, 4, 100), noChecks));
 		renderDetail();
-		expect(screen.getByText("—")).toBeInTheDocument();
+		expect(screen.getAllByText("—")).toHaveLength(2); // uptime and response time
+		expect(screen.getByText("No successful checks")).toBeInTheDocument();
 		expect(screen.getAllByText("No checks")).toHaveLength(2); // 24h and 30d bars
 		expect(screen.getAllByText("100%")).toHaveLength(1); // only the 7d bar
 	});

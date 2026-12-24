@@ -629,6 +629,23 @@ func setPageCacheControl(w http.ResponseWriter, page *core.StatusPage, publicMax
 	w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", publicMaxAge))
 }
 
+// soulStatusLabel names a service's status for visitors, who do not know the
+// product's own terms.
+func soulStatusLabel(status string) string {
+	switch status {
+	case string(core.SoulAlive), "operational":
+		return "Operational"
+	case string(core.SoulDegraded):
+		return "Degraded"
+	case string(core.SoulDead), "down":
+		return "Down"
+	case string(core.SoulEmbalmed), "maintenance":
+		return "Under maintenance"
+	default:
+		return "No data yet"
+	}
+}
+
 // renderStatusPage renders the status page HTML
 func (h *Handler) renderStatusPage(page *core.StatusPage, data *core.StatusPageData, theme core.StatusPageTheme) string {
 	// Build status indicator
@@ -638,6 +655,11 @@ func (h *Handler) renderStatusPage(page *core.StatusPage, data *core.StatusPageD
 	soulsHTML := ""
 	for _, soul := range data.Souls {
 		soulClass := "soul-" + soul.Status
+		// A failed check has no meaningful response time.
+		responseTime := ""
+		if soul.ResponseTime > 0 && soul.Status != string(core.SoulDead) {
+			responseTime = fmt.Sprintf("<span>%.0f ms</span>", soul.ResponseTime)
+		}
 		soulsHTML += fmt.Sprintf(`
 		<div class="soul %s">
 			<div class="soul-name">%s</div>
@@ -646,11 +668,11 @@ func (h *Handler) renderStatusPage(page *core.StatusPage, data *core.StatusPageD
 				%s
 			</div>
 			<div class="soul-metrics">
-				<span>%.2f ms</span>
+				%s
 				<span>%.2f%% uptime</span>
 			</div>
 		</div>`,
-			soulClass, html.EscapeString(soul.Name), soulClass, html.EscapeString(soul.Status), soul.ResponseTime, soul.UptimePercent,
+			soulClass, html.EscapeString(soul.Name), soulClass, html.EscapeString(soulStatusLabel(soul.Status)), responseTime, soul.UptimePercent,
 		)
 	}
 
@@ -770,6 +792,11 @@ func (h *Handler) renderStatusPage(page *core.StatusPage, data *core.StatusPageD
         .status-operational { background: #22c55e; }
         .status-degraded { background: #f59e0b; }
         .status-dead { background: #ef4444; }
+        .status-indicator { background: #64748b; }
+        .status-indicator.status-operational, .status-indicator.soul-alive, .status-indicator.soul-operational { background: #22c55e; }
+        .status-indicator.status-degraded, .status-indicator.soul-degraded { background: #f59e0b; }
+        .status-indicator.status-dead, .status-indicator.soul-dead { background: #ef4444; }
+        .status-indicator.soul-embalmed, .status-indicator.soul-maintenance { background: #3b82f6; }
         .status-bar h2 {
             font-size: 1.5rem;
             margin-bottom: 0.5rem;
@@ -951,7 +978,7 @@ func (h *Handler) renderStatusPage(page *core.StatusPage, data *core.StatusPageD
 		soulsHTML,
 		groupsHTML,
 		uptimeHTML,
-		data.Status.UpdatedAt.Format(time.RFC3339),
+		data.Status.UpdatedAt.UTC().Format("2006-01-02 15:04 UTC"),
 	)
 }
 

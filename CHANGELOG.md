@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The state shown in the sidebar follows a failing monitor within seconds. It
+  could say "All systems healthy" for a minute after a failure.
+- Public status pages say "Operational" and "Down" with a coloured dot instead
+  of the internal terms `alive` and `dead`, and show no response time for a
+  service that is down.
+- A monitor without a successful check shows no average response time. It was
+  shown as "0ms, Fast".
+- The Create button of the monitor form is always in view.
+
+### Changed
+
+- A website can be added in the dashboard without typing `https://`.
+- Messages about blocked private addresses no longer start with "SSRF
+  validation failed".
+
 ## [0.5.4] - 2026-12-24
 
 ### Fixed

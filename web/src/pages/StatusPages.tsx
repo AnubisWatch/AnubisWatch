@@ -29,6 +29,8 @@ import { useCan } from '../utils/permissions'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { PageHeader } from '../components/PageHeader'
 
+const SERVICE_STATUS_LABELS: Record<string, string> = { operational: 'Operational', degraded: 'Degraded', down: 'Down' }
+
 interface ServiceStatus {
   id: string
   name: string
@@ -445,7 +447,7 @@ export function StatusPages() {
                           {getStatusIcon(soul.status)}
                           <span className="text-sm text-gray-300">{soul.name}</span>
                         </div>
-                        <span className="text-xs text-gray-500">Uptime unavailable</span>
+                        <span className="text-xs text-gray-400">{SERVICE_STATUS_LABELS[soul.status] ?? 'No data yet'}</span>
                       </div>
                     ) : null
                   })}

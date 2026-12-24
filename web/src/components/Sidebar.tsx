@@ -1,8 +1,9 @@
 import { NavLink, useLocation } from 'react-router-dom'
 import { LayoutDashboard, Radar, ListChecks, Bell, Route, Network, Globe, Settings, LogOut, LayoutGrid, AlertOctagon, Wrench, X, ScrollText } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Stats } from '../api/client'
 import { useAuth } from '../api/hooks'
+import { useWebSocket } from '../hooks/webSocketContext'
 import { DEFAULT_BRANDING, DEFAULT_LOGO, useBrandingStore } from '../stores/brandingStore'
 
 interface SidebarProps {
@@ -36,27 +37,50 @@ const AnkhDecoration = () => (
 type SoulCounts = Pick<Stats['souls'], 'total' | 'healthy' | 'dead' | 'degraded'>
 
 const REALM_STATUS_REFRESH_MS = 60_000
+const REALM_STATUS_CHANGE_MS = 2_000
 
-// The overall state shown on every page. It polls slowly instead of following
-// every judgment: the overview is computed from 24 h of history.
+// The overall state shown on every page. It polls slowly and follows only
+// judgments that change a monitor's status: the overview is computed from 24 h of history.
 function RealmStatus() {
   const [counts, setCounts] = useState<SoulCounts | null>(null)
+  const { lastMessage } = useWebSocket()
+  const known = useRef(new Map<string, string>())
+  const refresh = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const load = useRef(() => {})
 
   useEffect(() => {
     let active = true
-    const load = () => {
+    load.current = () => {
       api
         .get<Stats>('/stats/overview')
         .then((stats) => { if (active) setCounts(stats?.souls ?? null) })
         .catch(() => { if (active) setCounts(null) })
     }
-    load()
-    const timer = window.setInterval(load, REALM_STATUS_REFRESH_MS)
+    load.current()
+    const timer = window.setInterval(() => load.current(), REALM_STATUS_REFRESH_MS)
     return () => {
       active = false
+      if (refresh.current) clearTimeout(refresh.current)
+      refresh.current = null
       window.clearInterval(timer)
     }
   }, [])
+
+  // A monitor that changes state, or is new, shows here soon and not only
+  // after a minute. A pending refresh is not postponed by further changes.
+  useEffect(() => {
+    if (lastMessage?.type === 'judgment') {
+      const judgment = (lastMessage.payload ?? lastMessage.data) as { soul_id?: string; status?: string } | undefined
+      if (!judgment?.soul_id || !judgment.status || known.current.get(judgment.soul_id) === judgment.status) return
+      known.current.set(judgment.soul_id, judgment.status)
+    } else if (lastMessage?.type !== 'soul_update') {
+      return
+    }
+    refresh.current ??= setTimeout(() => {
+      refresh.current = null
+      load.current()
+    }, REALM_STATUS_CHANGE_MS)
+  }, [lastMessage])
 
   let title = 'Waiting for checks'
   let detail = 'No results yet'

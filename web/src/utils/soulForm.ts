@@ -133,7 +133,7 @@ export const soulTargetHints: Record<SoulType, { label: string; placeholder: str
   http: {
     label: 'HTTP URL',
     placeholder: 'https://api.example.com/health',
-    help: 'Full URL to request, including http:// or https://.',
+    help: 'Address to request. https:// is added if you leave it out.',
   },
   tcp: {
     label: 'TCP Host and Port',
@@ -305,6 +305,12 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
   }
 }
 
+/** Adds https:// to a website typed without a scheme, as a browser does. */
+export function completeTarget(type: SoulType, target: string): string {
+  const trimmed = target.trim()
+  return type === 'http' && trimmed && !trimmed.includes('://') ? `https://${trimmed}` : trimmed
+}
+
 export function buildSoulPayload(
   formData: SoulFormData,
   workspaceID = 'default'
@@ -312,7 +318,7 @@ export function buildSoulPayload(
   const payload: Omit<Soul, 'id' | 'created_at' | 'updated_at'> = {
     name: formData.name,
     type: formData.type,
-    target: formData.target,
+    target: completeTarget(formData.type, formData.target),
     enabled: formData.enabled,
     weight: parseNumber(formData.weight, 60),
     timeout: parseNumber(formData.timeout, 10),

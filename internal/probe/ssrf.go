@@ -564,5 +564,5 @@ func targetError(field string, err error) error {
 	if errors.Is(err, errUnresolved) {
 		return err
 	}
-	return configError(field, fmt.Sprintf("SSRF validation failed: %v", err))
+	return configError(field, err.Error())
 }

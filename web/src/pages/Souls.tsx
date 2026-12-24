@@ -20,6 +20,7 @@ import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import type { Soul } from '../api/client'
 import {
   buildSoulPayload,
+  completeTarget,
   defaultSoulFormData,
   type SoulFormData,
   type SoulType,
@@ -115,7 +116,7 @@ export function Souls() {
       // Push monitors have no target.
     } else if (!formData.target.trim()) {
       errors.target = 'Target is required'
-    } else if (formData.type === 'http' && !formData.target.match(/^https?:\/\/.+/)) {
+    } else if (formData.type === 'http' && !completeTarget('http', formData.target).match(/^https?:\/\/.+/)) {
       errors.target = 'HTTP target must start with http:// or https://'
     }
 
