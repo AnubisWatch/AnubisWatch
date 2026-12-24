@@ -82,7 +82,10 @@ func TestTCPTransportDialDoesNotOwnPool(t *testing.T) {
 				err  error
 			}
 			result := make(chan outcome, 1)
-			go func() { conn, err := client.getPooledConnection("blocked", "blocked"); result <- outcome{conn, err} }()
+			go func() {
+				conn, err := client.getPooledConnection(t.Context(), "blocked", "blocked")
+				result <- outcome{conn, err}
+			}()
 			select {
 			case <-arrived:
 			case <-time.After(3 * time.Second):

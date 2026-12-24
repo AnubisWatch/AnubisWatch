@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,13 +16,17 @@ const (
 	errCodeForwardRejected = "FORWARD_REJECTED"
 
 	applyPollInterval = 5 * time.Millisecond
+
+	// leaderWatchInterval is how often a forwarded request checks that the
+	// node it is waiting for is still the leader.
+	leaderWatchInterval = 25 * time.Millisecond
 )
 
 // forwardTransport is implemented by transports that can carry Forward RPCs
 // (TCPTransport). Test transports that do not implement it simply cannot
 // forward, and followers report ErrNoLeader.
 type forwardTransport interface {
-	SendForward(peerID string, req *core.ForwardRequest, deadline time.Duration) (*core.ForwardResponse, error)
+	SendForward(ctx context.Context, peerID string, req *core.ForwardRequest, deadline time.Duration) (*core.ForwardResponse, error)
 }
 
 // verifyForward checks that a Forward request comes from a member of this
@@ -163,7 +168,10 @@ func (n *Node) sendForward(req core.ForwardRequest, timeout time.Duration) (*cor
 			}
 			req.Origin = n.nodeID
 			req.TimeoutMs = remaining.Milliseconds()
-			resp, err := ft.SendForward(leader, &req, remaining+forwardRPCSlack)
+			resp, err := n.forwardWhileLeader(ft, leader, req, remaining+forwardRPCSlack)
+			if errors.Is(err, errLeaderReplaced) && n.Leader() != "" {
+				continue // a new leader is known: ask it at once
+			}
 			switch {
 			case err != nil:
 				lastErr = fmt.Errorf("forward to leader %s: %w", leader, err)
@@ -184,6 +192,43 @@ func (n *Node) sendForward(req core.ForwardRequest, timeout time.Duration) (*cor
 		select {
 		case <-time.After(retryDelay):
 		case <-n.shutdownCh:
+		}
+	}
+}
+
+// errLeaderReplaced reports a forward abandoned because the node it was sent
+// to is no longer the leader this node follows.
+var errLeaderReplaced = errors.New("the leader was replaced before it answered")
+
+// forwardWhileLeader sends req to leader and gives up as soon as this node
+// follows somebody else. A leader that vanished without closing its
+// connections would otherwise hold the request, and every request queued on
+// the same connection, until their timeouts, long after a new leader was
+// elected.
+func (n *Node) forwardWhileLeader(ft forwardTransport, leader string, req core.ForwardRequest, deadline time.Duration) (*core.ForwardResponse, error) {
+	type answer struct {
+		resp *core.ForwardResponse
+		err  error
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan answer, 1)
+	go func() {
+		resp, err := ft.SendForward(ctx, leader, &req, deadline)
+		done <- answer{resp, err}
+	}()
+	ticker := time.NewTicker(leaderWatchInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case a := <-done:
+			return a.resp, a.err
+		case <-n.shutdownCh:
+			return nil, &core.RaftError{Code: core.ErrShutdown, Message: "node is shutting down"}
+		case <-ticker.C:
+			if n.Leader() != leader {
+				return nil, errLeaderReplaced
+			}
 		}
 	}
 }

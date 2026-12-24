@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-24
+
+### Fixed
+
+- Cluster: memory and disk use grew by hundreds of MB while a monitor stayed
+  down, until nodes with little memory were killed again and again. Each failed
+  check replicates the whole incident, and the Raft log was compacted by its
+  number of entries only. It is now also bounded in bytes. A node that is
+  already killed at start needs more memory once, for its first start with this
+  version.
+- Disk space of deleted data is reclaimed according to what is still stored.
+  It was reclaimed only once the file reached twice its size at start.
+- Cluster: after the leader's network or server failed without closing its
+  connections, API requests on the other nodes waited 7 to 40 seconds although
+  a new leader was elected within 2. They now move to the new leader at once.
+- Cluster: a follower behind on many large entries could not catch up, because
+  one request exceeded the size limit between nodes.
+
 ## [0.5.1] - 2026-12-23
 
 ### Fixed

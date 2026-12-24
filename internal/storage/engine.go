@@ -856,11 +856,14 @@ func (db *CobaltDB) maybeCheckpoint() {
 	base := db.checkpointBaseSz
 	db.checkpointBaseMu.Unlock()
 
-	threshold := int64(minWALCheckpointBytes)
-	if 2*base > threshold {
-		threshold = 2 * base
+	if size <= minWALCheckpointBytes {
+		return
 	}
-	if size <= threshold {
+	// The baseline is what the WAL held after the last checkpoint or at start.
+	// Much of that can be deleted since: a Raft log of 700 MB was, and its
+	// space would have come back only once the WAL had grown to 1.4 GB.
+	base = min(base, db.liveWALBytes())
+	if size <= max(int64(minWALCheckpointBytes), 2*base) {
 		return
 	}
 
@@ -870,6 +873,29 @@ func (db *CobaltDB) maybeCheckpoint() {
 	}
 	db.logger.Info("WAL checkpoint complete",
 		"wal_bytes_before", size, "wal_bytes_after", db.wal.currentSize())
+}
+
+// liveWALBytes estimates the size of a WAL holding only the live entries.
+func (db *CobaltDB) liveWALBytes() int64 {
+	const frame = 64 // length prefix, JSON field names and timestamp
+	db.data.mu.RLock()
+	defer db.data.mu.RUnlock()
+	node := db.data.root
+	for node != nil && !node.isLeaf {
+		if len(node.children) == 0 {
+			return 0
+		}
+		node = node.children[0]
+	}
+	var total int64
+	for ; node != nil; node = node.next {
+		for i, key := range node.keys {
+			if value := node.values[i]; value != nil {
+				total += int64(frame + len(key) + (len(value)+2)/3*4) // base64
+			}
+		}
+	}
+	return total
 }
 
 // DeletePrefix removes all key-value pairs with the given prefix
