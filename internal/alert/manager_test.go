@@ -4011,8 +4011,11 @@ func TestManager_ConsecutiveFailures_OpensAndAutoResolvesIncident(t *testing.T) 
 	}
 	incidentID := open[0].ID
 
-	// 4th failure: same open incident gets the new event, no duplicate
-	m.ProcessJudgment(soul, core.SoulDead, &core.Judgment{SoulID: soul.ID, Status: core.SoulDead, Message: "fail"})
+	// 4th failure: same open incident gets the new event, no duplicate. A
+	// repeat of it adds nothing.
+	for range 3 {
+		m.ProcessJudgment(soul, core.SoulDead, &core.Judgment{SoulID: soul.ID, Status: core.SoulDead, Message: "fails differently"})
+	}
 	if got := len(m.ListActiveIncidents()); got != 1 {
 		t.Fatalf("expected still 1 open incident after 4th failure, got %d", got)
 	}

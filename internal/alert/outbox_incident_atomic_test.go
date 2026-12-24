@@ -60,8 +60,12 @@ func TestIncidentOutboxCommitFailureAndRetry(t *testing.T) {
 		t.Fatalf("retry incidents: %+v", incidents)
 	}
 	incidentID := incidents[0].ID
-	// Another failure during the cooldown is recorded without another delivery.
+	// Another failure during the cooldown is recorded without another delivery,
+	// once.
+	changed := &core.Judgment{Status: core.SoulDead, Message: "refused"}
 	m.ProcessJudgment(soul, core.SoulDead, judgment)
+	m.ProcessJudgment(soul, core.SoulDead, changed)
+	m.ProcessJudgment(soul, core.SoulDead, changed)
 	if got := len(m.ListIncidents()[0].Events); got != 2 {
 		t.Fatalf("incident event count = %d, want 2", got)
 	}
