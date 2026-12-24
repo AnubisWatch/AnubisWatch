@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- An open incident records a failed check only when its status, severity or
+  message differs from the last recorded one. Equal checks rewrote the whole
+  incident each time, and pushed real changes out of its list of 50 events.
+  Every check remains in the monitor's history.
+
 ## [0.5.2] - 2026-12-24
 
 ### Fixed

@@ -126,8 +126,8 @@ func (m *Manager) lockStandaloneIncidentWrite() func() {
 }
 
 // recordIncidentWithOutbox commits a rule-triggered incident and its eligible
-// notification records together. Deduplicated checks still update the incident
-// history, but do not create another delivery.
+// notification records together. A deduplicated check updates the incident
+// history only if it says something new, and creates no other delivery.
 func (m *Manager) recordIncidentWithOutbox(rule *core.AlertRule, soul *core.Soul, event *core.AlertEvent, statusGeneration uint64) {
 	m.dedupMu.Lock()
 	duplicate := m.isDuplicate(rule, event)
@@ -165,7 +165,11 @@ func (m *Manager) recordIncidentWithOutbox(rule *core.AlertRule, soul *core.Soul
 		updated.WorkspaceID = workspace
 		updated.Events = appendIncidentEvent(target.Events, *event)
 	}
-	if err := m.outbox.SaveIncidentAndPendingAlertDeliveries(&updated, records); err != nil {
+	// A repeat that notifies nobody changes nothing worth storing.
+	repeat := !created && len(records) == 0 && workspaceOrDefault(target.WorkspaceID) == target.WorkspaceID && repeatsLastEvent(target.Events, event)
+	if repeat {
+		updated = *target
+	} else if err := m.outbox.SaveIncidentAndPendingAlertDeliveries(&updated, records); err != nil {
 		m.mu.Unlock()
 		m.incidentWriteMu.Unlock()
 		if !duplicate {

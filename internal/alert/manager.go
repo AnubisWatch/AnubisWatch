@@ -16,14 +16,15 @@ import (
 // Manager handles alert routing and delivery
 // The high priest who receives omens and dispatches messengers
 type Manager struct {
-	mu              sync.RWMutex
-	dedupMu         sync.Mutex        // serializes enqueue claims, persistence and release
-	incidentWriteMu sync.Mutex        // serializes local incident state changes and their writes
-	dedupClaims     map[string]string // dedup key -> owning event ID; guarded by history.Mu
-	channels        map[string]*core.AlertChannel
-	rules           map[string]*core.AlertRule
-	history         *core.AlertHistory
-	incidents       map[string]*core.Incident
+	mu               sync.RWMutex
+	dedupMu          sync.Mutex        // serializes enqueue claims, persistence and release
+	incidentWriteMu  sync.Mutex        // serializes local incident state changes and their writes
+	dedupClaims      map[string]string // dedup key -> owning event ID; guarded by history.Mu
+	channels         map[string]*core.AlertChannel
+	rules            map[string]*core.AlertRule
+	history          *core.AlertHistory
+	incidents        map[string]*core.Incident
+	unsavedIncidents map[string]bool // last save failed; the next event retries it
 	// failureStreak tracks consecutive non-alive judgments per (ruleID, soulID).
 	// Used by the consecutive_failures condition to know when a streak crosses
 	// its threshold. Reset to 0 by any non-failure judgment.
@@ -180,18 +181,19 @@ type maintenanceWindowStorage interface {
 // NewManager creates a new alert manager
 func NewManager(storage AlertStorage, logger *slog.Logger) *Manager {
 	m := &Manager{
-		channels:      make(map[string]*core.AlertChannel),
-		rules:         make(map[string]*core.AlertRule),
-		history:       &core.AlertHistory{Entries: make(map[string]*core.AlertHistoryEntry)},
-		incidents:     make(map[string]*core.Incident),
-		failureStreak: make(map[string]int),
-		statusSince:   make(map[string]statusHold),
-		dispatchers:   make(map[core.AlertChannelType]ChannelDispatcher),
-		stopCh:        make(chan struct{}),
-		queue:         make(chan *core.AlertEvent, 1000),
-		outboxWake:    make(chan struct{}, 1),
-		logger:        logger.With("component", "alert_manager"),
-		storage:       storage,
+		channels:         make(map[string]*core.AlertChannel),
+		rules:            make(map[string]*core.AlertRule),
+		history:          &core.AlertHistory{Entries: make(map[string]*core.AlertHistoryEntry)},
+		incidents:        make(map[string]*core.Incident),
+		unsavedIncidents: make(map[string]bool),
+		failureStreak:    make(map[string]int),
+		statusSince:      make(map[string]statusHold),
+		dispatchers:      make(map[core.AlertChannelType]ChannelDispatcher),
+		stopCh:           make(chan struct{}),
+		queue:            make(chan *core.AlertEvent, 1000),
+		outboxWake:       make(chan struct{}, 1),
+		logger:           logger.With("component", "alert_manager"),
+		storage:          storage,
 	}
 	m.stats.verdictsBySeverity = make(map[string]uint64)
 
@@ -723,9 +725,9 @@ func (m *Manager) enqueueAlert(rule *core.AlertRule, event *core.AlertEvent) {
 	}
 }
 
-// maxIncidentEvents bounds an incident's event list. Every failing check adds
-// an event and saves the whole incident, so without a bound a long outage
-// costs more disk and memory with each check.
+// maxIncidentEvents bounds an incident's event list. Adding an event saves the
+// whole incident, so without a bound a long outage with changing messages costs
+// more disk and memory with each check.
 const maxIncidentEvents = 50
 
 // appendIncidentEvent returns a new list ending in event. Beyond the bound it
@@ -740,6 +742,29 @@ func appendIncidentEvent(events []core.AlertEvent, event core.AlertEvent) []core
 	return append(kept, event)
 }
 
+// repeatsLastEvent reports whether event says nothing the incident's last event
+// does not. A monitor that stays down produced such an event on every check:
+// the incident, up to 60 kB, was saved and replicated each time, and the
+// repeats pushed the real changes out of the bounded list. Every check remains
+// in the monitor's own history.
+func repeatsLastEvent(events []core.AlertEvent, event *core.AlertEvent) bool {
+	if len(events) == 0 {
+		return false
+	}
+	last := &events[len(events)-1]
+	return last.Status == event.Status && last.Severity == event.Severity && last.Message == event.Message
+}
+
+func (m *Manager) markIncidentSaved(id string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		m.unsavedIncidents[id] = true
+	} else {
+		delete(m.unsavedIncidents, id)
+	}
+}
+
 // recordIncident creates a new open Incident if none exists for the given
 // (rule, soul) pair, or appends the event to the existing one. Always
 // persists via storage so the REST API at /api/v1/incidents reflects
@@ -750,12 +775,22 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 	m.mu.Lock()
 	for _, inc := range m.incidents {
 		if inc.RuleID == rule.ID && inc.SoulID == soul.ID && inc.Status != core.IncidentResolved {
+			repeat := repeatsLastEvent(inc.Events, event)
+			if repeat && !m.unsavedIncidents[inc.ID] {
+				m.mu.Unlock()
+				release()
+				return
+			}
 			// Open incident already exists — append the event for audit.
-			inc.Events = appendIncidentEvent(inc.Events, *event)
+			if !repeat {
+				inc.Events = appendIncidentEvent(inc.Events, *event)
+			}
 			incToSave := inc
 			m.mu.Unlock()
 			if m.storage != nil {
-				if err := m.storage.SaveIncident(incToSave); err != nil {
+				err := m.storage.SaveIncident(incToSave)
+				m.markIncidentSaved(incToSave.ID, err)
+				if err != nil {
 					m.logger.Error("Failed to update incident with new event",
 						"incident_id", incToSave.ID, "error", err)
 				}
@@ -780,7 +815,9 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 	m.mu.Unlock()
 
 	if m.storage != nil {
-		if err := m.storage.SaveIncident(incident); err != nil {
+		err := m.storage.SaveIncident(incident)
+		m.markIncidentSaved(incident.ID, err)
+		if err != nil {
 			m.logger.Error("Failed to create incident",
 				"soul_id", soul.ID, "rule_id", rule.ID, "error", err)
 		}
