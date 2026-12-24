@@ -2132,6 +2132,12 @@ func TestStatusPageSpeaksToVisitors(t *testing.T) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
+	// Every overall status has a colour for its dot.
+	for _, souls := range [][]core.SoulStatusInfo{{{Status: "alive"}}, {{Status: "degraded"}}, {{Status: "dead"}}} {
+		if rule := ".status-indicator.status-" + core.CalculateOverallStatus(souls).Status; !strings.Contains(page, rule) {
+			t.Errorf("no style for %s", rule)
+		}
+	}
 	for _, raw := range []string{"\t\t\t\tdead\n", "\t\t\t\talive\n", "0.00 ms", "<span>3 ms</span>", "<span>0 ms</span>"} {
 		if strings.Contains(page, raw) {
 			t.Errorf("page shows %q", raw)

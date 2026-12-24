@@ -795,7 +795,7 @@ func (h *Handler) renderStatusPage(page *core.StatusPage, data *core.StatusPageD
         .status-indicator { background: #64748b; }
         .status-indicator.status-operational, .status-indicator.soul-alive, .status-indicator.soul-operational { background: #22c55e; }
         .status-indicator.status-degraded, .status-indicator.soul-degraded { background: #f59e0b; }
-        .status-indicator.status-dead, .status-indicator.soul-dead { background: #ef4444; }
+        .status-indicator.status-major_outage, .status-indicator.soul-dead { background: #ef4444; }
         .status-indicator.soul-embalmed, .status-indicator.soul-maintenance { background: #3b82f6; }
         .status-bar h2 {
             font-size: 1.5rem;
