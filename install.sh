@@ -8,7 +8,7 @@
 # that installation: the data is copied first and a version that does not come
 # up is rolled back. Elsewhere it installs the binary only.
 #
-#   VERSION=v0.5.1             install this release instead of the latest
+#   VERSION=v0.5.2             install this release instead of the latest
 #   ANUBIS_NO_SERVICE=1         install the binary only
 #   ANUBIS_ADMIN_PASSWORD=...   initial admin password (default: generated)
 #   ANUBIS_JOIN=<token>         join a cluster ("anubis cluster token" prints it)

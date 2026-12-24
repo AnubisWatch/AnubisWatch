@@ -131,6 +131,7 @@ type Node struct {
 
 	// Snapshot state
 	snapshotThreshold  int
+	snapshotBytes      int // size of the last snapshot taken by this process
 	lastSnapshotIndex  uint64
 	snapshotInProgress atomic.Bool
 	snapshotMu         sync.Mutex
@@ -2330,6 +2331,14 @@ func (n *Node) getEntriesAfter(start uint64, maxCount int) []core.RaftLogEntry {
 	if end > len(n.log) {
 		end = len(n.log)
 	}
+	// One request must fit a transport frame (maxTransportPayload), or a
+	// follower behind on large entries would never catch up.
+	for i, size := pos, 0; i < end; i++ {
+		if size += len(n.log[i].Data); size > maxAppendBytes && i > pos {
+			end = i
+			break
+		}
+	}
 	out := make([]core.RaftLogEntry, end-pos)
 	copy(out, n.log[pos:end])
 	return out
@@ -2611,8 +2620,9 @@ func (n *Node) maybeTakeSnapshot() {
 	// failure. A snapshot may describe only the state actually applied.
 	snapIndex := n.lastApplied
 	snapTerm := n.getLogTerm(snapIndex)
+	logBytes := n.logBytesLocked(covered)
 	n.mu.RUnlock()
-	if logSize < n.snapshotThreshold || snapIndex <= covered {
+	if snapIndex <= covered || logSize < n.snapshotThreshold && logBytes < max(maxLogBytes, n.snapshotBytes) {
 		return
 	}
 	if !n.snapshotInProgress.CompareAndSwap(false, true) {
@@ -2641,7 +2651,34 @@ func (n *Node) maybeTakeSnapshot() {
 	n.mu.Lock()
 	n.lastSnapshotIndex = snapIndex
 	n.mu.Unlock()
+	n.snapshotBytes = len(command.Value)
 	n.compactLog(snapIndex)
+}
+
+// The log is kept in memory and in the store, so it is bounded in bytes as well
+// as in entries. An incident of a monitor that stays down is rewritten, some
+// 60 kB, on every failed check: 8192 such entries took 700 MB on a cluster
+// whose data was 8 MB, and nodes with 768 MB of memory were killed.
+const (
+	// maxLogBytes of entries since the last snapshot trigger the next one. A
+	// state larger than this waits until the log has grown by its size, which
+	// bounds the cost of writing snapshots.
+	maxLogBytes = 16 << 20
+	// maxTrailingBytes limits the entries kept behind a snapshot for followers
+	// that lag a little; one further behind gets the snapshot.
+	maxTrailingBytes = 4 << 20
+	// maxAppendBytes limits the entries of one AppendEntries request; JSON
+	// carries them a third larger.
+	maxAppendBytes = 4 << 20
+)
+
+// logBytesLocked returns the size of the entries after index. Caller holds n.mu.
+func (n *Node) logBytesLocked(index uint64) int {
+	size := 0
+	for i := len(n.log) - 1; i >= 0 && n.log[i].Index > index; i-- {
+		size += len(n.log[i].Data)
+	}
+	return size
 }
 
 // compactLog removes log entries that are included in the snapshot. The
@@ -2677,6 +2714,15 @@ func (n *Node) compactLogLocked(snapshotIndex uint64) (uint64, uint64, bool) {
 			newBase = snapshotIndex - trailing
 		} else {
 			newBase = 0
+		}
+		newBase = max(newBase, n.logBase)
+		if pos, ok := n.logPosition(snapshotIndex); ok {
+			for size := 0; pos > 0 && n.log[pos].Index > newBase; pos-- {
+				if size += len(n.log[pos].Data); size > maxTrailingBytes {
+					newBase = n.log[pos].Index
+					break
+				}
+			}
 		}
 	}
 	if newBase <= n.logBase {

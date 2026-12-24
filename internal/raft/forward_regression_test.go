@@ -251,7 +251,7 @@ func TestForwardFrameRequiresClusterSecret(t *testing.T) {
 			defer client.Stop()
 			client.RegisterPeer("server", server.listener.Addr().String())
 
-			resp, err := client.SendForward("server", &core.ForwardRequest{Kind: core.ForwardApply, Origin: "client",
+			resp, err := client.SendForward(t.Context(), "server", &core.ForwardRequest{Kind: core.ForwardApply, Origin: "client",
 				Command: &core.FSMCommand{Op: core.FSMSet, Key: "k"}, TimeoutMs: 1000}, 2*time.Second)
 			if tc.wantOK {
 				if err != nil || resp == nil || resp.ErrorCode != "" || resp.Index != 1 {

@@ -221,14 +221,16 @@ func (t *TCPTransport) SendHeartbeat(peerID string, req *core.HeartbeatRequest) 
 
 // SendForward sends a Forward RPC to a peer, waiting up to deadline for the
 // answer. The exchange uses a connection separate from the Raft RPC stream.
-func (t *TCPTransport) SendForward(peerID string, req *core.ForwardRequest, deadline time.Duration) (*core.ForwardResponse, error) {
+// Cancelling ctx ends the exchange and closes that connection; a request still
+// queued behind another one is then never sent.
+func (t *TCPTransport) SendForward(ctx context.Context, peerID string, req *core.ForwardRequest, deadline time.Duration) (*core.ForwardResponse, error) {
 	if deadline <= 0 {
 		deadline = transportRPCDeadline
 	}
 	if deadline > maxForwardDeadline {
 		deadline = maxForwardDeadline
 	}
-	resp, err := t.sendRPCOn(peerID, peerID+forwardPoolSuffix, methodForward, req, deadline)
+	resp, err := t.sendRPCOn(ctx, peerID, peerID+forwardPoolSuffix, methodForward, req, deadline)
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +240,7 @@ func (t *TCPTransport) SendForward(peerID string, req *core.ForwardRequest, dead
 // SendJoin asks the member listening on addr to add this node (see join.go).
 func (t *TCPTransport) SendJoin(addr string, req *core.JoinRequest, deadline time.Duration) (*core.JoinResponse, error) {
 	key := t.registerAddr(addr)
-	resp, err := t.sendRPCOn(key, key, methodJoin, req, deadline)
+	resp, err := t.sendRPCOn(context.Background(), key, key, methodJoin, req, deadline)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +253,7 @@ func (t *TCPTransport) SendIdentify(addr string, deadline time.Duration) (*core.
 		deadline = transportRPCDeadline
 	}
 	key := t.registerAddr(addr)
-	resp, err := t.sendRPCOn(key, key, methodIdentify, &core.IdentifyRequest{}, deadline)
+	resp, err := t.sendRPCOn(context.Background(), key, key, methodIdentify, &core.IdentifyRequest{}, deadline)
 	if err != nil {
 		return nil, err
 	}
@@ -492,17 +494,20 @@ func (t *TCPTransport) handleRPC(method string, payload []byte) (interface{}, er
 // sendRPC sends an RPC to a peer. A peer's complete request/response exchange
 // is serialized because pooled TCP connections are ordered byte streams.
 func (t *TCPTransport) sendRPC(peerID string, method string, req interface{}) (interface{}, error) {
-	return t.sendRPCOn(peerID, peerID, method, req, transportRPCDeadline)
+	return t.sendRPCOn(context.Background(), peerID, peerID, method, req, transportRPCDeadline)
 }
 
 // sendRPCOn is sendRPC over the pooled connection named poolKey (dialled to
 // peerID's address) with an explicit deadline for the whole exchange.
-func (t *TCPTransport) sendRPCOn(peerID, poolKey string, method string, req interface{}, deadline time.Duration) (interface{}, error) {
+func (t *TCPTransport) sendRPCOn(ctx context.Context, peerID, poolKey string, method string, req interface{}, deadline time.Duration) (interface{}, error) {
 	rpcMu := t.peerLock(poolKey)
 	rpcMu.Lock()
 	defer rpcMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
-	conn, err := t.getPooledConnection(poolKey, peerID)
+	conn, err := t.getPooledConnection(ctx, poolKey, peerID)
 	if err != nil {
 		return nil, err
 	}
@@ -514,6 +519,8 @@ func (t *TCPTransport) sendRPCOn(peerID, poolKey string, method string, req inte
 		return nil, fmt.Errorf("set RPC deadline: %w", err)
 	}
 	defer t.releaseConnection(peerID, conn)
+	stopAbort := context.AfterFunc(ctx, func() { t.abortConnection(poolKey, conn) })
+	defer stopAbort()
 
 	// Send request
 	reqData, err := json.Marshal(req)
@@ -619,7 +626,7 @@ func (t *TCPTransport) sendRPCOn(peerID, poolKey string, method string, req inte
 // getPooledConnection returns the pooled connection named poolKey, dialling
 // peerID's registered address when there is none. The Raft RPC stream uses
 // the peer ID as its key; Forward RPCs use their own (see SendForward).
-func (t *TCPTransport) getPooledConnection(poolKey, peerID string) (net.Conn, error) {
+func (t *TCPTransport) getPooledConnection(ctx context.Context, poolKey, peerID string) (net.Conn, error) {
 	t.connMu.Lock()
 	if t.shutdown.Load() {
 		t.connMu.Unlock()
@@ -648,7 +655,6 @@ func (t *TCPTransport) getPooledConnection(poolKey, peerID string) (net.Conn, er
 	const connectionTimeout = 5 * time.Second
 	var conn net.Conn
 	var err error
-	ctx := context.Background()
 	if t.tlsConfig != nil {
 		dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: connectionTimeout}, Config: t.tlsConfig}
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
@@ -699,6 +705,21 @@ func (t *TCPTransport) releaseConnection(peerID string, conn net.Conn) {
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		t.removeConnectionIfMatch(peerID, conn)
 	}
+}
+
+// abortConnection drops a connection whose exchange was abandoned. Data the
+// peer has not acknowledged is discarded instead of being retransmitted, so a
+// peer that comes back does not run a request that was sent elsewhere since.
+func (t *TCPTransport) abortConnection(poolKey string, conn net.Conn) {
+	raw := conn
+	if tc, ok := raw.(*tls.Conn); ok {
+		raw = tc.NetConn()
+	}
+	if tcp, ok := raw.(*net.TCPConn); ok {
+		_ = tcp.SetLinger(0)
+	}
+	_ = raw.Close()
+	t.removeConnectionIfMatch(poolKey, conn)
 }
 
 // removeConnectionIfMatch avoids a failed old RPC closing a replacement connection.
