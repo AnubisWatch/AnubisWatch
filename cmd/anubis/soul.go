@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -24,7 +25,7 @@ func quickWatch() {
 	target := os.Args[2]
 	name := target
 	interval := 60 * time.Second
-	checkType := "http"
+	checkType := ""
 	retries := 0
 	var retryInterval time.Duration
 
@@ -74,23 +75,9 @@ func quickWatch() {
 		}
 	}
 
-	// Determine check type from target if not specified
-	if checkType == "http" && (strings.HasPrefix(target, "tcp://") || strings.HasPrefix(target, "tcp+tls://")) {
-		checkType = "tcp"
-	} else if checkType == "http" && strings.HasPrefix(target, "icmp://") {
-		checkType = "icmp"
-	}
+	checkType, target = watchTarget(checkType, target)
 
-	// HTTP checks need the URL scheme; other checks use bare targets.
-	if checkType != "http" {
-		target = strings.TrimPrefix(target, "http://")
-		target = strings.TrimPrefix(target, "https://")
-	}
-	target = strings.TrimPrefix(target, "tcp://")
-	target = strings.TrimPrefix(target, "tcp+tls://")
-	target = strings.TrimPrefix(target, "icmp://")
-
-	fmt.Printf("⚖️  Adding soul: %s (%s)\n", name, target)
+	fmt.Printf("⚖️  Adding soul: %s (%s, %s)\n", name, checkType, target)
 
 	// Determine soul type
 	var soulType core.CheckType
@@ -112,8 +99,10 @@ func quickWatch() {
 	case "heartbeat":
 		// A push monitor: <target> is only its name; the job pings us.
 		soulType = core.CheckHeartbeat
-	default:
+	case "http":
 		soulType = core.CheckHTTP
+	default:
+		exitError(fmt.Errorf("unknown --type %q; run 'anubis watch' for the list", checkType))
 	}
 
 	soul := &core.Soul{
@@ -164,6 +153,7 @@ func quickWatch() {
 	// Use the same Soul schema for the API and direct storage.
 	apiURL := getAPIURL()
 	token := getAPIToken()
+	var apiErr error
 	if token != "" {
 		reqBody, _ := json.Marshal(soul)
 		resp, err := httpPost(apiURL+"/api/v1/souls", "application/json", reqBody, token)
@@ -176,17 +166,25 @@ func quickWatch() {
 			}
 			return
 		}
-		if resp != nil {
+		if err != nil {
+			apiErr = err
+		} else {
+			apiErr = apiError(resp)
 			resp.Body.Close()
+			// The server refused this monitor; storing it locally would not help.
+			if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+				exitError(apiErr)
+			}
 		}
 	}
 
 	// Fall back to direct storage access
 	store, err := openLocalStorage()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: cannot connect to API or open storage: %v\n", err)
-		fmt.Println("\nMake sure AnubisWatch is running, or run from the data directory.")
-		os.Exit(1)
+		if apiErr != nil {
+			err = apiErr
+		}
+		exitError(err)
 	}
 	defer store.Close()
 
@@ -214,6 +212,7 @@ func soulsCommand() {
 		fmt.Println("Usage: anubis souls <subcommand> [options]")
 		fmt.Println()
 		fmt.Println("Subcommands:")
+		fmt.Println("  list         Show all souls with their status")
 		fmt.Println("  export       Export all souls to JSON or YAML")
 		fmt.Println("  import       Import souls from JSON or YAML file")
 		fmt.Println("  add <file>   Add souls from a YAML/JSON file (merge)")
@@ -239,32 +238,25 @@ func soulsCommand() {
 
 	subcmd := os.Args[2]
 
-	// add and remove can work with storage directly
-	if subcmd == "add" {
-		store, err := openLocalStorage()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error opening storage: %v\n", err)
-			os.Exit(1)
-		}
-		defer store.Close()
-		ctx := context.Background()
-		soulsAdd(store, ctx)
+	switch subcmd {
+	case "list":
+		showJudgments()
 		return
-	}
-
-	if subcmd == "remove" {
-		store, err := openLocalStorage()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error opening storage: %v\n", err)
-			os.Exit(1)
-		}
-		defer store.Close()
-		ctx := context.Background()
-		soulsRemove(store, ctx)
-		return
+	case "add", "remove", "export", "import":
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown souls subcommand: %s\n", subcmd)
+		fmt.Println("Run 'anubis souls' for usage information")
+		os.Exit(1)
 	}
 
 	store, err := openLocalStorage()
+	if errors.Is(err, storage.ErrDataDirLocked) {
+		// The running server owns the data.
+		if err := liveSoulsCommand(subcmd, os.Args[3:]); err != nil {
+			exitError(err)
+		}
+		return
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error opening storage: %v\n", err)
 		os.Exit(1)
@@ -278,15 +270,24 @@ func soulsCommand() {
 		exportSouls(store, ctx)
 	case "import":
 		importSouls(store, ctx)
-	default:
-		fmt.Fprintf(os.Stderr, "Unknown souls subcommand: %s\n", subcmd)
-		fmt.Println("Run 'anubis souls' for usage information")
-		os.Exit(1)
+	case "add":
+		soulsAdd(store, ctx)
+	case "remove":
+		soulsRemove(store, ctx)
 	}
 }
 
-// exportSouls exports souls to JSON or YAML
+// exportSouls exports the stored souls to JSON or YAML
 func exportSouls(store *storage.CobaltDB, ctx context.Context) {
+	souls, err := store.ListSouls(ctx, "default", 0, 10000)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error listing souls: %v\n", err)
+		os.Exit(1)
+	}
+	writeSoulsExport(souls)
+}
+
+func writeSoulsExport(souls []*core.Soul) {
 	format := "json"
 	outputPath := ""
 
@@ -310,13 +311,8 @@ func exportSouls(store *storage.CobaltDB, ctx context.Context) {
 		os.Exit(1)
 	}
 
-	souls, err := store.ListSouls(ctx, "default", 0, 10000)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error listing souls: %v\n", err)
-		os.Exit(1)
-	}
-
 	var output []byte
+	var err error
 	if format == "yaml" {
 		output, err = yaml.Marshal(souls)
 	} else {
@@ -328,7 +324,7 @@ func exportSouls(store *storage.CobaltDB, ctx context.Context) {
 	}
 
 	if outputPath != "" {
-		if err := os.WriteFile(outputPath, output, 0644); err != nil {
+		if err := os.WriteFile(outputPath, output, 0o600); err != nil {
 			fmt.Fprintf(os.Stderr, "Error writing file: %v\n", err)
 			os.Exit(1)
 		}

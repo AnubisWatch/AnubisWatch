@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -19,10 +20,20 @@ type scriptedChecker struct {
 	semSeen  []int
 	engine   *Engine
 	failWith error
+	invalid  []error // returned by Validate in order, then nil
 }
 
-func (c *scriptedChecker) Type() core.CheckType           { return core.CheckTCP }
-func (c *scriptedChecker) Validate(soul *core.Soul) error { return nil }
+func (c *scriptedChecker) Type() core.CheckType { return core.CheckTCP }
+func (c *scriptedChecker) Validate(soul *core.Soul) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.invalid) == 0 {
+		return nil
+	}
+	err := c.invalid[0]
+	c.invalid = c.invalid[1:]
+	return err
+}
 func (c *scriptedChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -169,6 +180,34 @@ func TestRetry_AllAttemptsFailRecordsSingleDeadJudgment(t *testing.T) {
 	}
 	if len(h.clock.waits) != 2 || h.clock.waits[0] != 2*time.Second {
 		t.Fatalf("waits = %v, want two 2s pauses", h.clock.waits)
+	}
+}
+
+// A name that did not resolve failed validation, so the soul was dead at once,
+// without its retries, and blamed on the SSRF protection.
+func TestRetry_UnresolvedNameIsRetried(t *testing.T) {
+	unresolved := targetError("target", fmt.Errorf("%w %q: %w", errUnresolved, "example.com", errors.New("server misbehaving")))
+	for _, tc := range []struct {
+		name     string
+		invalid  []error
+		script   core.SoulStatus
+		want     core.SoulStatus
+		attempts int
+		message  string
+	}{
+		{"recovers", []error{unresolved}, core.SoulAlive, core.SoulAlive, 2, "alive"},
+		{"stays unresolved", []error{unresolved, unresolved, unresolved}, core.SoulAlive, core.SoulDead, 3, `cannot resolve hostname "example.com": server misbehaving`},
+		{"then resolves to a blocked address", []error{unresolved, configError("target", "blocked")}, core.SoulAlive, core.SoulDead, 2, configError("target", "blocked").Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRetryHarness(t, retrySoul(2, time.Second), EngineConfig{}, tc.script)
+			h.checker.invalid = tc.invalid
+			h.engine.judgeSoul(context.Background(), h.runner)
+			j := h.store.latestJudgment()
+			if j == nil || j.Status != tc.want || j.Message != tc.message || j.Details == nil || j.Details.Attempts != tc.attempts {
+				t.Fatalf("judgment = %+v, want %s after %d attempts: %s", j, tc.want, tc.attempts, tc.message)
+			}
+		})
 	}
 }
 

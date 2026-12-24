@@ -220,7 +220,7 @@ func (c *DNSChecker) Validate(soul *core.Soul) error {
 	// SSRF protection - validate target domain
 	// DNS targets are domain names, not URLs, so we check against blocked hosts
 	if err := ValidateAddress(soul.Target + ":53"); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 
 	// SSRF protection - validate configured nameservers so a user who can

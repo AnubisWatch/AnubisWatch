@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-24
+
+### Fixed
+
+- A target whose name could not be looked up was marked dead at once, without
+  the configured retries, and with a message about SSRF protection. It is now
+  retried like any other failure and reported as `cannot resolve hostname`.
+- `anubis souls export|import|add|remove` and `anubis export souls` work while
+  the server runs. They failed because the server holds the data directory.
+  Import and add match monitors by ID, then by name; `import --replace` updates
+  a match in place, which keeps its history.
+- `anubis watch` and `anubis judge` show why the server refused a request.
+  They blamed the data directory and asked for a login that was already done.
+- `anubis watch example.org` adds a website and `anubis watch host:port` a TCP
+  check. An unknown `--type` is an error; it silently became an HTTP check.
+- `anubis necropolis` says so on a server that is not in a cluster.
+- `anubis souls export --output` writes a file only its owner can read, because
+  it contains the monitors' credentials.
+
+### Added
+
+- `anubis souls list`
+
 ## [0.5.3] - 2026-12-24
 
 ### Changed

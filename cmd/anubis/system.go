@@ -322,18 +322,9 @@ func exportCommand() {
 		return
 	}
 
-	store, err := openLocalStorage()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error opening storage: %v\n", err)
-		os.Exit(1)
-	}
-	defer store.Close()
-
-	ctx := context.Background()
-
 	switch subcmd {
 	case "souls":
-		souls, err := systemSouls(ctx, store)
+		souls, err := allSouls(context.Background())
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error listing souls: %v\n", err)
 			os.Exit(1)

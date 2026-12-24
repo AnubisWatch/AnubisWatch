@@ -182,7 +182,7 @@ docker compose --profile monitoring up -d
 ### Docker Image
 
 Images are published only to GitHub Container Registry, tagged with the
-release (`v0.5.3`, `0.5.3`, `0.5`, `0`) and `latest`:
+release (`v0.5.4`, `0.5.4`, `0.5`, `0`) and `latest`:
 
 ```bash
 docker pull ghcr.io/anubiswatch/anubiswatch:latest
@@ -296,6 +296,7 @@ anubis judge
 anubis judge --all
 anubis judge "Example API"
 
+anubis souls list
 anubis souls export --format yaml --output souls.yaml
 anubis souls import --replace souls.yaml
 anubis souls add monitors.yaml

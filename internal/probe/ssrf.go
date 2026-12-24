@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -162,7 +163,7 @@ func (v *SSRFValidator) ValidateTarget(target string) error {
 	addrs, err := net.DefaultResolver.LookupHost(context.Background(), host)
 	if err != nil {
 		// If we can't resolve, we can't validate - block it
-		return fmt.Errorf("cannot resolve hostname %q: %w", host, err)
+		return fmt.Errorf("%w %q: %w", errUnresolved, host, err)
 	}
 
 	for _, addr := range addrs {
@@ -325,7 +326,7 @@ func (v *SSRFValidator) ValidateAddress(address string) error {
 	// Resolve hostname
 	addrs, err := net.DefaultResolver.LookupHost(context.Background(), host)
 	if err != nil {
-		return fmt.Errorf("cannot resolve hostname %q: %w", host, err)
+		return fmt.Errorf("%w %q: %w", errUnresolved, host, err)
 	}
 
 	for _, addr := range addrs {
@@ -458,7 +459,7 @@ func (v *SSRFValidator) WrapDialer(dial func(network, addr string) (net.Conn, er
 		// trigger a second, attacker-controlled DNS lookup.
 		addrs, err := net.DefaultResolver.LookupHost(context.Background(), host)
 		if err != nil {
-			return nil, fmt.Errorf("SSRF: cannot resolve hostname %q: %w", host, err)
+			return nil, fmt.Errorf("%w %q: %w", errUnresolved, host, err)
 		}
 		var pinned net.IP
 		for _, resolved := range addrs {
@@ -508,7 +509,7 @@ func (v *SSRFValidator) WrapDialerContext(dial func(ctx context.Context, network
 
 		addrs, err := net.DefaultResolver.LookupHost(ctx, host)
 		if err != nil {
-			return nil, fmt.Errorf("SSRF: cannot resolve hostname %q: %w", host, err)
+			return nil, fmt.Errorf("%w %q: %w", errUnresolved, host, err)
 		}
 		// Validate every resolved address and pin the dial to a validated IP.
 		// Dialing the literal IP (rather than re-passing the hostname, which
@@ -552,4 +553,16 @@ func SafeDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return DefaultValidator.Load().WrapDialerContext(dialer.DialContext)(ctx, network, addr)
 	}
+}
+
+// errUnresolved marks a target whose name could not be looked up. That is a
+// failed check, which may pass a moment later, not a configuration error.
+var errUnresolved = errors.New("cannot resolve hostname")
+
+// targetError reports why a checker refused field's target.
+func targetError(field string, err error) error {
+	if errors.Is(err, errUnresolved) {
+		return err
+	}
+	return configError(field, fmt.Sprintf("SSRF validation failed: %v", err))
 }

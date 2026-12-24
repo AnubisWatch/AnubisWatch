@@ -661,19 +661,30 @@ func (e *Engine) judgeSoul(ctx context.Context, runner *soulRunner) {
 	var judgment *core.Judgment
 	var err error
 	attempts := 0
-	if err = checker.Validate(soul); err != nil {
+	if err = checker.Validate(soul); err != nil && !errors.Is(err, errUnresolved) {
 		e.logger.Warn("soul failed validation", "soul", soul.Name, "err", err)
 	} else {
 		// Confirmation retries: a failed attempt is re-run up to
 		// soul.Retries times, retry_interval apart, while the retry still
 		// starts before the next scheduled check. Only the final outcome
-		// is recorded below.
+		// is recorded below. A name that does not resolve is such a failure
+		// too: a DNS hiccup used to mark the soul dead without a retry.
 		retries := soul.EffectiveRetries()
 		deadline := e.now().Add(runner.interval)
 		for {
+			if attempts > 0 {
+				if errors.Is(err, errUnresolved) {
+					err = checker.Validate(soul)
+				} else {
+					err = nil
+				}
+			}
 			attempts++
-			judgment, err = runAttempt(ctx, checker, soul)
-			if attempts > retries || !attemptFailed(judgment, err) || ctx.Err() != nil {
+			if err == nil {
+				judgment, err = runAttempt(ctx, checker, soul)
+			}
+			var invalid *core.ConfigError // stays wrong however often it is tried
+			if attempts > retries || !attemptFailed(judgment, err) || errors.As(err, &invalid) || ctx.Err() != nil {
 				break
 			}
 			wait := soul.EffectiveRetryInterval()

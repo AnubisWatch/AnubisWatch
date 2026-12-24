@@ -55,7 +55,7 @@ func (c *WebSocketChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target URL
 	if err := ValidateTarget(soul.Target); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 
 	// Security warning for disabled TLS verification
@@ -104,7 +104,7 @@ func (c *WebSocketChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Ju
 
 	// SSRF protection: validate target before connecting
 	if err := ValidateTarget(soul.Target); err != nil {
-		return failJudgment(soul, fmt.Errorf("SSRF validation failed: %v", err)), nil
+		return failJudgment(soul, targetError("target", err)), nil
 	}
 
 	// Wrap dial with SSRF DNS-rebinding protection (re-resolves hostname before each connection)
