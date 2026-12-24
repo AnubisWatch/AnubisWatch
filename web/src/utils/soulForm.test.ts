@@ -277,3 +277,15 @@ describe("tcp handshake", () => {
 	});
 });
 
+
+describe("website address", () => {
+	it.each([
+		["http", "example.com", "https://example.com"],
+		["http", " example.com:8080/x ", "https://example.com:8080/x"],
+		["http", "http://example.com", "http://example.com"],
+		["http", "", ""],
+		["tcp", "example.com:22", "example.com:22"],
+	] as const)("%s %j is sent as %j", (type, target, want) => {
+		expect(buildSoulPayload({ ...defaultSoulFormData, type, target }).target).toBe(want);
+	});
+});

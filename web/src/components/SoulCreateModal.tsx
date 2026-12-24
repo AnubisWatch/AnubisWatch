@@ -41,7 +41,7 @@ export function SoulCreateModal({
       aria-labelledby="soul-modal-title"
       onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}
     >
-      <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-auto">
+      <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
         <div className="p-6 border-b border-gray-700/50 flex items-center justify-between">
           <h2 id="soul-modal-title" className="text-xl font-bold text-white">Add New Monitor</h2>
           <button
@@ -53,7 +53,8 @@ export function SoulCreateModal({
           </button>
         </div>
 
-        <form onSubmit={onSubmit} className="p-6 space-y-5">
+        <form onSubmit={onSubmit} className="flex flex-col min-h-0">
+          <div className="p-6 space-y-5 overflow-y-auto">
           {/* Name */}
           <div>
             <label className="block text-sm font-medium text-gray-300 mb-2">Name</label>
@@ -166,8 +167,10 @@ export function SoulCreateModal({
             </div>
           )}
 
-          {/* Buttons */}
-          <div className="flex gap-3 pt-4">
+          </div>
+
+          {/* Buttons, always in view below the scrolling fields */}
+          <div className="flex gap-3 p-6 border-t border-gray-700/50">
             <button
               type="button"
               onClick={onClose}

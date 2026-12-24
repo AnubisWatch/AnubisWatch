@@ -1,7 +1,8 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { Sidebar } from '../components/Sidebar'
+import { WebSocketContext, type WebSocketMessage } from '../hooks/webSocketContext'
 
 // Mock useAuth hook
 vi.mock('../api/hooks', () => ({
@@ -192,5 +193,35 @@ describe('Sidebar', () => {
       fireEvent.click(screen.getByText('Monitors'))
       expect(onClose).toHaveBeenCalledTimes(1)
     })
+  })
+
+  // It said "All systems healthy" for up to a minute after a monitor failed.
+  it('follows a judgment that changes a status, and only those', async () => {
+    vi.useFakeTimers()
+    try {
+      const view = (lastMessage: WebSocketMessage | null) => (
+        <WebSocketContext.Provider value={{ connected: true, messages: [], send: vi.fn(), lastMessage, connect: vi.fn(), disconnect: vi.fn() }}>
+          <MemoryRouter><Sidebar /></MemoryRouter>
+        </WebSocketContext.Provider>
+      )
+      const judgment = (status: string): WebSocketMessage => ({ type: 'judgment', timestamp: '', payload: { soul_id: 'a', status } })
+      const { rerender } = render(view(null))
+      const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(2_100) })
+      rerender(view(judgment('alive')))
+      await settle()
+      expect(screen.getByText('All systems healthy')).toBeInTheDocument()
+      const before = mockGet.mock.calls.length
+
+      rerender(view(judgment('alive')))
+      await settle()
+      expect(mockGet).toHaveBeenCalledTimes(before)
+
+      mockGet.mockResolvedValue(souls({ healthy: 1, dead: 1 }))
+      rerender(view(judgment('dead')))
+      await settle()
+      expect(screen.getByText('1 monitor is down')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -297,7 +297,7 @@ func renderHistorySection(data *core.StatusPageData) string {
 	var b strings.Builder
 	b.WriteString(`<div class="incidents-section history-section"><h2>Incident History</h2><p class="history-window">Last 90 days</p>`)
 	if len(data.IncidentHistory) == 0 {
-		b.WriteString(`<p class="history-empty">No incidents reported in the last 90 days.</p>`)
+		b.WriteString(`<p class="history-empty">No incident reports were published in the last 90 days.</p>`)
 	}
 	for _, inc := range data.IncidentHistory {
 		b.WriteString(incidentHTML(inc, names))

@@ -1125,7 +1125,7 @@ func TestTLSChecker_Validate_SSRFBlocked(t *testing.T) {
 	if err == nil {
 		t.Error("Expected SSRF validation error for blocked IP")
 	}
-	if !strings.Contains(err.Error(), "SSRF") {
+	if !strings.Contains(err.Error(), "is blocked") {
 		t.Errorf("Expected SSRF error message, got: %v", err)
 	}
 }

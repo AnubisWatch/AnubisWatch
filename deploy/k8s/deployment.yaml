@@ -40,7 +40,7 @@ spec:
             capabilities:
               drop:
                 - ALL
-          image: ghcr.io/anubiswatch/anubiswatch:v0.5.4
+          image: ghcr.io/anubiswatch/anubiswatch:v0.5.5
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

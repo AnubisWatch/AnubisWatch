@@ -2118,3 +2118,29 @@ func TestHandler_showPasswordForm_EmptyTheme(t *testing.T) {
 		t.Error("Expected password protected message")
 	}
 }
+
+// Visitors saw the product's own terms, and "0.00 ms" for a failed service.
+func TestStatusPageSpeaksToVisitors(t *testing.T) {
+	data := &core.StatusPageData{Souls: []core.SoulStatusInfo{
+		{Name: "Shop", Status: "dead", ResponseTime: 3},
+		{Name: "Site", Status: "alive", ResponseTime: 53, UptimePercent: 100},
+		{Name: "New", Status: "unknown"},
+	}}
+	page := (&Handler{}).renderStatusPage(&core.StatusPage{Name: "P"}, data, core.StatusPageTheme{})
+	for _, want := range []string{"Down", "Operational", "No data yet", "<span>53 ms</span>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	// Every overall status has a colour for its dot.
+	for _, souls := range [][]core.SoulStatusInfo{{{Status: "alive"}}, {{Status: "degraded"}}, {{Status: "dead"}}} {
+		if rule := ".status-indicator.status-" + core.CalculateOverallStatus(souls).Status; !strings.Contains(page, rule) {
+			t.Errorf("no style for %s", rule)
+		}
+	}
+	for _, raw := range []string{"\t\t\t\tdead\n", "\t\t\t\talive\n", "0.00 ms", "<span>3 ms</span>", "<span>0 ms</span>"} {
+		if strings.Contains(page, raw) {
+			t.Errorf("page shows %q", raw)
+		}
+	}
+}

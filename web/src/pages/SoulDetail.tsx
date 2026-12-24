@@ -92,7 +92,8 @@ export function SoulDetail() {
       uptime24h: w24?.uptime_percent ?? null,
       uptime7d: uptime?.windows?.['7d']?.uptime_percent ?? null,
       uptime30d: w30?.uptime_percent ?? null,
-      avgResponse: Math.round(w24?.avg_latency_ms ?? 0),
+      // Only failed checks: there is no response to time.
+      avgResponse: w24 && w24.checks > w24.failures ? Math.round(w24.avg_latency_ms) : null,
       totalChecks: w30?.checks ?? 0,
       failures: w30?.failures ?? 0,
     }
@@ -337,8 +338,8 @@ export function SoulDetail() {
         />
         <StatCard
           label="Avg Response"
-          value={`${stats.avgResponse}ms`}
-          subValue={stats.avgResponse < 100 ? 'Fast' : stats.avgResponse < 500 ? 'Normal' : 'Slow'}
+          value={stats.avgResponse === null ? '—' : `${stats.avgResponse}ms`}
+          subValue={stats.avgResponse === null ? 'No successful checks' : stats.avgResponse < 100 ? 'Fast' : stats.avgResponse < 500 ? 'Normal' : 'Slow'}
           icon={Zap}
           gradient="from-amber-500/20 to-amber-600/10"
           iconColor="text-amber-400"

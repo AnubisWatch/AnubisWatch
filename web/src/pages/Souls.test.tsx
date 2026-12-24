@@ -250,7 +250,7 @@ describe("Souls page", () => {
 		const name = screen.getByPlaceholderText("e.g., Production API");
 		const target = screen.getByTestId("soul-target");
 		fireEvent.change(name, { target: { value: "x" } });
-		fireEvent.change(target, { target: { value: "not-a-url" } });
+		fireEvent.change(target, { target: { value: "ftp://example.com" } });
 		fireEvent.click(screen.getByRole("button", { name: /create monitor/i }));
 		expect(screen.getByText("Name must be at least 2 characters")).toBeInTheDocument();
 		expect(screen.getByText(/HTTP target must start/)).toBeInTheDocument();
