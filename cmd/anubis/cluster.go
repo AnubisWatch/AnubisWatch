@@ -166,6 +166,13 @@ func showCluster() {
 		}
 	}
 
+	if useAPI && !clusterData.IsClustered && clusterData.NodeID == "" {
+		fmt.Println("Standalone: this server is not part of a cluster.")
+		fmt.Println()
+		fmt.Println("Use 'anubis cluster init' to set one up (experimental).")
+		return
+	}
+
 	if useAPI {
 		// Display API data
 		fmt.Printf("%-16s %s\n", "Raft State:", clusterData.State)

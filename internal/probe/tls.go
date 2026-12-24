@@ -65,7 +65,7 @@ func (c *TLSChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target address
 	if err := ValidateAddress(target); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 
 	// A protocol floor the checker cannot parse resolves to 0, which makes the

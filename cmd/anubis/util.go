@@ -54,7 +54,10 @@ func openLocalStorageWithConfig(c *core.Config) (*storage.CobaltDB, error) {
 
 	store, err := storage.NewEngine(cfg, logger)
 	if errors.Is(err, storage.ErrDataDirLocked) {
-		return nil, fmt.Errorf("%w; the server is running, so use the API instead (run `anubis login` first) or stop the server", err)
+		if getAPIToken() == "" {
+			return nil, fmt.Errorf("the server is running; sign in first with `anubis login` (%w)", err)
+		}
+		return nil, fmt.Errorf("the server is running but could not be used at %s (%w)", getAPIURL(), err)
 	}
 	return store, err
 }

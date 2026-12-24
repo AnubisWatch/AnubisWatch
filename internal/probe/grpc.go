@@ -52,7 +52,7 @@ func (c *gRPCChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target address
 	if err := ValidateAddress(soul.Target); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 	if soul.GRPC != nil && !soul.GRPC.TLS && hasNonEmptyStringValue(soul.GRPC.Metadata) {
 		return configError("grpc.metadata", "metadata credentials require TLS")

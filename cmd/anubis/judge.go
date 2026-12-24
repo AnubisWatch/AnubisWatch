@@ -30,8 +30,9 @@ func fetchJudgeSouls(apiURL, token string) ([]judgeSoul, error) {
 			return nil, fmt.Errorf("connecting to API: %w", err)
 		}
 		if resp.StatusCode != http.StatusOK {
+			err := apiError(resp)
 			resp.Body.Close()
-			return nil, fmt.Errorf("API returned status %d", resp.StatusCode)
+			return nil, err
 		}
 		var raw json.RawMessage
 		err = json.NewDecoder(resp.Body).Decode(&raw)
@@ -109,8 +110,9 @@ func showJudgments() {
 
 	var souls []judgeSoul
 
+	var apiErr error
 	if token != "" {
-		souls, _ = fetchJudgeSouls(apiURL, token)
+		souls, apiErr = fetchJudgeSouls(apiURL, token)
 	}
 
 	// Fall back to direct storage access
@@ -119,9 +121,10 @@ func showJudgments() {
 		var err error
 		store, err = openLocalStorage()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: cannot connect to API or open storage: %v\n", err)
-			fmt.Println("\nMake sure AnubisWatch is running, or run from the data directory.")
-			os.Exit(1)
+			if apiErr != nil {
+				err = apiErr
+			}
+			exitError(err)
 		}
 		defer store.Close()
 

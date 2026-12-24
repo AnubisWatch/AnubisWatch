@@ -101,7 +101,7 @@ func (c *SMTPChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target address
 	if err := ValidateAddress(soul.Target); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 	if soul.SMTP != nil && hasAuthCredentials(soul.SMTP.Auth) && !soul.SMTP.StartTLS {
 		return configError("smtp.auth", "credentials require STARTTLS")
@@ -417,7 +417,7 @@ func (c *IMAPChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target address
 	if err := ValidateAddress(soul.Target); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 	if soul.IMAP != nil && hasAuthCredentials(soul.IMAP.Auth) && !soul.IMAP.TLS {
 		return configError("imap.auth", "credentials require TLS")

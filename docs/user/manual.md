@@ -110,8 +110,9 @@ anubis souls import souls.json
 # Export souls to JSON
 anubis export souls > backup.json
 
-# Quick-add from CLI
+# Quick-add from CLI (after `anubis login`)
 anubis watch https://example.com --name "Example Site"
+anubis watch db.example.com:5432 --name "Database"   # host:port is a TCP check
 ```
 
 ## Alerting

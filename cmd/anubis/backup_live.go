@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/backup"
+	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/storage"
 )
 
 // A running server holds the data directory, so `anubis backup create` asks it
@@ -98,6 +100,24 @@ func startControlSocket(dataDir string, store backup.BackupStorage, logger *slog
 			CreatedAt: created.CreatedAt, Metadata: created.Metadata,
 		})
 	})
+	mux.HandleFunc("GET /souls", func(w http.ResponseWriter, r *http.Request) {
+		db, ok := store.(*storage.CobaltDB)
+		if !ok {
+			http.Error(w, "not available", http.StatusNotImplemented)
+			return
+		}
+		souls := []*core.Soul{}
+		for _, id := range allWorkspaceIDs(r.Context(), db, logger, "export") {
+			list, err := db.ListSouls(r.Context(), id, 0, 0)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			souls = append(souls, list...)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(souls)
+	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -118,14 +138,47 @@ func backupOptions(compress, includeHistory bool) backup.Options {
 	return backup.Options{Compress: compress, IncludeJudgments: includeHistory, JudgmentDays: 7}
 }
 
-// requestLiveBackup has the server that holds dataDir write a backup.
-func requestLiveBackup(dataDir string, req liveBackupRequest) (*backup.Backup, string, error) {
-	client := &http.Client{
+// controlClient talks to the server that holds dataDir.
+func controlClient(dataDir string) *http.Client {
+	return &http.Client{
 		Timeout: liveBackupTimeout,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", controlSocketPath(dataDir))
 		}},
 	}
+}
+
+// requestLiveSouls reads every workspace's souls from the server that holds
+// dataDir. Unlike the REST API it includes their secrets, as an export needs.
+func requestLiveSouls(dataDir string) ([]*core.Soul, error) {
+	client := controlClient(dataDir)
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://anubis/souls", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("the server is running but did not take the request (run this as root or the server's user): %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errors.New("the running server is older than this command; restart it or stop it first")
+	}
+	if resp.StatusCode != http.StatusOK {
+		message, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("the server could not list its souls: %s", strings.TrimSpace(string(message)))
+	}
+	var souls []*core.Soul
+	if err := json.NewDecoder(resp.Body).Decode(&souls); err != nil {
+		return nil, fmt.Errorf("read the server's answer: %w", err)
+	}
+	return souls, nil
+}
+
+// requestLiveBackup has the server that holds dataDir write a backup.
+func requestLiveBackup(dataDir string, req liveBackupRequest) (*backup.Backup, string, error) {
+	client := controlClient(dataDir)
 	defer client.CloseIdleConnections()
 	body, err := json.Marshal(req)
 	if err != nil {

@@ -296,6 +296,7 @@ anubis judge
 anubis judge --all
 anubis judge "Example API"
 
+anubis souls list
 anubis souls export --format yaml --output souls.yaml
 anubis souls import --replace souls.yaml
 anubis souls add monitors.yaml

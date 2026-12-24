@@ -37,7 +37,7 @@ func (c *ICMPChecker) Validate(soul *core.Soul) error {
 	// SSRF protection - validate target host
 	// ICMP targets are hostnames or IPs, not URLs, so we check against blocked hosts/IPs
 	if err := ValidateAddress(soul.Target + ":0"); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 
 	return nil

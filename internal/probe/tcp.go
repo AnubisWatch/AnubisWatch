@@ -38,7 +38,7 @@ func (c *TCPChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target address
 	if err := ValidateAddress(soul.Target); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 
 	if cfg := soul.TCP; cfg != nil && cfg.Protocol != "" {
@@ -225,7 +225,7 @@ func (c *UDPChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target address
 	if err := ValidateAddress(soul.Target); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 
 	return nil

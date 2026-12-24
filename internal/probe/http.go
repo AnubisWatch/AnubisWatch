@@ -56,7 +56,7 @@ func (c *HTTPChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target URL
 	if err := ValidateTarget(soul.Target); err != nil {
-		return configError("target", fmt.Sprintf("SSRF validation failed: %v", err))
+		return targetError("target", err)
 	}
 
 	// Security warning for disabled TLS verification
