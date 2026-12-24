@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Editing an email or SMS channel in the dashboard, or switching it off and on,
+  stored a placeholder as its recipients and reset the SMTP port, so it stopped
+  delivering. A channel damaged this way needs its recipients and port entered
+  again; saving one with a placeholder left in it is now refused.
+- A monitor that fails again soon after its recovery notice alerts at once. The
+  second outage waited for the rule's cooldown (5 minutes by default), so the
+  last message said the service was up while it was down.
+- A failed channel test says why, such as a refused password or a closed port,
+  instead of "internal server error".
+- `anubis verdict test` accepts the channel name, as its help says.
+- Channels and rules are listed in a stable order.
+
+### Security
+
+- A stored SMTP password or ntfy token is no longer kept when the server
+  address of its channel changes; it has to be entered again.
+
+### Changed
+
+- Those who may edit channels see the settings that hold no secret, such as the
+  SMTP server and the recipients. Other members see no values, as before.
+- Email, Slack, Discord and Telegram messages say "Monitor" and "Up"/"Down"
+  instead of "Soul" and "alive"/"dead". Update mail filters that match the old
+  subject (`[dead] …` is now `[Down] …`).
+
 ## [0.5.5] - 2026-12-25
 
 ### Fixed

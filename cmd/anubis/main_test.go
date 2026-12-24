@@ -3070,8 +3070,12 @@ func TestVerdictHistory_ServerError(t *testing.T) {
 // TestVerdictTest_WithMockServer tests verdictTest with a mock server
 func TestVerdictTest_WithMockServer(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/channels/webhook/test" {
-			t.Errorf("Expected path /api/v1/channels/webhook/test, got %s", r.URL.Path)
+		if r.Method == "GET" { // resolves the name to an ID
+			fmt.Fprint(w, `{"data":[{"id":"c1","name":"webhook"}]}`)
+			return
+		}
+		if r.URL.Path != "/api/v1/channels/c1/test" {
+			t.Errorf("Expected path /api/v1/channels/c1/test, got %s", r.URL.Path)
 		}
 		if r.Method != "POST" {
 			t.Errorf("Expected POST method, got %s", r.Method)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -246,8 +247,12 @@ func TestVerdictCommand_UnknownSubcommandExits(t *testing.T) {
 
 func TestVerdictTest_APISuccess(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/channels/slack/test" {
-			t.Errorf("Expected /api/v1/channels/slack/test, got %s", r.URL.Path)
+		if r.Method == "GET" { // resolves the name to an ID
+			fmt.Fprint(w, `{"data":[{"id":"c1","name":"slack"}]}`)
+			return
+		}
+		if r.URL.Path != "/api/v1/channels/c1/test" {
+			t.Errorf("Expected /api/v1/channels/c1/test, got %s", r.URL.Path)
 		}
 		if r.Method != "POST" {
 			t.Errorf("Expected POST, got %s", r.Method)
@@ -661,7 +666,7 @@ func TestVerdictTest_APIError(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
 	output, _ := cmd.CombinedOutput()
 
-	if !strings.Contains(string(output), "Server returned status") {
+	if !strings.Contains(string(output), "server returned status") {
 		t.Errorf("Expected server error, got: %s", string(output))
 	}
 }

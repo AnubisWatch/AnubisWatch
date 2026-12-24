@@ -12,10 +12,12 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -162,11 +164,11 @@ func (d *SlackDispatcher) Send(ctx context.Context, event *core.AlertEvent, chan
 	// Build Slack message
 	color := d.getColor(event.Severity, event.Status)
 	emoji := d.getEmoji(event.Status)
-	title := fmt.Sprintf("%s %s: %s", emoji, event.Status, event.SoulName)
+	title := fmt.Sprintf("%s %s: %s", emoji, statusLabel(event.Status), event.SoulName)
 
 	fields := []slackField{
-		{Title: "Soul", Value: event.SoulName, Short: true},
-		{Title: "Status", Value: string(event.Status), Short: true},
+		{Title: "Monitor", Value: event.SoulName, Short: true},
+		{Title: "Status", Value: statusLabel(event.Status), Short: true},
 		{Title: "Time", Value: event.Timestamp.Format(time.RFC3339), Short: true},
 	}
 
@@ -188,7 +190,7 @@ func (d *SlackDispatcher) Send(ctx context.Context, event *core.AlertEvent, chan
 	}
 
 	payload := slackPayload{
-		Text:        fmt.Sprintf("Soul %s is %s", event.SoulName, event.Status),
+		Text:        fmt.Sprintf("%s: %s", event.SoulName, statusLabel(event.Status)),
 		Attachments: []slackAttachment{attachment},
 	}
 
@@ -300,11 +302,11 @@ func (d *DiscordDispatcher) Send(ctx context.Context, event *core.AlertEvent, ch
 
 	// Build Discord embed
 	color := d.getColor(event.Severity, event.Status)
-	title := fmt.Sprintf("%s is %s", event.SoulName, event.Status)
+	title := fmt.Sprintf("%s: %s", event.SoulName, statusLabel(event.Status))
 
 	fields := []discordField{
-		{Name: "Soul", Value: event.SoulName, Inline: true},
-		{Name: "Status", Value: string(event.Status), Inline: true},
+		{Name: "Monitor", Value: event.SoulName, Inline: true},
+		{Name: "Status", Value: statusLabel(event.Status), Inline: true},
 	}
 
 	for key, value := range event.Details {
@@ -327,7 +329,7 @@ func (d *DiscordDispatcher) Send(ctx context.Context, event *core.AlertEvent, ch
 	}
 
 	payload := discordPayload{
-		Content: fmt.Sprintf("Soul status changed: **%s**", event.Status),
+		Content: fmt.Sprintf("%s: **%s**", event.SoulName, statusLabel(event.Status)),
 		Embeds:  []discordEmbed{embed},
 	}
 
@@ -416,6 +418,22 @@ type discordFooter struct {
 	Text string `json:"text"`
 }
 
+// statusLabel names a status for the person who reads the alert.
+func statusLabel(status core.SoulStatus) string {
+	switch status {
+	case core.SoulAlive:
+		return "Up"
+	case core.SoulDead:
+		return "Down"
+	case core.SoulDegraded:
+		return "Degraded"
+	case core.SoulEmbalmed:
+		return "Maintenance"
+	default:
+		return "Unknown"
+	}
+}
+
 // EmailDispatcher sends alerts via SMTP
 type EmailDispatcher struct {
 	logger *slog.Logger
@@ -467,7 +485,7 @@ func (d *EmailDispatcher) Send(ctx context.Context, event *core.AlertEvent, chan
 		}
 	}
 
-	subject := fmt.Sprintf("[%s] %s - %s", event.Status, event.SoulName, event.Severity)
+	subject := fmt.Sprintf("[%s] %s - %s", statusLabel(event.Status), event.SoulName, event.Severity)
 	msg := buildEmailMessage(from, recipients, subject, d.buildEmailBody(event), time.Now())
 
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -550,15 +568,16 @@ func (d *EmailDispatcher) buildEmailBody(event *core.AlertEvent) string {
 <html>
 <head><title>AnubisWatch Alert</title></head>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-<h2 style="color: %s;">%s Alert</h2>
-<p><strong>Soul:</strong> %s</p>
+<h2 style="color: %s;">%s</h2>
+<p><strong>Monitor:</strong> %s</p>
 <p><strong>Status:</strong> %s</p>
 <p><strong>Time:</strong> %s</p>
 <p><strong>Message:</strong> %s</p>
 <h3>Details:</h3>
-<ul>`, statusColor, event.Status, html.EscapeString(event.SoulName), event.Status, event.Timestamp.Format(time.RFC3339), html.EscapeString(event.Message))
+<ul>`, statusColor, statusLabel(event.Status), html.EscapeString(event.SoulName), statusLabel(event.Status), event.Timestamp.UTC().Format("2006-01-02 15:04:05 UTC"), html.EscapeString(event.Message))
 
-	for key, value := range event.Details {
+	for _, key := range slices.Sorted(maps.Keys(event.Details)) {
+		value := event.Details[key]
 		b.WriteString("<li><strong>")
 		b.WriteString(html.EscapeString(key))
 		b.WriteString(":</strong> ")
@@ -883,11 +902,11 @@ func (d *TelegramDispatcher) Send(ctx context.Context, event *core.AlertEvent, c
 
 	// Build message
 	emoji := d.getEmoji(event.Status)
-	message := fmt.Sprintf("%s *%s Alert*\n\n*Soul:* %s\n*Status:* %s\n*Severity:* %s\n*Time:* %s\n\n*Message:*\n%s",
+	message := fmt.Sprintf("%s *%s*\n\n*Monitor:* %s\n*Status:* %s\n*Severity:* %s\n*Time:* %s\n\n*Message:*\n%s",
 		emoji,
-		event.Status,
+		statusLabel(event.Status),
 		escapeTelegramMarkdown(event.SoulName),
-		event.Status,
+		statusLabel(event.Status),
 		event.Severity,
 		event.Timestamp.Format(time.RFC3339),
 		escapeTelegramMarkdown(event.Message))

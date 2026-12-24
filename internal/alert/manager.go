@@ -1,10 +1,12 @@
 package alert
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -597,6 +599,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 						Severity: core.SeverityInfo, Timestamp: time.Now().UTC(),
 					}
 					m.enqueueRecovery(rule, event)
+					m.forgetFailures(rule.ID, soul)
 				}
 			}
 			continue
@@ -1061,6 +1064,27 @@ func (m *Manager) releaseDedupLocked(event *core.AlertEvent) {
 	if store, ok := m.storage.(DedupStateStore); ok {
 		if err := store.DeleteDedupState(defaultWorkspace(event.WorkspaceID), key); err != nil {
 			m.logger.Warn("Failed to share released dedup state", "key", key, "error", err)
+		}
+	}
+}
+
+// forgetFailures ends the cooldown of an outage whose recovery was announced.
+// Without it, a new outage inside the cooldown stayed silent and "up" was the
+// last thing anyone heard.
+func (m *Manager) forgetFailures(ruleID string, soul *core.Soul) {
+	m.dedupMu.Lock()
+	defer m.dedupMu.Unlock()
+	for _, status := range []core.SoulStatus{core.SoulDead, core.SoulDegraded, core.SoulUnknown} {
+		key := dedupKey(ruleID, soul.ID, status)
+		m.history.Mu.Lock()
+		_, exists := m.history.Entries[key]
+		delete(m.dedupClaims, key)
+		delete(m.history.Entries, key)
+		m.history.Mu.Unlock()
+		if store, ok := m.storage.(DedupStateStore); ok && exists {
+			if err := store.DeleteDedupState(defaultWorkspace(soul.WorkspaceID), key); err != nil {
+				m.logger.Warn("Failed to share released dedup state", "key", key, "error", err)
+			}
 		}
 	}
 }
@@ -1920,6 +1944,10 @@ func (m *Manager) ListChannelsByWorkspace(workspace string) []*core.AlertChannel
 			channels = append(channels, ch)
 		}
 	}
+	// Map order would shuffle the list, and its pages, on every request.
+	slices.SortFunc(channels, func(a, b *core.AlertChannel) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
 	return channels
 }
 
@@ -1946,6 +1974,9 @@ func (m *Manager) ListRulesByWorkspace(workspace string) []*core.AlertRule {
 			rules = append(rules, rule)
 		}
 	}
+	slices.SortFunc(rules, func(a, b *core.AlertRule) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
 	return rules
 }
 

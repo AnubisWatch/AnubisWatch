@@ -51,6 +51,22 @@ interface ChannelField {
   options?: string[]
 }
 
+const REDACTED = '[REDACTED]'
+const isRedacted = (value: unknown) => value === REDACTED || (Array.isArray(value) && value.includes(REDACTED))
+
+// The settings that tell two channels apart, as far as this user may see them.
+function channelSummary(config: Record<string, unknown>): string {
+  const show = (key: string) => (config[key] === undefined || isRedacted(config[key]) ? '' : [config[key]].flat().join(', '))
+  const to = show('to')
+  const host = show('smtp_host')
+  return [
+    to && `To ${to}`,
+    host && `via ${host}${show('smtp_port') && `:${show('smtp_port')}`}`,
+    show('chat_id') && `Chat ${show('chat_id')}`,
+    show('server'), show('provider'), show('region').toUpperCase(),
+  ].filter(Boolean).join(' ')
+}
+
 const generatedChannelFields: Partial<Record<ChannelType, ChannelField[]>> = {
   email: [
     { key: 'username', label: 'SMTP Username', placeholder: 'Optional' },
@@ -210,7 +226,8 @@ export function Alerts() {
     setEditingChannel(channel)
     setChannelName(channel.name)
     setChannelType(channel.type as ChannelType)
-    const config = channel.config || {}
+    // A redacted value is not shown; leaving its field empty keeps it.
+    const config = Object.fromEntries(Object.entries(channel.config || {}).filter(([, value]) => !isRedacted(value)))
     setChannelWebhookUrl(typeof config.url === 'string' ? config.url : '')
     setChannelEmail(Array.isArray(config.to) ? config.to.filter((value): value is string => typeof value === 'string').join(', ') : typeof config.to === 'string' ? config.to : typeof config.email === 'string' ? config.email : '')
     setChannelSlackUrl(typeof config.webhook_url === 'string' && channel.type === 'slack' ? config.webhook_url : '')
@@ -303,9 +320,11 @@ export function Alerts() {
   const handleTestChannel = async (id: string) => {
     setTestingChannel(id)
     setTestResult(null)
+    let delivered = false
     try {
       const result = await testChannel(id)
       const success = result.status === 'test sent' || result.status === 'sent' || result.status === 'success'
+      delivered = success
       setTestResult({
         id,
         success,
@@ -315,12 +334,17 @@ export function Alerts() {
       setTestResult({ id, success: false, message: err instanceof Error ? err.message : 'Test failed' })
     } finally {
       setTestingChannel(null)
-      later(() => setTestResult(null), 5000)
+      // A reason for a failure stays until the next test.
+      if (delivered) later(() => setTestResult(null), 5000)
     }
   }
 
   const handleToggleChannel = async (id: string, enabled: boolean) => {
-    await updateChannel(id, { enabled: !enabled })
+    try {
+      await updateChannel(id, { enabled: !enabled })
+    } catch (err) {
+      setTestResult({ id, success: false, message: describeApiError(err, 'Failed to change the channel') })
+    }
   }
 
   const handleToggleRule = async (id: string, enabled: boolean) => {
@@ -362,16 +386,16 @@ export function Alerts() {
     setSaving(true)
     try {
       const config: Record<string, unknown> = {}
-      if (channelType === 'webhook') config.url = channelWebhookUrl
+      if (channelType === 'webhook') config.url = channelWebhookUrl || REDACTED
       else if (channelType === 'email') {
         config.smtp_host = channelSmtpHost
         config.smtp_port = Number(channelSmtpPort) || 587
         config.from = channelSmtpFrom
         config.to = channelEmail.split(',').map(email => email.trim()).filter(Boolean)
       }
-      else if (channelType === 'slack') config.webhook_url = channelSlackUrl
-      else if (channelType === 'discord') config.webhook_url = channelDiscordUrl
-      else if (channelType === 'pagerduty') config.integration_key = channelPagerDutyKey
+      else if (channelType === 'slack') config.webhook_url = channelSlackUrl || REDACTED
+      else if (channelType === 'discord') config.webhook_url = channelDiscordUrl || REDACTED
+      else if (channelType === 'pagerduty') config.integration_key = channelPagerDutyKey || REDACTED
       for (const field of generatedChannelFields[channelType] ?? []) {
         const value = (channelExtra[field.key] ?? '').trim()
         if (value === '') continue
@@ -465,19 +489,22 @@ export function Alerts() {
     return matchesSearch && matchesSeverity
   })
 
+  const isStored = (key: string) => editingChannel?.type === channelType && isRedacted(editingChannel.config?.[key])
+  const storedHint = (key: string, placeholder?: string) => isStored(key) ? 'Saved. Leave empty to keep it.' : placeholder
+
   const channelValidationMessage = (() => {
     if (!channelName.trim()) return 'Channel name is required.'
-    if (channelType === 'webhook' && !channelWebhookUrl.trim()) return 'Webhook URL is required.'
-    if (channelType === 'slack' && !channelSlackUrl.trim()) return 'Slack webhook URL is required.'
-    if (channelType === 'discord' && !channelDiscordUrl.trim()) return 'Discord webhook URL is required.'
-    if (channelType === 'pagerduty' && !channelPagerDutyKey.trim()) return 'PagerDuty integration key is required.'
+    if (channelType === 'webhook' && !channelWebhookUrl.trim() && !isStored('url')) return 'Webhook URL is required.'
+    if (channelType === 'slack' && !channelSlackUrl.trim() && !isStored('webhook_url')) return 'Slack webhook URL is required.'
+    if (channelType === 'discord' && !channelDiscordUrl.trim() && !isStored('webhook_url')) return 'Discord webhook URL is required.'
+    if (channelType === 'pagerduty' && !channelPagerDutyKey.trim() && !isStored('integration_key')) return 'PagerDuty integration key is required.'
     if (channelType === 'email') {
       if (!channelSmtpHost.trim()) return 'SMTP host is required.'
       if (!channelSmtpFrom.trim()) return 'Sender email is required.'
       if (channelEmail.split(',').map(email => email.trim()).filter(Boolean).length === 0) return 'At least one recipient is required.'
     }
     for (const field of generatedChannelFields[channelType] ?? []) {
-      if (field.required && !(channelExtra[field.key] ?? '').trim()) return `${field.label} is required.`
+      if (field.required && !(channelExtra[field.key] ?? '').trim() && !isStored(field.key)) return `${field.label} is required.`
     }
     return ''
   })()
@@ -804,7 +831,7 @@ export function Alerts() {
                       <p className="font-semibold text-white">{channel.name}</p>
                       <p className="text-sm text-gray-500 uppercase tracking-wider mt-0.5">{config.label}</p>
                       <p className="text-xs text-gray-400 mt-1">
-                        {Object.entries(channel.config).map(([k, v]) => `${k}: ${v}`).join(', ')}
+                        {channelSummary(channel.config)}
                       </p>
                     </div>
                   </div>
@@ -1037,7 +1064,7 @@ export function Alerts() {
                     type="url"
                     value={channelWebhookUrl}
                     onChange={(e) => setChannelWebhookUrl(e.target.value)}
-                    placeholder="https://example.com/webhook"
+                    placeholder={storedHint('url', 'https://example.com/webhook')}
                     className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                   />
                 </div>
@@ -1050,7 +1077,7 @@ export function Alerts() {
                     type="url"
                     value={channelSlackUrl}
                     onChange={(e) => setChannelSlackUrl(e.target.value)}
-                    placeholder="https://hooks.slack.com/services/..."
+                    placeholder={storedHint('webhook_url', 'https://hooks.slack.com/services/...')}
                     className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                   />
                 </div>
@@ -1110,7 +1137,7 @@ export function Alerts() {
                     type="url"
                     value={channelDiscordUrl}
                     onChange={(e) => setChannelDiscordUrl(e.target.value)}
-                    placeholder="https://discord.com/api/webhooks/..."
+                    placeholder={storedHint('webhook_url', 'https://discord.com/api/webhooks/...')}
                     className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                   />
                 </div>
@@ -1123,7 +1150,7 @@ export function Alerts() {
                     type="password"
                     value={channelPagerDutyKey}
                     onChange={(e) => setChannelPagerDutyKey(e.target.value)}
-                    placeholder="PagerDuty Events API key"
+                    placeholder={storedHint('integration_key', 'PagerDuty Events API key')}
                     className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                   />
                 </div>
@@ -1151,7 +1178,7 @@ export function Alerts() {
                       autoComplete="off"
                       value={channelExtra[field.key] ?? ''}
                       onChange={(e) => setChannelExtra(current => ({ ...current, [field.key]: e.target.value }))}
-                      placeholder={field.placeholder}
+                      placeholder={storedHint(field.key, field.placeholder)}
                       className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                     />
                   )}
@@ -1176,6 +1203,9 @@ export function Alerts() {
             </div>
 
             <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-700/50">
+              {editingChannel && channelValidationMessage && (
+                <p className="mr-auto text-sm text-amber-400">{channelValidationMessage}</p>
+              )}
               <button onClick={() => { setShowChannelModal(false); resetChannelForm() }} className="px-5 py-2.5 text-gray-400 hover:text-white transition-colors">Cancel</button>
               <button
                 onClick={handleSaveChannel}

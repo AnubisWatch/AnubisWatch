@@ -30,7 +30,7 @@ func TestEmailBodyHTMLEscapesUntrustedFields(t *testing.T) {
 	body := d.buildEmailBody(event)
 
 	// Control: the benign template scaffolding must still be present.
-	for _, want := range []string{"<!DOCTYPE html>", "<strong>Soul:</strong>"} {
+	for _, want := range []string{"<!DOCTYPE html>", "<strong>Monitor:</strong>"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("control failed: body missing %q", want)
 		}

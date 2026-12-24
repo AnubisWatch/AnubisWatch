@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -245,6 +246,28 @@ func verdictCommand() {
 	}
 }
 
+// channelIDByName returns the ID of the channel with this name. Anything that
+// is no name is returned as it is: it may be an ID.
+func channelIDByName(apiURL, token, name string) string {
+	resp, err := httpGet(apiURL+"/api/v1/channels?limit=100", token)
+	if err != nil {
+		return name
+	}
+	defer resp.Body.Close()
+	var list struct {
+		Data []struct{ ID, Name string } `json:"data"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&list) != nil {
+		return name
+	}
+	for _, channel := range list.Data {
+		if channel.Name == name {
+			return channel.ID
+		}
+	}
+	return name
+}
+
 // verdictTest sends a test notification to a channel
 func verdictTest() {
 	if len(os.Args) < 4 {
@@ -270,7 +293,7 @@ func verdictTest() {
 	// Make API request to send test notification
 	reqBody := fmt.Sprintf(`{"message": "Test notification from AnubisWatch CLI", "channel": "%s"}`, channelName)
 
-	resp, err := httpPost(apiURL+"/api/v1/channels/"+channelName+"/test", "application/json", []byte(reqBody), token)
+	resp, err := httpPost(apiURL+"/api/v1/channels/"+url.PathEscape(channelIDByName(apiURL, token, channelName))+"/test", "application/json", []byte(reqBody), token)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -280,7 +303,13 @@ func verdictTest() {
 	if resp.StatusCode == http.StatusOK {
 		fmt.Println("✓ Test notification sent successfully")
 	} else {
-		fmt.Fprintf(os.Stderr, "Error: Server returned status %d\n", resp.StatusCode)
+		var answer struct {
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer) != nil || answer.Error == "" {
+			answer.Error = fmt.Sprintf("server returned status %d", resp.StatusCode)
+		}
+		fmt.Fprintf(os.Stderr, "Error: %s\n", answer.Error)
 		os.Exit(1)
 	}
 }

@@ -525,6 +525,32 @@ func redactChannelConfig(config map[string]interface{}) (map[string]any, bool) {
 	return redactedMap, hasSecret
 }
 
+// visibleChannelFields are the settings an editor needs to see and that hold no
+// credential. An ntfy topic is not among them: whoever knows it can read it.
+var visibleChannelFields = []string{
+	"smtp_host", "smtp_port", "tls", "from", "to", "username", "chat_id", "region", "provider", "server",
+}
+
+// channelDTO shows the settings without a credential to those who may change
+// the channel. Everyone else gets every value redacted.
+func channelDTO(ctx *Context, ch *core.AlertChannel) *redactedChannelDTO {
+	dto := redactedChannelDTOFromCore(ch)
+	if dto == nil || ctx.User == nil || !core.MemberRole(ctx.User.Role).Can("channels:*") {
+		return dto
+	}
+	for _, key := range visibleChannelFields {
+		value, ok := ch.Config[key]
+		if !ok {
+			continue
+		}
+		if server, isString := value.(string); isString && key == "server" {
+			value, _ = redactTarget(server)
+		}
+		dto.Config[key] = value
+	}
+	return dto
+}
+
 func redactedChannelDTOFromCore(ch *core.AlertChannel) *redactedChannelDTO {
 	if ch == nil {
 		return nil
@@ -589,13 +615,13 @@ func mergeSecretAnyMap(existing map[string]interface{}, incoming map[string]inte
 		current, ok := existing[key]
 		switch typed := value.(type) {
 		case string:
-			if ok {
-				if currentString, ok := current.(string); ok {
-					merged[key] = preserveSecretString(currentString, typed)
-					continue
-				}
+			// The stored value may be a number: a redacted SMTP port.
+			if ok && isRedactedSecretString(typed) {
+				continue
 			}
 			merged[key] = typed
+		case []any:
+			merged[key] = mergeSecretList(current, typed)
 		case map[string]interface{}:
 			currentMap, _ := current.(map[string]interface{})
 			merged[key] = mergeSecretAnyMap(currentMap, typed)
@@ -607,6 +633,49 @@ func mergeSecretAnyMap(existing map[string]interface{}, incoming map[string]inte
 		}
 	}
 	return merged
+}
+
+// mergeSecretList puts the stored entry back for each redacted one. An entry
+// without a stored counterpart stays a marker, which redactedConfigKey finds.
+func mergeSecretList(existing any, incoming []any) []any {
+	var stored []any
+	switch typed := existing.(type) {
+	case []any:
+		stored = typed
+	case []string:
+		for _, item := range typed {
+			stored = append(stored, item)
+		}
+	}
+	merged := slices.Clone(incoming)
+	for i, item := range merged {
+		if item == redactedSecretValue && i < len(stored) {
+			merged[i] = stored[i]
+		}
+	}
+	return merged
+}
+
+// redactedConfigKey names a config field that would store the redaction marker
+// as its value, or returns "". Such a channel could never deliver.
+func redactedConfigKey(config map[string]any) string {
+	for _, key := range slices.Sorted(maps.Keys(config)) {
+		switch typed := config[key].(type) {
+		case string:
+			if typed == redactedSecretValue {
+				return key
+			}
+		case []any:
+			if slices.Contains(typed, any(redactedSecretValue)) {
+				return key
+			}
+		case map[string]any:
+			if redactedConfigKey(typed) != "" {
+				return key
+			}
+		}
+	}
+	return ""
 }
 
 func mergeSoulSecrets(existing, incoming *core.Soul) {
@@ -677,7 +746,7 @@ func mergeChannelSecrets(existing, incoming *core.AlertChannel) error {
 // A redacted placeholder in the incoming config means "preserve the existing
 // value", so it is never considered a destination change.
 func channelDestinationChanged(existing, incoming map[string]any) bool {
-	for _, key := range []string{"url", "webhook_url"} {
+	for _, key := range []string{"url", "webhook_url", "smtp_host", "server"} {
 		old, oldOk := existing[key].(string)
 		newVal, newOk := incoming[key].(string)
 		if oldOk && newOk && old != newVal && !isRedactedSecretString(newVal) {

@@ -31,6 +31,8 @@ var grpcChannelDestinationFieldNames = map[string]struct{}{
 	"endpoint":    {},
 	"address":     {},
 	"host":        {},
+	"smtp_host":   {},
+	"server":      {},
 }
 
 func isGRPCSecretField(name string) bool {

@@ -21,7 +21,14 @@ func TestAutoResolveQueuesOneRecoveryPerIncident(t *testing.T) {
 	soul := &core.Soul{ID: "s", Name: "api", WorkspaceID: "default"}
 	for cycle := 0; cycle < 2; cycle++ {
 		m.ProcessJudgment(soul, core.SoulAlive, &core.Judgment{Status: core.SoulDead, Message: "down"})
-		drainQueue(m)
+		// The second outage falls inside the cooldown of the first.
+		if down := drainQueue(m); len(down) != 1 || down[0].Status != core.SoulDead {
+			t.Fatalf("cycle %d: expected one down event, got %+v", cycle, down)
+		}
+		m.ProcessJudgment(soul, core.SoulDead, &core.Judgment{Status: core.SoulDead, Message: "still down"})
+		if events := drainQueue(m); len(events) != 0 {
+			t.Fatalf("cycle %d: repeated inside the cooldown: %+v", cycle, events)
+		}
 		m.ProcessJudgment(soul, core.SoulDead, &core.Judgment{Status: core.SoulAlive, Message: "healthy"})
 		events := drainQueue(m)
 		if len(events) != 1 || events[0].Status != core.SoulAlive || events[0].RuleID != rule.ID || events[0].Severity != core.SeverityInfo {
