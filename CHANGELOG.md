@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-25
+
+### Fixed
+
+- The status page's light theme can be read: descriptions, response times,
+  uptime figures and the borders of the cards were white on white.
+- The uptime chart of a status page draws one bar per day. It drew one per day
+  and service, and grew wider than the page from the third service on.
+- The address suggested for a new status page follows the whole name. It
+  stopped at the first letter that was typed: "Acme" became `/status/a`.
+- A status page that cannot be saved says why, for example that its address is
+  taken. Nothing happened before.
+- A wrong status page password is reported to the visitor.
+- `/status/<address>/feed.xml` returns the documented RSS feed instead of the
+  page, and the page links it.
+- The Maintenance page shows a recurring window as active during every
+  occurrence, not only the first, and a one-time window that is over as ended.
+- Failing to switch or delete a maintenance window shows an error.
+- A service under maintenance is no longer called "Degraded" on the Status
+  Pages screen.
+
+### Changed
+
+- A status page says "Partial Outage" unless every service is down, and
+  "Maintenance in Progress" instead of "All Systems Operational" during
+  maintenance. The `status` values in its JSON are unchanged.
+- Services on a status page line up in columns and fit on a phone.
+- A visitor who is not signed in gets a page with a sign-in link on private
+  status pages.
+
+### Added
+
+- Status pages can be taken offline in the dashboard, and their cards show
+  whether they are private or password protected.
+- Maintenance windows list the services they cover, and a new one starts with
+  the next full hour filled in. The API returns `active` with each window.
+
 ## [0.5.7] - 2026-12-25
 
 ### Fixed

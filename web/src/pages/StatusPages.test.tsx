@@ -102,7 +102,7 @@ describe("StatusPages", () => {
 		expect(within(dialog).getByLabelText("Name")).toHaveValue(
 			"Production Status",
 		);
-		expect(within(dialog).getByLabelText("Slug")).toHaveValue("production");
+		expect(within(dialog).getByLabelText("Address")).toHaveValue("production");
 		expect(within(dialog).getByText("Light")).toHaveClass("border-amber-500");
 
 		fireEvent.change(within(dialog).getByLabelText("Name"), {
@@ -170,7 +170,7 @@ describe("StatusPages", () => {
 		fireEvent.change(within(dialog).getByLabelText("Name"), {
 			target: { value: "Public Status" },
 		});
-		fireEvent.change(within(dialog).getByLabelText("Slug"), {
+		fireEvent.change(within(dialog).getByLabelText("Address"), {
 			target: { value: "public" },
 		});
 		fireEvent.click(within(dialog).getByRole("button", { name: "Dark" }));
@@ -236,10 +236,10 @@ describe("StatusPages", () => {
 		expect(screen.getByText("No status pages yet")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Create Your First Page" }));
 		const dialog = screen.getByRole("dialog");
-		expect(within(dialog).getByText("No souls configured. Add services first.")).toBeInTheDocument();
+		expect(within(dialog).getByText("No monitors yet. Add one first.")).toBeInTheDocument();
 		expect(within(dialog).getByRole("button", { name: "Create Status Page" })).toBeDisabled();
 		fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "API Status" } });
-		expect(within(dialog).getByLabelText("Slug")).toHaveValue("api-status");
+		expect(within(dialog).getByLabelText("Address")).toHaveValue("api-status");
 		fireEvent.keyDown(dialog, { key: "Escape" });
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 	});
@@ -312,7 +312,7 @@ describe("StatusPages", () => {
 		render(<StatusPages />);
 		fireEvent.click(screen.getByLabelText(/edit status page production status/i));
 		const dialog = screen.getByRole("dialog");
-		fireEvent.change(within(dialog).getByLabelText("Slug"), { target: { value: "UP DATE!" } });
+		fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: "UP DATE!" } });
 		fireEvent.change(within(dialog).getByLabelText("Description"), { target: { value: "Changed" } });
 		fireEvent.click(within(dialog).getByRole("button", { name: "Light" }));
 		fireEvent.click(within(dialog).getByRole("button", { name: "Save Status Page" }));

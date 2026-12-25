@@ -7001,6 +7001,8 @@ export interface components {
             /** @enum {string} */
             recurring?: "" | "none" | "daily" | "weekly" | "monthly";
             enabled: boolean;
+            /** @description Whether the window is in force right now, computed on read. For a recurring window start_time and end_time are those of its first occurrence, so they alone do not tell. */
+            readonly active: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */

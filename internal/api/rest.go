@@ -3129,7 +3129,7 @@ func (s *RESTServer) handleCreateStatusPage(ctx *Context) error {
 		return s.internalError(ctx, err, "internal server error")
 	}
 	if statusPageSlugInUse(pages, page.Slug, "", page.Enabled) {
-		return ctx.Error(http.StatusConflict, "status page slug already in use")
+		return ctx.Error(http.StatusConflict, "another status page already uses this address (slug already in use)")
 	}
 
 	page.ID = core.GenerateID()
@@ -3221,7 +3221,7 @@ func (s *RESTServer) handleUpdateStatusPage(ctx *Context) error {
 		return s.internalError(ctx, err, "internal server error")
 	}
 	if statusPageSlugInUse(pages, page.Slug, id, page.Enabled) {
-		return ctx.Error(http.StatusConflict, "status page slug already in use")
+		return ctx.Error(http.StatusConflict, "another status page already uses this address (slug already in use)")
 	}
 
 	page.ID = id
@@ -4326,16 +4326,28 @@ func (c *Context) bindCreate(v interface{}) (enabledSet bool, err error) {
 
 // Maintenance Window handlers
 
+// maintenanceWindowResponse adds whether the window is in force right now. Only
+// the server can say so for a recurring window, whose stored dates are those of
+// its first occurrence.
+type maintenanceWindowResponse struct {
+	core.MaintenanceWindow
+	Active bool `json:"active"`
+}
+
+func newMaintenanceWindowResponse(w *core.MaintenanceWindow) maintenanceWindowResponse {
+	return maintenanceWindowResponse{MaintenanceWindow: *w, Active: w.IsActive(time.Now())}
+}
+
 func (s *RESTServer) handleListMaintenanceWindows(ctx *Context) error {
 	windows, err := s.store.ListMaintenanceWindows()
 	if err != nil {
 		return s.internalError(ctx, err, "internal server error")
 	}
 	workspace := contextWorkspace(ctx)
-	filtered := make([]*core.MaintenanceWindow, 0, len(windows))
+	filtered := make([]maintenanceWindowResponse, 0, len(windows))
 	for _, window := range windows {
 		if sameWorkspace(window.WorkspaceID, workspace) {
-			filtered = append(filtered, window)
+			filtered = append(filtered, newMaintenanceWindowResponse(window))
 		}
 	}
 	return ctx.JSON(http.StatusOK, filtered)
@@ -4361,7 +4373,7 @@ func (s *RESTServer) handleCreateMaintenanceWindow(ctx *Context) error {
 	if err := s.store.SaveMaintenanceWindow(&w); err != nil {
 		return s.internalError(ctx, err, "internal server error")
 	}
-	return ctx.JSON(http.StatusCreated, w)
+	return ctx.JSON(http.StatusCreated, newMaintenanceWindowResponse(&w))
 }
 
 func (s *RESTServer) handleGetMaintenanceWindow(ctx *Context) error {
@@ -4373,7 +4385,7 @@ func (s *RESTServer) handleGetMaintenanceWindow(ctx *Context) error {
 	if !sameWorkspace(w.WorkspaceID, contextWorkspace(ctx)) {
 		return ctx.Error(http.StatusForbidden, "access denied")
 	}
-	return ctx.JSON(http.StatusOK, w)
+	return ctx.JSON(http.StatusOK, newMaintenanceWindowResponse(w))
 }
 
 func (s *RESTServer) handleUpdateMaintenanceWindow(ctx *Context) error {
@@ -4405,7 +4417,7 @@ func (s *RESTServer) handleUpdateMaintenanceWindow(ctx *Context) error {
 	if err := s.store.SaveMaintenanceWindow(&updated); err != nil {
 		return s.internalError(ctx, err, "internal server error")
 	}
-	return ctx.JSON(http.StatusOK, updated)
+	return ctx.JSON(http.StatusOK, newMaintenanceWindowResponse(&updated))
 }
 
 func normalizeMaintenanceWindowForSave(w *core.MaintenanceWindow) error {

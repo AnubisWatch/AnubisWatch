@@ -36,7 +36,7 @@ async function setup() {
 function openCreate() {
   fireEvent.click(screen.getByRole('button', { name: 'Create Page' }))
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Locked page' } })
-  fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'locked-page' } })
+  fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'locked-page' } })
 }
 
 function selectProtected() {
