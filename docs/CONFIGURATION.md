@@ -362,8 +362,9 @@ The root `mail` block configures one SMTP relay used by the server itself:
   status page. Double opt-in: the confirmation link is single use and expires
   after 48 hours; nothing else is sent until it is confirmed. Confirmed
   subscribers are emailed when an alert incident for one of the page's souls
-  opens, is acknowledged or resolves, and when an operator posts, updates or
-  resolves an incident on the page. Every email carries an unsubscribe link and
+  opens, is acknowledged or resolves (so the soul needs an alert rule), when an
+  operator posts, updates or resolves an incident on the page, and when
+  maintenance is announced on it. Every email carries an unsubscribe link and
   `List-Unsubscribe` / `List-Unsubscribe-Post` (RFC 8058 one-click) headers.
   The subscribe endpoint is rate limited (10 requests per 10 minutes per client
   IP, 3 confirmation emails per address per day) and answers identically

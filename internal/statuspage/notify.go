@@ -132,7 +132,7 @@ func (h *Handler) NotifyStatusPageChange(previous, current *core.StatusPage) {
 		if n := len(inc.Updates); n > 0 && inc.Updates[n-1].Message != "" {
 			latest = inc.Updates[n-1].Message
 		}
-		status := string(inc.Status)
+		status := statusLabel(string(inc.Status))
 		switch {
 		case !existed:
 			if inc.Status == core.StatusResolved {

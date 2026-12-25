@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -163,15 +165,36 @@ func waitForHTTP(t *testing.T, baseURL string) {
 	t.Fatalf("the server never became reachable at %s", baseURL)
 }
 
+// Ports for test servers come from below the ephemeral ranges of Linux
+// (32768+), macOS and Windows (49152+). A port the kernel picked could go to an
+// outgoing connection, such as one between cluster nodes, before the server
+// under test listened on it. The start is random so that test processes running
+// side by side rarely try the same ports.
+const (
+	firstTestPort = 20000
+	testPortCount = 12000
+)
+
+var nextTestPort atomic.Int64
+
+func init() { nextTestPort.Store(rand.Int64N(testPortCount)) }
+
+// freeLoopbackPort returns a loopback port nothing listens on. It returns
+// each port once.
 func freeLoopbackPort(t *testing.T) int {
 	t.Helper()
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("could not reserve a port: %v", err)
+	for range 200 {
+		port := firstTestPort + int(nextTestPort.Add(1)%testPortCount)
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			continue // in use
+		}
+		_ = l.Close()
+		return port
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("could not find a free port")
+	return 0
 }
 
 func writeServerConfig(t *testing.T, dataDir string, port int, email, password string) string {

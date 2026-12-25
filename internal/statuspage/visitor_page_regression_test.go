@@ -133,3 +133,14 @@ func TestStatusPageFeedIsServed(t *testing.T) {
 		t.Errorf("feed of a private page: code %d", rec.Code)
 	}
 }
+
+// Subscribing left the visitor on a page without a way back.
+func TestSubscribeReplyLinksBack(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/status/subscribe", nil)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	subscribeReply(rec, req, http.StatusAccepted, "ok", &core.StatusPage{Slug: "acme"})
+	if !strings.Contains(rec.Body.String(), `href="/status/acme"`) {
+		t.Errorf("no link back: %s", rec.Body.String())
+	}
+}

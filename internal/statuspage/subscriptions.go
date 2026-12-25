@@ -260,10 +260,11 @@ func wantsHTML(r *http.Request) bool {
 
 // subscribeReply answers JSON clients with a JSON object and form posts with
 // a small HTML page.
-func subscribeReply(w http.ResponseWriter, r *http.Request, status int, message string) {
+// page, when known, gets a link back on the HTML page.
+func subscribeReply(w http.ResponseWriter, r *http.Request, status int, message string, page *core.StatusPage) {
 	w.Header().Set("Cache-Control", "no-store")
 	if wantsHTML(r) || r.Method == http.MethodGet {
-		writeNoticePage(w, status, "Status updates", message, "")
+		writeNoticePage(w, status, "Status updates", message, backLink(page))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -277,6 +278,14 @@ func subscribeReply(w http.ResponseWriter, r *http.Request, status int, message 
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+// backLink is a link to page for a notice page, or "" without one.
+func backLink(page *core.StatusPage) string {
+	if page == nil {
+		return ""
+	}
+	return `<p><a href="` + html.EscapeString("/status/"+url.PathEscape(page.Slug)) + `">Back to the status page</a></p>`
+}
+
 // writeNoticePage renders a minimal standalone page. form, when set, is
 // trusted HTML built by this package.
 func writeNoticePage(w http.ResponseWriter, status int, title, message, form string) {
@@ -285,12 +294,12 @@ func writeNoticePage(w http.ResponseWriter, status int, title, message, form str
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
 	// #nosec G705 -- title and message are escaped here; form is built only by
-	// hiddenForm, which escapes every value it interpolates.
+	// hiddenForm and backLink, which escape every value they interpolate.
 	_, _ = fmt.Fprintf(w, `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>%s</title>
 <style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:1rem}
-main{max-width:28rem;text-align:center}h1{color:#fbbf24;font-size:1.5rem}button{margin-top:1rem;padding:.75rem 1.5rem;border:0;border-radius:.5rem;background:#fbbf24;color:#0f172a;font-weight:600;cursor:pointer}</style>
+main{max-width:28rem;text-align:center}h1{color:#fbbf24;font-size:1.5rem}a{color:#fbbf24}button{margin-top:1rem;padding:.75rem 1.5rem;border:0;border-radius:.5rem;background:#fbbf24;color:#0f172a;font-weight:600;cursor:pointer}</style>
 </head><body><main><h1>%s</h1><p>%s</p>%s</main></body></html>`,
 		html.EscapeString(title), html.EscapeString(title), html.EscapeString(message), form)
 }
@@ -310,12 +319,12 @@ func (h *Handler) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	s := h.subs
 	if s == nil {
-		subscribeReply(w, r, http.StatusServiceUnavailable, "subscriptions unavailable: this server has no outgoing mail configured")
+		subscribeReply(w, r, http.StatusServiceUnavailable, "subscriptions unavailable: this server has no outgoing mail configured", nil)
 		return
 	}
 	if !s.ipLimiter.allow(s.clientIP(r), s.now()) {
 		w.Header().Set("Retry-After", "600")
-		subscribeReply(w, r, http.StatusTooManyRequests, "too many subscription requests; try again later")
+		subscribeReply(w, r, http.StatusTooManyRequests, "too many subscription requests; try again later", nil)
 		return
 	}
 
@@ -330,7 +339,7 @@ func (h *Handler) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxSubscribeBodyBytes)
 	if wantsHTML(r) {
 		if err := r.ParseForm(); err != nil {
-			subscribeReply(w, r, http.StatusBadRequest, "invalid request")
+			subscribeReply(w, r, http.StatusBadRequest, "invalid request", nil)
 			return
 		}
 		req.PageID = r.PostForm.Get("page_id")
@@ -338,30 +347,30 @@ func (h *Handler) SubscribeHandler(w http.ResponseWriter, r *http.Request) {
 		req.Email = r.PostForm.Get("email")
 		req.Type = r.PostForm.Get("type")
 	} else if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		subscribeReply(w, r, http.StatusBadRequest, "invalid request")
+		subscribeReply(w, r, http.StatusBadRequest, "invalid request", nil)
 		return
 	}
 	if req.Type != "" && req.Type != "email" {
-		subscribeReply(w, r, http.StatusBadRequest, "only email subscriptions are supported")
+		subscribeReply(w, r, http.StatusBadRequest, "only email subscriptions are supported", nil)
 		return
 	}
 	if req.PageID == "" && req.Slug == "" {
-		subscribeReply(w, r, http.StatusBadRequest, "page_id is required")
+		subscribeReply(w, r, http.StatusBadRequest, "page_id is required", nil)
 		return
 	}
 	email := normalizeEmail(req.Email)
 	if email == "" {
-		subscribeReply(w, r, http.StatusBadRequest, "a valid email address is required")
+		subscribeReply(w, r, http.StatusBadRequest, "a valid email address is required", nil)
 		return
 	}
 	page := h.lookupSubscribablePage(req.PageID, req.Slug)
 	if page == nil || !h.pageAccessAllowed(r, page) {
-		subscribeReply(w, r, http.StatusNotFound, "status page not found")
+		subscribeReply(w, r, http.StatusNotFound, "status page not found", nil)
 		return
 	}
 
 	status, msg := s.subscribe(page, email)
-	subscribeReply(w, r, status, msg)
+	subscribeReply(w, r, status, msg, page)
 }
 
 func (h *Handler) lookupSubscribablePage(pageID, slug string) *core.StatusPage {
@@ -585,7 +594,7 @@ func (h *Handler) ConfirmSubscriptionHandler(w http.ResponseWriter, r *http.Requ
 		writeNoticePage(w, http.StatusInternalServerError, "Something went wrong", "The subscription could not be confirmed. Try again later.", "")
 		return
 	}
-	writeNoticePage(w, http.StatusOK, "Subscription confirmed", "You will now receive status updates by email. Every email has an unsubscribe link.", "")
+	writeNoticePage(w, http.StatusOK, "Subscription confirmed", "You will now receive status updates by email. Every email has an unsubscribe link.", backLink(h.lookupSubscribablePage(sub.PageID, "")))
 }
 
 // UnsubscribeHandler serves /status/subscriptions/unsubscribe. POST removes
@@ -623,7 +632,7 @@ func (h *Handler) UnsubscribeHandler(w http.ResponseWriter, r *http.Request) {
 		writeNoticePage(w, http.StatusInternalServerError, "Something went wrong", "The subscription could not be removed. Try again later.", "")
 		return
 	}
-	writeNoticePage(w, http.StatusOK, "Unsubscribed", "This address no longer receives status updates.", "")
+	writeNoticePage(w, http.StatusOK, "Unsubscribed", "This address no longer receives status updates.", backLink(h.lookupSubscribablePage(sub.PageID, "")))
 }
 
 // subscribeFormHTML is the form a page shows when subscriptions are available.
@@ -631,7 +640,7 @@ func subscribeFormHTML(page *core.StatusPage) string {
 	return `
 	<div class="subscribe-section" style="margin:2rem 0;padding:1.5rem;border:1px solid var(--border);border-radius:1rem;background:var(--card-bg);text-align:center">
 		<h2 style="color:var(--primary);margin-bottom:.5rem">Get updates by email</h2>
-		<p style="opacity:.7;margin-bottom:1rem">We will email you when an incident starts, changes or is resolved.</p>
+		<p style="opacity:.7;margin-bottom:1rem">We will email you about incidents and planned maintenance.</p>
 		<form method="POST" action="` + subscribePath + `" style="display:flex;gap:.5rem;flex-wrap:wrap;justify-content:center">
 			<input type="hidden" name="page_id" value="` + html.EscapeString(page.ID) + `">
 			<label for="subscribe-email" style="position:absolute;left:-9999px">Email address</label>
