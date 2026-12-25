@@ -176,6 +176,7 @@ type UptimeDay struct {
 func CalculateOverallStatus(souls []SoulStatusInfo) OverallStatus {
 	dead := 0
 	degraded := 0
+	maintenance := 0
 
 	for _, soul := range souls {
 		switch soul.Status {
@@ -183,9 +184,19 @@ func CalculateOverallStatus(souls []SoulStatusInfo) OverallStatus {
 			dead++
 		case "degraded":
 			degraded++
+		case string(SoulEmbalmed):
+			maintenance++
 		}
-		if dead > 0 {
-			break
+	}
+
+	// The status value stays "major_outage" for API clients; only the words
+	// tell visitors whether everything or a part is affected.
+	if dead > 0 && dead < len(souls) {
+		return OverallStatus{
+			Status:      "major_outage",
+			Title:       "Partial Outage",
+			Description: "Some systems are down",
+			UpdatedAt:   time.Now().UTC(),
 		}
 	}
 
@@ -193,7 +204,7 @@ func CalculateOverallStatus(souls []SoulStatusInfo) OverallStatus {
 		return OverallStatus{
 			Status:      "major_outage",
 			Title:       "Major Outage",
-			Description: "Some systems are experiencing issues",
+			Description: "All systems are down",
 			UpdatedAt:   time.Now().UTC(),
 		}
 	}
@@ -203,6 +214,15 @@ func CalculateOverallStatus(souls []SoulStatusInfo) OverallStatus {
 			Status:      "degraded",
 			Title:       "Degraded Performance",
 			Description: "Some systems are running slower than usual",
+			UpdatedAt:   time.Now().UTC(),
+		}
+	}
+
+	if maintenance > 0 {
+		return OverallStatus{
+			Status:      "operational",
+			Title:       "Maintenance in Progress",
+			Description: "Some systems are under planned maintenance",
 			UpdatedAt:   time.Now().UTC(),
 		}
 	}

@@ -31,6 +31,30 @@ function toLocalDateTime(value: string) {
     .toISOString().slice(0, 16)
 }
 
+type WindowState = 'active' | 'scheduled' | 'ended' | 'disabled'
+
+const STATE_LABELS: Record<WindowState, string> = { active: 'Active', scheduled: 'Scheduled', ended: 'Ended', disabled: 'Disabled' }
+
+// The dates of a recurring window are those of its first occurrence, so whether
+// it is in force right now comes from the server. Older servers do not say.
+function windowState(w: MaintenanceWindow): WindowState {
+  if (!w.enabled) return 'disabled'
+  const now = new Date()
+  const inFirst = now >= new Date(w.start_time) && now <= new Date(w.end_time)
+  if (w.active ?? inFirst) return 'active'
+  if (!w.recurring && now > new Date(w.end_time)) return 'ended'
+  return 'scheduled'
+}
+
+// The coming full hour and the one after it: a start to adjust instead of two
+// empty date fields.
+function defaultTimes(): [string, string] {
+  const start = new Date()
+  start.setHours(start.getHours() + 1, 0, 0, 0)
+  const end = new Date(start.getTime() + 3_600_000)
+  return [toLocalDateTime(start.toISOString()), toLocalDateTime(end.toISOString())]
+}
+
 function useMaintenance() {
   const [data, setData] = useState<MaintenanceWindow[]>([])
   const [loading, setLoading] = useState(true)
@@ -79,6 +103,7 @@ export function Maintenance() {
   const [editing, setEditing] = useState<MaintenanceWindow | null>(null)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   // Form state
   const [formName, setFormName] = useState('')
@@ -111,6 +136,9 @@ export function Maintenance() {
 
   const handleOpenCreate = () => {
     resetForm()
+    const [start, end] = defaultTimes()
+    setFormStartTime(start)
+    setFormEndTime(end)
     setShowModal(true)
   }
 
@@ -181,7 +209,12 @@ export function Maintenance() {
   }
 
   const handleToggle = async (w: MaintenanceWindow) => {
-    await update(w.id, { enabled: !w.enabled })
+    setActionError(null)
+    try {
+      await update(w.id, { enabled: !w.enabled })
+    } catch (err) {
+      setActionError(`Could not change "${w.name}": ${err instanceof Error ? err.message : 'request failed'}`)
+    }
   }
 
   const [deletingWindow, setDeletingWindow] = useState<string | null>(null)
@@ -194,26 +227,30 @@ export function Maintenance() {
    if (!deletingWindow) return
    const id = deletingWindow
    setDeletingWindow(null)
-   await remove(id)
+   setActionError(null)
+   try {
+     await remove(id)
+   } catch (err) {
+     setActionError(`Could not delete the window: ${err instanceof Error ? err.message : 'request failed'}`)
+   }
   }
 
   const filtered = data.filter(w => {
     const matchesSearch = w.name.toLowerCase().includes(search.toLowerCase()) ||
       w.description?.toLowerCase().includes(search.toLowerCase())
-    const isActive = new Date() >= new Date(w.start_time) && new Date() <= new Date(w.end_time) && w.enabled
-    if (filter === 'active') return matchesSearch && isActive
-    if (filter === 'scheduled') return matchesSearch && !isActive && w.enabled
-    if (filter === 'disabled') return matchesSearch && !w.enabled
-    return matchesSearch
+    return matchesSearch && (filter === 'all' || windowState(w) === filter)
   })
 
-  const isActive = (w: MaintenanceWindow) =>
-    new Date() >= new Date(w.start_time) && new Date() <= new Date(w.end_time) && w.enabled
+  const targetNames = (w: MaintenanceWindow) => {
+    const ids = w.soul_ids || []
+    if (ids.length === 0) return (w.tags || []).length === 0 ? 'All services' : ''
+    return ids.map(id => souls.find(s => s.id === id)?.name ?? 'Deleted service').join(', ')
+  }
 
   const stats = {
     total: data.length,
-    active: data.filter(isActive).length,
-    scheduled: data.filter(w => w.enabled && !isActive(w)).length,
+    active: data.filter(w => windowState(w) === 'active').length,
+    scheduled: data.filter(w => windowState(w) === 'scheduled').length,
     disabled: data.filter(w => !w.enabled).length
   }
 
@@ -319,6 +356,7 @@ export function Maintenance() {
             <option value="all">All Windows</option>
             <option value="active">Active Now</option>
             <option value="scheduled">Scheduled</option>
+            <option value="ended">Ended</option>
             <option value="disabled">Disabled</option>
           </select>
           <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 pointer-events-none" />
@@ -326,10 +364,10 @@ export function Maintenance() {
       </div>
 
       {/* Error */}
-      {error && (
+      {(error || actionError) && (
         <div className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 flex items-center gap-3">
           <AlertCircle className="w-5 h-5 text-rose-400" />
-          <p className="text-rose-400">{error}</p>
+          <p role="alert" className="text-rose-400">{error || actionError}</p>
         </div>
       )}
 
@@ -337,7 +375,9 @@ export function Maintenance() {
       {filtered.length > 0 ? (
         <div className="space-y-3">
           {filtered.map((w) => {
-            const active = isActive(w)
+            const state = windowState(w)
+            const active = state === 'active'
+            const targets = targetNames(w)
             return (
               <div
                 key={w.id}
@@ -360,16 +400,16 @@ export function Maintenance() {
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-xs font-semibold ${
                           active
                             ? 'bg-emerald-500/10 text-emerald-400'
-                            : w.enabled
+                            : state === 'scheduled'
                               ? 'bg-amber-500/10 text-amber-400'
                               : 'bg-gray-800 text-gray-500'
                         }`}>
                           {active ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                          {active ? 'Active' : w.enabled ? 'Scheduled' : 'Disabled'}
+                          {STATE_LABELS[state]}
                         </span>
                       </div>
                       {w.description && <p className="text-sm text-gray-400 mt-1">{w.description}</p>}
-                      <div className="flex items-center gap-4 mt-3 text-xs text-gray-500">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-xs text-gray-500">
                         <span className="flex items-center gap-1">
                           <Calendar className="w-3.5 h-3.5" />
                           {formatDateTime(w.start_time)}
@@ -383,6 +423,7 @@ export function Maintenance() {
                           <span className="text-amber-400">Recurring: {w.recurring}</span>
                         )}
                       </div>
+                      {targets && <p className="text-xs text-gray-400 mt-2 break-words">Services: {targets}</p>}
                       {w.tags && w.tags.length > 0 && (
                         <div className="flex gap-1.5 mt-2 flex-wrap">
                           {w.tags.map(t => (
@@ -471,8 +512,9 @@ export function Maintenance() {
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Name</label>
+                <label htmlFor="maintenance-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                 <input
+                  id="maintenance-name"
                   type="text"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
@@ -482,8 +524,9 @@ export function Maintenance() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Description</label>
+                <label htmlFor="maintenance-description" className="block text-sm font-medium text-gray-300 mb-2">Description</label>
                 <textarea
+                  id="maintenance-description"
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
                   placeholder="What maintenance is being performed..."
@@ -494,18 +537,20 @@ export function Maintenance() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Start Time</label>
+                  <label htmlFor="maintenance-start" className="block text-sm font-medium text-gray-300 mb-2">Start Time</label>
                   <input
-                    type="datetime-local"
+                    id="maintenance-start"
+                  type="datetime-local"
                     value={formStartTime}
                     onChange={(e) => setFormStartTime(e.target.value)}
                     className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">End Time</label>
+                  <label htmlFor="maintenance-end" className="block text-sm font-medium text-gray-300 mb-2">End Time</label>
                   <input
-                    type="datetime-local"
+                    id="maintenance-end"
+                  type="datetime-local"
                     value={formEndTime}
                     onChange={(e) => setFormEndTime(e.target.value)}
                     className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
@@ -514,8 +559,9 @@ export function Maintenance() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Recurrence</label>
+                <label htmlFor="maintenance-recurrence" className="block text-sm font-medium text-gray-300 mb-2">Recurrence</label>
                 <select
+                  id="maintenance-recurrence"
                   value={formRecurring}
                   onChange={(e) => setFormRecurring(e.target.value)}
                   className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
@@ -528,8 +574,9 @@ export function Maintenance() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Tags (comma-separated)</label>
+                <label htmlFor="maintenance-tags" className="block text-sm font-medium text-gray-300 mb-2">Tags (comma-separated)</label>
                 <input
+                  id="maintenance-tags"
                   type="text"
                   value={formTags}
                   onChange={(e) => { setFormTags(e.target.value); if (e.target.value.trim()) setFormAllServices(false) }}
@@ -557,7 +604,7 @@ export function Maintenance() {
                 </label>
                 {souls.length === 0 ? (
                   <p className="text-sm text-gray-500 py-4 text-center border border-dashed border-gray-700/50 rounded-xl">
-                    No souls configured.
+                    No monitors yet.
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-44 overflow-y-auto">

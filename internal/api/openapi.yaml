@@ -5327,7 +5327,7 @@ components:
           default: 90
     MaintenanceWindow:
       type: object
-      required: [id, name, description, workspace_id, start_time, end_time, enabled, created_at, updated_at]
+      required: [id, name, description, workspace_id, start_time, end_time, enabled, active, created_at, updated_at]
       properties:
         id:
           type: string
@@ -5357,6 +5357,13 @@ components:
           enum: ['', none, daily, weekly, monthly]
         enabled:
           type: boolean
+        active:
+          type: boolean
+          readOnly: true
+          description: >-
+            Whether the window is in force right now, computed on read. For a
+            recurring window start_time and end_time are those of its first
+            occurrence, so they alone do not tell.
         created_at:
           type: string
           format: date-time

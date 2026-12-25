@@ -4,7 +4,7 @@ import { StatusPages } from './StatusPages'
 const mocks=vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), pages:[], souls:[] }))
 vi.mock('../api/hooks', () => ({ useStatusPages: () => ({ pages:mocks.pages,loading:false,createPage:mocks.create,updatePage:mocks.update,deletePage:vi.fn(),refetch:vi.fn() }),useSouls: () => ({ souls:mocks.souls }) }))
 function deferred() { let resolve!: () => void; let reject!: (e: Error) => void; const promise = new Promise<void>((a,b) => { resolve=a; reject=b }); return { promise, resolve, reject } }
-function open(name='First draft') { fireEvent.click(screen.getByRole('button', { name:'Create Page' })); fireEvent.change(screen.getByLabelText('Name'), { target:{ value:name } }); fireEvent.change(screen.getByLabelText('Slug'), { target:{ value:'fixture' } }) }
+function open(name='First draft') { fireEvent.click(screen.getByRole('button', { name:'Create Page' })); fireEvent.change(screen.getByLabelText('Name'), { target:{ value:name } }); fireEvent.change(screen.getByLabelText('Address'), { target:{ value:'fixture' } }) }
 async function setup() { mocks.create.mockReset(); const ui=render(<StatusPages />); await act(async () => {}); return ui }
 function submit() { fireEvent.click(screen.getByRole('button', { name:'Create Status Page' })) }
 afterEach(cleanup)

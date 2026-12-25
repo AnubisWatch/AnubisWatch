@@ -9,7 +9,8 @@
 5. [Synthetic Monitoring](#synthetic-monitoring)
 6. [Cluster Management](#cluster-management)
 7. [Status Pages](#status-pages)
-8. [Troubleshooting](#troubleshooting)
+8. [Maintenance Windows](#maintenance-windows)
+9. [Troubleshooting](#troubleshooting)
 
 ## Getting Started
 
@@ -325,45 +326,32 @@ View current distribution in the Necropolis dashboard.
 
 ### Creating a Status Page
 
-1. Navigate to **Status Pages** in the sidebar
-2. Click **Create Status Page**
-3. Configure:
+1. Open **Status Pages** in the sidebar and click **Create Page**
+2. Enter a name. The address (`/status/<address>`) follows it until you edit it
+3. Choose who may open the page:
+   - **Public**: anyone with the link
+   - **Private**: signed-in users of the workspace
+   - **Password protected**: anyone who knows the page's password
+4. Choose a dark or light theme and the services to show
 
-```yaml
-Name: Example Systems Status
-Slug: example-status
-Description: Real-time status of Example Inc services
-Logo: https://example.com/logo.png
-Favicon: https://example.com/favicon.ico
-Theme: Dark
+Clear **Enabled** to take a page offline; its address then answers 404.
 
-Souls to Display:
-  - API (api.example.com)
-  - Website (www.example.com)
-  - CDN (cdn.example.com)
-
-Customize:
-  - Header Color: #D4AF37
-  - Show Uptime: true
-  - Show Latency: true
-  - History Days: 90
-```
-
-### Public Access
-
-Status pages are publicly accessible:
-
-```
-https://your-anubiswatch.com/status/example-status
-```
+The page shows the state of each service, the uptime of the last 90 days and
+the incidents and maintenance you post with the page's warning-sign button.
+Services inside an active maintenance window appear as "Under maintenance".
+Their failed checks during the window still count in the page's uptime; the
+SLA figures under **Reports** leave maintenance out.
 
 ### Subscription
 
-Visitors can subscribe to updates:
-- Email notifications
-- RSS feed
-- Webhook
-- Slack integration
+- RSS: linked at the bottom of the page, `/status/<address>/feed.xml`
+- Email: offered when outgoing mail is configured on the server
+
+## Maintenance Windows
+
+No alerts are sent for the chosen services while a window is active. A service
+that is still down when the window ends alerts at its next check. A recurring
+window repeats daily, weekly or monthly at the time of its first occurrence.
 
 ## Troubleshooting
 

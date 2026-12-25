@@ -198,7 +198,7 @@ describe("Maintenance", () => {
 		render(<Maintenance />);
 		await screen.findByText("No maintenance windows");
 		fireEvent.click(screen.getByRole("button", { name: /create maintenance window/i }));
-		expect(screen.getByText("No souls configured.")).toBeInTheDocument();
+		expect(screen.getByText("No monitors yet.")).toBeInTheDocument();
 		fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 		fireEvent.click(screen.getByRole("button", { name: /add window/i }));
 		fireEvent.click(screen.getByLabelText("Close dialog"));

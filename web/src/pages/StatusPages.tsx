@@ -20,6 +20,7 @@ import {
   X,
   Check,
   AlertTriangle,
+  Wrench,
 } from 'lucide-react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { StatusPageIncidents } from '../components/StatusPageIncidents'
@@ -29,12 +30,21 @@ import { useCan } from '../utils/permissions'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { PageHeader } from '../components/PageHeader'
 
-const SERVICE_STATUS_LABELS: Record<string, string> = { operational: 'Operational', degraded: 'Degraded', down: 'Down' }
+const SERVICE_STATUS_LABELS: Record<string, string> = { operational: 'Operational', degraded: 'Degraded', down: 'Down', maintenance: 'Under maintenance' }
 
 interface ServiceStatus {
   id: string
   name: string
-  status: 'operational' | 'degraded' | 'down' | 'unknown'
+  status: 'operational' | 'degraded' | 'down' | 'maintenance' | 'unknown'
+}
+
+const VISIBILITY_LABELS: Record<string, string> = { private: 'Private', protected: 'Password' }
+
+// The address part suggested for a page name. Accents are dropped rather than
+// the letters under them: "Ödeme Sayfası" becomes "odeme-sayfasi".
+function slugFromName(name: string): string {
+  return name.replace(/ı/g, 'i').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 }
 
 function displayTheme(theme: StatusPage['theme']): string {
@@ -88,6 +98,9 @@ export function StatusPages() {
   // Create form state
   const [formName, setFormName] = useState('')
   const [formSlug, setFormSlug] = useState('')
+  // Until the address is edited by hand it follows the name.
+  const [slugEdited, setSlugEdited] = useState(false)
+  const [formEnabled, setFormEnabled] = useState(true)
   const [formDescription, setFormDescription] = useState('')
   const [formTheme, setFormTheme] = useState('dark')
   const [formSelectedSouls, setFormSelectedSouls] = useState<string[]>([])
@@ -112,6 +125,8 @@ export function StatusPages() {
     saveGeneration.current += 1
     setFormName('')
     setFormSlug('')
+    setSlugEdited(false)
+    setFormEnabled(true)
     setFormDescription('')
     setFormTheme('dark')
     setFormSelectedSouls([])
@@ -133,6 +148,8 @@ export function StatusPages() {
     setEditingPage(page)
     setFormName(page.name)
     setFormSlug(page.slug)
+    setSlugEdited(true)
+    setFormEnabled(page.enabled)
     setFormDescription(page.description || '')
     setFormTheme(formThemeFromPage(page.theme))
     setFormSelectedSouls(page.souls || [])
@@ -146,8 +163,8 @@ export function StatusPages() {
 
   const handleSavePage = async () => {
     if (!formName.trim() || !formSlug.trim()) return
-    // The API refuses a password-protected page without a password, and its
-    // rejection is silent in this view, so catch it here with a visible message.
+    // The API refuses a password-protected page without a password; say so
+    // before sending.
     if (formVisibility === 'protected' && !clearPassword && formPassword.trim() === '' && !editingPage?.password_set) {
       setFormError('A password-protected page needs a password.')
       return
@@ -174,7 +191,7 @@ export function StatusPages() {
         description: formDescription,
         theme: formTheme,
         visibility: formVisibility,
-        enabled: editingPage?.enabled ?? true,
+        enabled: formEnabled,
         domain: editingPage?.domain,
         custom_domain: editingPage?.custom_domain,
         souls: formSelectedSouls,
@@ -196,8 +213,10 @@ export function StatusPages() {
       if (generation !== saveGeneration.current) return
       setShowCreateModal(false)
       resetForm()
-    } catch {
-      // Failed to save page
+    } catch (err) {
+      if (generation === saveGeneration.current) {
+        setFormError(err instanceof Error ? err.message : 'Failed to save the status page')
+      }
     } finally {
       if (generation === saveGeneration.current) setSaving(false)
     }
@@ -271,7 +290,7 @@ export function StatusPages() {
     status: !soul.enabled ? 'unknown'
       : soul.status === 'healthy' ? 'operational'
       : soul.status === 'unhealthy' ? 'down'
-      : soul.status === 'degraded' || soul.status === 'maintenance' ? 'degraded' : 'unknown'
+      : soul.status === 'degraded' || soul.status === 'maintenance' ? soul.status : 'unknown'
   }))
 
   const getStatusIcon = (status: string) => {
@@ -279,6 +298,7 @@ export function StatusPages() {
       case 'operational': return <CheckCircle2 className="w-5 h-5 text-emerald-400" />
       case 'degraded': return <AlertCircle className="w-5 h-5 text-amber-400" />
       case 'down': return <XCircle className="w-5 h-5 text-rose-400" />
+      case 'maintenance': return <Wrench className="w-5 h-5 text-blue-400" />
       default: return <AlertCircle className="w-5 h-5 text-gray-400" />
     }
   }
@@ -425,11 +445,16 @@ export function StatusPages() {
                     )}
                   </div>
                 </div>
+                <div className="flex items-center gap-2 shrink-0">
+                {page.visibility && VISIBILITY_LABELS[page.visibility] && (
+                  <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-800 text-gray-300">{VISIBILITY_LABELS[page.visibility]}</span>
+                )}
                 <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
                   page.enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-800 text-gray-500'
                 }`}>
                   {page.enabled ? 'Active' : 'Disabled'}
                 </span>
+                </div>
               </div>
 
               {/* Services Preview */}
@@ -589,21 +614,21 @@ export function StatusPages() {
                   id="status-page-name"
                   type="text"
                   value={formName}
-                  onChange={(e) => { setFormName(e.target.value); if (!formSlug) setFormSlug(e.target.value.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')) }}
+                  onChange={(e) => { setFormName(e.target.value); if (!slugEdited) setFormSlug(slugFromName(e.target.value)) }}
                   placeholder="e.g., API Status"
                   className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                 />
               </div>
 
               <div>
-                <label htmlFor="status-page-slug" className="block text-sm font-medium text-gray-300 mb-2">Slug</label>
+                <label htmlFor="status-page-slug" className="block text-sm font-medium text-gray-300 mb-2">Address</label>
                 <div className="flex items-center gap-2">
                   <span className="text-sm text-gray-500 font-mono">/status/</span>
                   <input
                     id="status-page-slug"
                     type="text"
                     value={formSlug}
-                    onChange={(e) => setFormSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                    onChange={(e) => { const slug = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''); setFormSlug(slug); setSlugEdited(slug !== '') }}
                     placeholder="api-status"
                     className="flex-1 bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white font-mono placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                   />
@@ -664,9 +689,15 @@ export function StatusPages() {
                 </div>
               )}
 
-              {formError && (
-                <p role="alert" className="text-sm text-red-400">{formError}</p>
-              )}
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formEnabled}
+                  onChange={(e) => setFormEnabled(e.target.checked)}
+                  className="w-5 h-5 rounded border-gray-600 bg-gray-800 text-emerald-500 focus:ring-emerald-500"
+                />
+                <span className="text-sm text-gray-300">Enabled: visitors can open the page</span>
+              </label>
 
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-3">Theme</label>
@@ -691,7 +722,7 @@ export function StatusPages() {
                 <label className="block text-sm font-medium text-gray-300 mb-2">Linked Services</label>
                 {souls.length === 0 ? (
                   <p className="text-sm text-gray-500 py-4 text-center border border-dashed border-gray-700/50 rounded-xl">
-                    No souls configured. Add services first.
+                    No monitors yet. Add one first.
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-48 overflow-y-auto">
@@ -721,6 +752,10 @@ export function StatusPages() {
                 )}
               </div>
             </div>
+
+            {formError && (
+              <p role="alert" className="px-6 py-3 text-sm text-red-400 border-t border-gray-700/50">{formError}</p>
+            )}
 
             <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-700/50">
               <button

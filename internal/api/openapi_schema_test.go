@@ -109,7 +109,7 @@ var specResponseTypes = map[string]reflect.Type{
 	"SLAResponse":        reflect.TypeOf(SLAResponse{}),
 	"StatusIncident":     reflect.TypeOf(core.StatusIncident{}),
 	"StatusAnnouncement": reflect.TypeOf(core.StatusAnnouncement{}),
-	"MaintenanceWindow":  reflect.TypeOf(core.MaintenanceWindow{}),
+	"MaintenanceWindow":  reflect.TypeOf(maintenanceWindowResponse{}),
 }
 
 func TestOpenAPIResponseSchemasMatchGoTypes(t *testing.T) {
