@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-25
+
+### Fixed
+
+- Status page subscribers get one email per outage. A service covered by
+  several alert rules sent one for each rule.
+- In a cluster, subscribers are still told about an outage that starts while a
+  new leader is being elected.
+
 ## [0.5.9] - 2026-12-25
 
 ### Fixed
