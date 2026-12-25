@@ -339,13 +339,18 @@ Clear **Enabled** to take a page offline; its address then answers 404.
 The page shows the state of each service, the uptime of the last 90 days and
 the incidents and maintenance you post with the page's warning-sign button.
 Services inside an active maintenance window appear as "Under maintenance".
-Their failed checks during the window still count in the page's uptime; the
-SLA figures under **Reports** leave maintenance out.
+Checks during a window do not count in the page's uptime, as in the SLA
+figures under **Reports**. Keep a finished window in the list: deleting or
+disabling it brings its failures back.
 
 ### Subscription
 
 - RSS: linked at the bottom of the page, `/status/<address>/feed.xml`
-- Email: offered when outgoing mail is configured on the server
+- Email: offered when outgoing mail (`mail` and `server.public_url`) is
+  configured on the server. A visitor confirms the address through a link, then
+  gets the incidents and maintenance you post on the page, and outages of its
+  services that an alert rule covers. Without a rule for a service nobody is
+  told when it goes down
 
 ## Maintenance Windows
 

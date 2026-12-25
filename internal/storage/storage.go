@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/sla"
 )
 
 func defaultWorkspace(workspaceID string) string {
@@ -1267,8 +1268,15 @@ func (db *CobaltDB) DeleteStatusPageSubscription(subscriptionID string) error {
 // history is never scanned here.
 func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay, error) {
 	workspaceID := "default"
+	now := time.Now().UTC()
+	var maintenance []core.TimeRange
 	if soul, err := db.GetSoulNoCtx(soulID); err == nil {
 		workspaceID = defaultWorkspace(soul.WorkspaceID)
+		windows, err := db.ListMaintenanceWindows()
+		if err != nil {
+			return nil, err
+		}
+		maintenance = sla.MaintenanceRanges(windows, soul, now.AddDate(0, 0, -days), now.Add(time.Minute))
 	}
 
 	type tally struct {
@@ -1284,7 +1292,6 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 		}
 	}
 
-	now := time.Now().UTC()
 	rawDays := make(map[string]bool)
 	for i := 0; i < days; i++ {
 		d := now.AddDate(0, 0, -i)
@@ -1305,7 +1312,15 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 		if err := json.Unmarshal(data, &summary); err != nil {
 			continue
 		}
-		dayStats[date] = tally{up: summary.SuccessCount, total: summary.Count}
+		up, total := summary.SuccessCount, summary.Count
+		// Leaving maintenance out can only change a day that has failures.
+		if up < total && sla.Overlaps(maintenance, dayStart, dayStart.Add(24*time.Hour)) {
+			up, total, err = db.dayWithoutMaintenance(workspaceID, soulID, dayStart, maintenance, up, total)
+			if err != nil {
+				return nil, err
+			}
+		}
+		dayStats[date] = tally{up: up, total: total}
 	}
 
 	if len(rawDays) > 0 {
@@ -1320,7 +1335,7 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 				continue
 			}
 			day := judgment.Timestamp.UTC().Format("2006-01-02")
-			if rawDays[day] {
+			if rawDays[day] && !sla.Overlaps(maintenance, judgment.Timestamp, judgment.Timestamp.Add(1)) {
 				stats := dayStats[day]
 				stats.total++
 				if judgment.Status == core.SoulAlive {
@@ -1359,6 +1374,26 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 	})
 
 	return uptimeDays, nil
+}
+
+// dayWithoutMaintenance counts a UTC day's checks outside the merged
+// maintenance ranges, the way SLA reports do. up and total are the counts of
+// its daily rollup, returned as they are when retention has purged the hourly
+// ones and the day can no longer be taken apart.
+func (db *CobaltDB) dayWithoutMaintenance(workspaceID, soulID string, day time.Time, maintenance []core.TimeRange, up, total int) (int, int, error) {
+	end := day.Add(24 * time.Hour)
+	hourly, err := db.summariesByBucket(workspaceID, soulID, Resolution1Hour, day, end)
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(hourly) == 0 {
+		return up, total, nil
+	}
+	counted, err := db.CollectSLA(context.Background(), workspaceID, soulID, day, end, maintenance, SLAHorizons{})
+	if err != nil {
+		return 0, 0, err
+	}
+	return counted.Up, counted.Checks, nil
 }
 
 func (db *CobaltDB) SaveDashboard(dashboard *core.CustomDashboard) error {

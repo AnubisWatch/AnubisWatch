@@ -780,7 +780,8 @@ DELETE /api/v1/status-pages/:id/announcements/:announcementId
   in-progress announcement, upcoming/in-progress maintenance, and 90 days of
   incident history with timelines. Its JSON adds `incident_history`,
   `maintenance` (with `phase`: `upcoming`, `in_progress`, `completed`) and
-  per-soul `incident_impact`; the RSS feed (`/status/:slug/feed.xml`) adds an
+  per-soul `incident_impact`; uptime leaves out checks inside maintenance
+  windows, like SLA reports; the RSS feed (`/status/:slug/feed.xml`) adds an
   item per incident (re-issued on every update) and per announcement.
 
 ---

@@ -205,7 +205,8 @@ func TestEncryptedDecodedScanConsumers(t *testing.T) {
 	if err := db.SaveDashboard(dashboard); err != nil {
 		t.Fatalf("SaveDashboard: %v", err)
 	}
-	maintenance := &core.MaintenanceWindow{ID: "maintenance-1", WorkspaceID: "default", Name: "Upgrade", StartTime: now, EndTime: now.Add(time.Hour), Enabled: true}
+	// Later than the judgment: uptime leaves out checks inside a window.
+	maintenance := &core.MaintenanceWindow{ID: "maintenance-1", WorkspaceID: "default", Name: "Upgrade", StartTime: now.Add(time.Hour), EndTime: now.Add(2 * time.Hour), Enabled: true}
 	if err := db.SaveMaintenanceWindow(maintenance); err != nil {
 		t.Fatalf("SaveMaintenanceWindow: %v", err)
 	}

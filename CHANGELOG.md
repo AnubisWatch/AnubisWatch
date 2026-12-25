@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Planned maintenance no longer lowers the uptime on a status page. Checks
+  inside an active window are left out, as SLA reports already did, also for
+  past days as long as their hourly figures are kept.
+
+### Changed
+
+- The pages a visitor sees after subscribing, confirming or unsubscribing link
+  back to the status page.
+- The manual says what subscribers are emailed about, and that outages need an
+  alert rule.
+
 ## [0.5.8] - 2026-12-25
 
 ### Fixed
