@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from a response for later steps, and names the JSON value or header to check.
   A journey that signs in could only be made through the API or a config file.
 - Journey steps can check that a response does not contain a text.
+- Alert rules cover journeys. A failing journey opens an incident and notifies
+  the rule's channels with the step that failed, and its recovery is reported.
+  Until now nobody was told. **After updating, existing rules for all monitors
+  also alert for journeys that already fail.** Slow-response and certificate
+  rules do not apply to journeys.
 
 ### Fixed
 

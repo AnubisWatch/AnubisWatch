@@ -37,7 +37,7 @@ func TestPercentageConditionFires(t *testing.T) {
 	// 4 alive + 1 dead within the window = 20% failures > 10% threshold.
 	rule := pctRule("failure_rate")
 	for i := 0; i < 4; i++ {
-		m.noteRateJudgment(&core.Judgment{
+		m.noteRateJudgment(&core.Soul{}, &core.Judgment{
 			ID: core.GenerateID(), SoulID: "soul-1", WorkspaceID: "default",
 			Status: core.SoulAlive, Timestamp: now.Add(-4*time.Minute + time.Duration(i)*30*time.Second),
 		}, []*core.AlertRule{rule})
@@ -46,7 +46,7 @@ func TestPercentageConditionFires(t *testing.T) {
 		ID: core.GenerateID(), SoulID: "soul-1", WorkspaceID: "default",
 		Status: core.SoulDead, Timestamp: now,
 	}
-	m.noteRateJudgment(judgment, []*core.AlertRule{rule})
+	m.noteRateJudgment(&core.Soul{}, judgment, []*core.AlertRule{rule})
 
 	prev := core.SoulAlive
 	if !m.checkConditions(rule, prev, judgment) {

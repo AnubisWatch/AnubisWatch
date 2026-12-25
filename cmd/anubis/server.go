@@ -764,6 +764,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		work.journeys = journeyExec
 	}
 
+	journeyExec.SetAlerter(alertMgr)
 	journeyExec.SetAllowInsecureSkipVerify(probeEngine.Config().AllowInsecureSkipVerify)
 
 	// The API surfaces schedule souls through probeAPI: the engine itself

@@ -6588,6 +6588,8 @@ export interface components {
             rule_id: string;
             soul_id: string;
             soul_name?: string;
+            /** @description Check type of the monitor, or journey when soul_id is a journey. */
+            soul_type?: string;
             workspace_id: string;
             /** @enum {string} */
             status: "open" | "acknowledged" | "resolved";

@@ -4572,6 +4572,9 @@ components:
           type: string
         soul_name:
           type: string
+        soul_type:
+          type: string
+          description: Check type of the monitor, or journey when soul_id is a journey.
         workspace_id:
           type: string
         status:

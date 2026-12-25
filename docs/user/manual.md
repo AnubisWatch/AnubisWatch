@@ -159,54 +159,28 @@ Config:
 
 ### Alert Rules
 
-Create rules to trigger alerts:
+A rule says when to alert and whom to notify. Under **Alerts**, create a rule
+and choose one of these conditions:
 
-```yaml
-Name: Critical Service Down
-Condition: soul.status == 'dead' && soul.type == 'http'
-Channels:
-  - Engineering Team
-  - #alerts Slack
-Cooldown: 5 minutes
-Auto-resolve: true
+| Alert when | Fires |
+|------------|-------|
+| Monitor or journey is down | After a number of failed checks in a row |
+| Response is slow | When one check takes longer than a limit |
+| Too many failed checks | When a share of the checks in a period fail |
+| Certificate expires soon | When a TLS certificate has fewer days left than a limit |
 
-Name: High Latency
-Condition: judgment.latency > 2000 && soul.name contains 'api'
-Channels:
-  - #alerts Slack
-Cooldown: 15 minutes
-```
-
-### Condition Syntax
-
-```javascript
-// Basic conditions
-soul.status == 'dead'
-soul.status != 'alive'
-
-// Numeric comparisons
-judgment.latency > 1000
-judgment.latency >= 500
-
-// String matching
-soul.name contains 'api'
-soul.target startswith 'https'
-
-// Logical operators
-soul.status == 'dead' && soul.type == 'http'
-soul.status == 'dead' || judgment.latency > 2000
-
-// Time-based
-judgment.timestamp > now() - 5m
-```
+A rule made in the dashboard covers every monitor and journey of the workspace.
+Rules for chosen monitors, tags or types, and further conditions, can be set in
+the config file or through the API: see
+[CONFIGURATION.md](../CONFIGURATION.md#alert-rules-verdicts).
 
 ### Incident Management
 
-When an alert triggers, an incident is created:
+When a rule fires, an incident opens:
 
-1. **Acknowledge**: "I'm working on this"
-2. **Resolve**: "Issue is fixed"
-3. **Snooze**: "Remind me in X minutes"
+1. **Acknowledge**: "I'm working on this". Escalation stops
+2. **Resolve**: "It is fixed". Rules with automatic resolving do this when the
+   monitor or journey recovers
 
 ## Synthetic Monitoring
 
@@ -235,8 +209,11 @@ icon on a journey's card opens its run history, which says why a step failed.
 Header values and request bodies may hold secrets, so an edited journey shows
 them as `[REDACTED]`. Leave that text in place to keep the stored value.
 
-A failing journey is shown on the Journeys page. It does not trigger alert
-rules: use a monitor for anything you must be told about.
+Alert rules cover journeys too: a "Monitor or journey is down" rule notifies you
+when a journey keeps failing, names the step that failed, and tells you when it
+works again. Runs you start by hand do not alert. Slow-response and certificate
+rules look at single checks and leave journeys out; add a response time check to
+a step instead.
 
 ### What a Step Can Check
 

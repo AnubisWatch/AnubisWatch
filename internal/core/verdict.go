@@ -282,6 +282,7 @@ type AlertEvent struct {
 	ChannelType  AlertChannelType  `json:"channel_type"`
 	SoulID       string            `json:"soul_id"`
 	SoulName     string            `json:"soul_name"`
+	SoulType     CheckType         `json:"soul_type,omitempty"` // "journey" for a journey
 	WorkspaceID  string            `json:"workspace_id"`
 	Status       SoulStatus        `json:"status"`
 	PrevStatus   SoulStatus        `json:"prev_status"`
@@ -350,6 +351,7 @@ type Incident struct {
 	RuleID          string         `json:"rule_id"`
 	SoulID          string         `json:"soul_id"`
 	SoulName        string         `json:"soul_name,omitempty"`
+	SoulType        CheckType      `json:"soul_type,omitempty"` // "journey" for a journey
 	WorkspaceID     string         `json:"workspace_id"`
 	Status          IncidentStatus `json:"status"`
 	Severity        Severity       `json:"severity"`

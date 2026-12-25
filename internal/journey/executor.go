@@ -41,6 +41,11 @@ type Executor struct {
 	nodeID   string                 // identifier of this jackal node
 	region   string                 // region of this jackal node
 	lastHash map[string]string      // journey ID -> last dedup hash
+	// lastStatus is the status last reported to alerter. Starting a journey
+	// clears it: the stored runs then say what the status was, also when
+	// another node ran the journey or this one restarted.
+	lastStatus map[string]core.SoulStatus
+	alerter    Alerter
 
 	// saveRun persists a finished run; nil means e.db.SaveJourneyRun. Cluster
 	// mode replaces it so runs replicate to every node.
@@ -91,12 +96,13 @@ func NewExecutorWithNodeID(db *storage.CobaltDB, logger *slog.Logger, nodeID, re
 		region = "default"
 	}
 	return &Executor{
-		db:       db,
-		logger:   logger.With("component", "duat"),
-		running:  make(map[string]*journeyRun),
-		lastHash: make(map[string]string),
-		nodeID:   nodeID,
-		region:   region,
+		db:         db,
+		logger:     logger.With("component", "duat"),
+		running:    make(map[string]*journeyRun),
+		lastHash:   make(map[string]string),
+		lastStatus: make(map[string]core.SoulStatus),
+		nodeID:     nodeID,
+		region:     region,
 	}
 }
 
@@ -124,6 +130,7 @@ func (e *Executor) startLocked(ctx context.Context, journey *core.JourneyConfig,
 	journeyCtx, cancel := context.WithCancel(ctx)
 	run := &journeyRun{cancel: cancel, fingerprint: fingerprint}
 	e.running[journey.ID] = run
+	delete(e.lastStatus, journey.ID)
 
 	go e.runJourneyLoop(journeyCtx, journey, run)
 
@@ -382,6 +389,12 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 		run.Status = core.SoulDegraded
 	default:
 		run.Status = core.SoulAlive
+	}
+
+	// Before deduplication: every scheduled run counts, also an unchanged one
+	// that is not stored. Manual runs do not alert; any node may take them.
+	if allowDedupSkip {
+		e.reportStatus(ctx, journey, run)
 	}
 
 	// Deduplicate before saving; the hash represents the last persisted run.

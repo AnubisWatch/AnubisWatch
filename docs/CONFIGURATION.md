@@ -1343,6 +1343,17 @@ that uses a variable an earlier step failed to extract fails and says so.
 | `cookie_name` | string | - | Cookie name |
 | `regex` | string | - | Regex pattern |
 
+### Alerts for Journeys
+
+Every scheduled run goes through the alert rules like a check of a monitor with
+the journey's ID and name. Scope `all` and `type:journey` cover journeys.
+Conditions on the result (`consecutive_failures`, `status_change`, `status_for`,
+`failure_rate`, `recovery`, `degraded`) apply; `threshold` and `anomaly` measure
+one check and never fire for a journey. Failure counts and rates of journeys are
+kept in memory: after a restart, or when another cluster node takes the journey
+over, they start again. Notifications show `${name}` in place of the values of
+journey variables.
+
 ### Journey Example
 
 ```yaml
