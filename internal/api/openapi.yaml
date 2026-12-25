@@ -745,6 +745,8 @@ paths:
       responses:
         '200':
           description: Test sent
+        '422':
+          description: The message was not delivered; the error says why
       security:
       - BearerAuth: []
       summary: Test channel

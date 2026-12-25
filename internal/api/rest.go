@@ -1853,7 +1853,7 @@ func (s *RESTServer) handleListChannels(ctx *Context) error {
 
 	redacted := make([]*redactedChannelDTO, 0, len(channels))
 	for _, channel := range channels {
-		redacted = append(redacted, redactedChannelDTOFromCore(channel))
+		redacted = append(redacted, channelDTO(ctx, channel))
 	}
 
 	response := PaginatedResponse{
@@ -1883,6 +1883,9 @@ func (s *RESTServer) handleCreateChannel(ctx *Context) error {
 		channel.Enabled = true
 	}
 
+	if key := redactedConfigKey(channel.Config); key != "" {
+		return ctx.Error(http.StatusBadRequest, "enter "+key+" again: only a placeholder was sent")
+	}
 	channel.ID = core.GenerateID()
 	channel.WorkspaceID = ctx.Workspace
 	channel.CreatedAt = time.Now()
@@ -1898,7 +1901,7 @@ func (s *RESTServer) handleCreateChannel(ctx *Context) error {
 		return ctx.Error(http.StatusBadRequest, err.Error())
 	}
 
-	return ctx.JSON(http.StatusCreated, redactedChannelDTOFromCore(&channel))
+	return ctx.JSON(http.StatusCreated, channelDTO(ctx, &channel))
 }
 
 func (s *RESTServer) handleGetChannel(ctx *Context) error {
@@ -1908,7 +1911,7 @@ func (s *RESTServer) handleGetChannel(ctx *Context) error {
 		if ch.WorkspaceID != "" && ch.WorkspaceID != ctx.Workspace {
 			return ctx.Error(http.StatusForbidden, "access denied: channel belongs to another workspace")
 		}
-		return ctx.JSON(http.StatusOK, redactedChannelDTOFromCore(ch))
+		return ctx.JSON(http.StatusOK, channelDTO(ctx, ch))
 	}
 	// Fallback to storage with user's workspace
 	channel, err := s.store.GetChannelNoCtx(id, ctx.Workspace)
@@ -1916,7 +1919,7 @@ func (s *RESTServer) handleGetChannel(ctx *Context) error {
 		return ctx.Error(http.StatusNotFound, "channel not found")
 	}
 
-	return ctx.JSON(http.StatusOK, redactedChannelDTOFromCore(channel))
+	return ctx.JSON(http.StatusOK, channelDTO(ctx, channel))
 }
 
 func (s *RESTServer) handleUpdateChannel(ctx *Context) error {
@@ -1946,6 +1949,9 @@ func (s *RESTServer) handleUpdateChannel(ctx *Context) error {
 	if err := mergeChannelSecrets(existing, &channel); err != nil {
 		return ctx.Error(http.StatusBadRequest, err.Error())
 	}
+	if key := redactedConfigKey(channel.Config); key != "" {
+		return ctx.Error(http.StatusBadRequest, "enter "+key+" again: only a placeholder was sent")
+	}
 
 	if err := s.alert.RegisterChannel(&channel); err != nil {
 		if handled, werr := s.leaderUnavailable(ctx, err); handled {
@@ -1957,7 +1963,7 @@ func (s *RESTServer) handleUpdateChannel(ctx *Context) error {
 		return ctx.Error(http.StatusBadRequest, err.Error())
 	}
 
-	return ctx.JSON(http.StatusOK, redactedChannelDTOFromCore(&channel))
+	return ctx.JSON(http.StatusOK, channelDTO(ctx, &channel))
 }
 
 func (s *RESTServer) handleDeleteChannel(ctx *Context) error {
@@ -1980,13 +1986,15 @@ func (s *RESTServer) handleDeleteChannel(ctx *Context) error {
 func (s *RESTServer) handleTestChannel(ctx *Context) error {
 	id := ctx.Params["id"]
 	if err := s.alert.TestChannel(ctx.Request.Context(), id, contextWorkspace(ctx)); err != nil {
-		if strings.Contains(err.Error(), "not found") {
+		if strings.HasPrefix(err.Error(), "channel not found") {
 			return ctx.Error(http.StatusNotFound, "channel not found")
 		}
 		if strings.Contains(err.Error(), "does not belong to workspace") {
 			return ctx.Error(http.StatusForbidden, "access denied")
 		}
-		return s.internalError(ctx, err, "failed to send test notification")
+		// The reason is what a test is for: a wrong password, a closed port.
+		s.logger.Warn("test notification failed", "channel_id", id, "error", err)
+		return ctx.Error(http.StatusUnprocessableEntity, err.Error())
 	}
 	return ctx.JSON(http.StatusOK, map[string]string{"status": "test sent", "channel_id": id})
 }

@@ -1345,6 +1345,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The message was not delivered; the error says why */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;

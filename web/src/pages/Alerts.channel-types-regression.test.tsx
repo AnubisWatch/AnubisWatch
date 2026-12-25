@@ -82,4 +82,37 @@ describe('Alerts channels and rules', () => {
       name: 'Down', auto_resolve: true, channels: ['c1'],
     })))
   })
+
+  // The form showed "[REDACTED]" as the address and saved port 587 over the real one.
+  it('edits an email channel without touching what it does not show', async () => {
+    mocks.channels = [{
+      id: 'c1', name: 'Mail', type: 'email', enabled: true,
+      config: { smtp_host: 'mail.example.com', smtp_port: 2588, from: 'a@example.com', to: ['ops@example.com'], password: '[REDACTED]' },
+    }]
+    render(<Alerts />, { wrapper: MemoryRouter })
+    fireEvent.click(screen.getByRole('tab', { name: /channels/i }))
+    expect(screen.getByText('To ops@example.com via mail.example.com:2588')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit channel Mail' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByPlaceholderText('Saved. Leave empty to keep it.')).toHaveValue('')
+    expect(within(dialog).queryByDisplayValue(/REDACTED/)).not.toBeInTheDocument()
+    fireEvent.change(within(dialog).getByPlaceholderText('e.g., Ops Slack'), { target: { value: 'Mail 2' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: /save/i }))
+    await waitFor(() => expect(mocks.updateChannel).toHaveBeenCalled())
+    expect(mocks.updateChannel.mock.calls[0][1].config).toEqual({
+      smtp_host: 'mail.example.com', smtp_port: 2588, from: 'a@example.com', to: ['ops@example.com'], password: '[REDACTED]',
+    })
+  })
+
+  it('keeps a stored webhook address that is not shown', async () => {
+    mocks.channels = [{ id: 'c1', name: 'Hook', type: 'webhook', enabled: true, config: { url: '[REDACTED]' } }]
+    render(<Alerts />, { wrapper: MemoryRouter })
+    fireEvent.click(screen.getByRole('tab', { name: /channels/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit channel Hook' }))
+    const save = within(screen.getByRole('dialog')).getByRole('button', { name: /save/i })
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    await waitFor(() => expect(mocks.updateChannel).toHaveBeenCalled())
+    expect(mocks.updateChannel.mock.calls[0][1].config).toEqual({ url: '[REDACTED]' })
+  })
 })

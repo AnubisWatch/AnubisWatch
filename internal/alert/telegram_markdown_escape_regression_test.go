@@ -47,7 +47,7 @@ func sendTelegramCaptured(t *testing.T, soulName, message string, details map[st
 // like "billing_api" are ordinary, so the dispatcher must escape them.
 func TestTelegramEscapesMarkdownInUserText(t *testing.T) {
 	text, mode := sendTelegramCaptured(t, "plain", "ok", nil)
-	if mode != "Markdown" || !strings.Contains(text, "*Soul:* plain") {
+	if mode != "Markdown" || !strings.Contains(text, "*Monitor:* plain") {
 		t.Fatalf("control: mode=%q text=%q", mode, text)
 	}
 
@@ -63,7 +63,7 @@ func TestTelegramEscapesMarkdownInUserText(t *testing.T) {
 		}
 	}
 	// The dispatcher's own formatting must stay live.
-	if !strings.Contains(text, "*Soul:*") || !strings.Contains(text, "_AnubisWatch") {
+	if !strings.Contains(text, "*Monitor:*") || !strings.Contains(text, "_AnubisWatch") {
 		t.Errorf("scaffolding formatting was escaped: %q", text)
 	}
 }

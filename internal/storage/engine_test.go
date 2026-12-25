@@ -3532,7 +3532,8 @@ func TestCobaltDB_GetUptimeHistory_NonDefaultWorkspace(t *testing.T) {
 
 	now := time.Now().UTC()
 	for _, j := range []*core.Judgment{
-		{ID: "alive", SoulID: soul.ID, Timestamp: now.Add(-time.Minute), Status: core.SoulAlive},
+		// A minute earlier was yesterday when the test ran just after midnight.
+		{ID: "alive", SoulID: soul.ID, Timestamp: now.Add(-time.Millisecond), Status: core.SoulAlive},
 		{ID: "dead", SoulID: soul.ID, Timestamp: now, Status: core.SoulDead},
 	} {
 		if err := db.SaveJudgment(ctx, j); err != nil {

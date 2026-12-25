@@ -277,6 +277,7 @@ func (m *Manager) resolveWithOutbox(rule *core.AlertRule, soul *core.Soul, previ
 	if len(records) == 0 {
 		m.logger.Warn("Recovery has no eligible channel", "rule", rule.ID, "soul_id", soul.ID)
 	}
+	m.forgetFailures(rule.ID, soul)
 	m.notifyAlert(event)
 	if len(records) > 0 {
 		m.wakeOutbox()

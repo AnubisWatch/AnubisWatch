@@ -1145,7 +1145,7 @@ resolves names itself, so DNS-rebinding protection is the proxy's responsibility
 | `condition` | object | - | **Yes** | Trigger condition |
 | `severity` | string | `"warning"` | No | Alert severity |
 | `channels` | array | - | No | Channels to notify |
-| `cooldown` | duration | `5m` | No | Min time between alerts |
+| `cooldown` | duration | `5m` | No | Min time between alerts for one outage. A new outage after a recovery notice alerts at once |
 
 ### Scope Formats
 
