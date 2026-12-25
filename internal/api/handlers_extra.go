@@ -233,6 +233,19 @@ func validateJourneyForAPI(journey *core.JourneyConfig) error {
 			journey.Steps[i].Timeout.Duration = 10 * time.Second
 		}
 	}
+	// A bare JSON number is nanoseconds: 30 instead of "30s" made every run
+	// time out at once.
+	if journey.Weight.Duration < time.Millisecond {
+		return fmt.Errorf("journey weight must be at least 1ms; write it with a unit, such as \"60s\"")
+	}
+	if journey.Timeout.Duration < time.Millisecond {
+		return fmt.Errorf("journey timeout must be at least 1ms; write it with a unit, such as \"30s\"")
+	}
+	for i := range journey.Steps {
+		if journey.Steps[i].Timeout.Duration < time.Millisecond {
+			return fmt.Errorf("journey step %d timeout must be at least 1ms; write it with a unit, such as \"10s\"", i+1)
+		}
+	}
 	return nil
 }
 

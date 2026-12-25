@@ -6812,11 +6812,11 @@ export interface components {
             assertions?: components["schemas"]["JourneyAssertion"][];
         };
         JourneyAssertion: {
-            /** @description status_code, body_contains, json_path, header, response_time, ... */
+            /** @description status_code, body_contains, json_path, header, regex, response_time. */
             type?: string;
             /** @description JSON path, header name, etc. */
             target?: string;
-            /** @description equals, not_equals, contains, greater_than, less_than, regex */
+            /** @description equals, not_equals, contains, not_contains, regex, greater_than, less_than, greater_equals, less_equals */
             operator?: string;
             expected?: string;
             message?: string;

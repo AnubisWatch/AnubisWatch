@@ -84,6 +84,7 @@ function openCreate() {
 
 function addStep(dialog: HTMLElement) {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add Step' }))
+  fireEvent.change(within(dialog).getAllByPlaceholderText('Target URL or host:port').at(-1)!, { target: { value: 'https://example.com' } })
 }
 
 describe('Journeys', () => {
@@ -168,10 +169,9 @@ describe('Journeys', () => {
     fireEvent.change(within(dialog).getByPlaceholderText('Step name'), { target: { value: 'Connect' } })
     fireEvent.change(within(dialog).getByPlaceholderText('Target URL or host:port'), { target: { value: 'example.com:443' } })
     fireEvent.change(within(dialog).getByPlaceholderText('Timeout (s)'), { target: { value: '20' } })
-    const selects = within(dialog).getAllByRole('combobox')
-    fireEvent.change(selects[0], { target: { value: 'tcp' } })
-    fireEvent.change(selects[1], { target: { value: 'body_contains' } })
-    fireEvent.change(selects[2], { target: { value: 'contains' } })
+    fireEvent.change(within(dialog).getByLabelText('Step 1 type'), { target: { value: 'tcp' } })
+    fireEvent.change(within(dialog).getByLabelText('Step 1 assertion 1 type'), { target: { value: 'body_contains' } })
+    expect(within(dialog).getByLabelText('Step 1 assertion 1 comparison')).toHaveValue('contains')
     fireEvent.change(within(dialog).getByPlaceholderText('Expected'), { target: { value: 'welcome' } })
 
     fireEvent.click(within(dialog).getByText('+ Add'))
@@ -253,7 +253,7 @@ describe('Journeys', () => {
     const sparse: JourneyFixture = {
       id: 'sparse', name: 'Sparse', description: undefined, enabled: false,
       weight: 0, timeout: 0, step_count: 2, last_status: 'failed', avg_duration: 0,
-      success_rate: 0, steps: [{ assertions: undefined }, { assertions: [{}] }], continue_on_failure: true,
+      success_rate: 0, steps: [{ target: 'a.example', assertions: undefined }, { target: 'b.example', assertions: [{}] }], continue_on_failure: true,
     }
     await renderLoaded([sparse])
     fireEvent.click(screen.getByRole('button', { name: 'Edit journey Sparse' }))
@@ -290,9 +290,9 @@ describe('Journeys', () => {
   it('toggles, deletes with both confirmation results, and runs successfully', async () => {
     await renderLoaded([checkout, variants[1]])
     fireEvent.click(screen.getByRole('button', { name: 'Disable journey Checkout Flow' }))
-    await waitFor(() => expect(apiMocks.put).toHaveBeenCalledWith('/journeys/journey-1', { enabled: false }))
+    await waitFor(() => expect(apiMocks.put).toHaveBeenCalledWith('/journeys/journey-1', { ...checkout, enabled: false }))
     fireEvent.click(screen.getByRole('button', { name: 'Enable journey Failed DNS' }))
-    await waitFor(() => expect(apiMocks.put).toHaveBeenCalledWith('/journeys/j2', { enabled: true }))
+    await waitFor(() => expect(apiMocks.put).toHaveBeenCalledWith('/journeys/j2', { ...variants[1], enabled: true }))
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete journey Checkout Flow' }))
     await screen.findByRole('dialog')

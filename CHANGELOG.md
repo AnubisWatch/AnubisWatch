@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The journey form sets a step's method, headers and request body, saves values
+  from a response for later steps, and names the JSON value or header to check.
+  A journey that signs in could only be made through the API or a config file.
+- Journey steps can check that a response does not contain a text.
+
+### Fixed
+
+- Journeys can be switched off and on in the dashboard. The button failed
+  without a message.
+- The run history of a journey says why a step failed.
+- A journey step can expect a status code other than 200.
+- JSON paths work without the leading `$.` and reach into lists
+  (`data.items[0].id`). Such a path silently found nothing.
+- A step that uses a value an earlier step did not find fails with that reason,
+  instead of sending the text `${token}`.
+- The API refuses journey durations without a unit: `30` means 30 nanoseconds,
+  and every run timed out.
+- The manual describes journeys as they work.
+
 ## [0.5.10] - 2026-12-25
 
 ### Fixed

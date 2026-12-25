@@ -216,66 +216,37 @@ Journeys are multi-step synthetic tests that simulate user workflows.
 
 ### Creating a Journey
 
-1. Navigate to **Journeys** in the sidebar
-2. Click **Create Journey**
-3. Define steps:
+Navigate to **Journeys** and click **Create Journey**. This one signs in and
+then opens the account page:
 
-```yaml
-Name: User Login Flow
-Description: Test the complete login process
+1. **Add Step**, method `POST`, target `https://shop.example.com/api/login`.
+   Type the request body, such as `{"user": "test", "password": "..."}`, and add
+   the header `Content-Type: application/json`
+2. Under **Save from the response for later steps**, add a value named `token`,
+   from the JSON body, at `data.token`
+3. **Add Step**, target `https://shop.example.com/api/me`, with the header
+   `Authorization: Bearer ${token}`
+4. Under **The step passes when**, choose what to check in the response
 
-Steps:
-  1. Load Login Page
-     - URL: https://app.example.com/login
-     - Assert: Status 200
-     - Assert: Body contains "Sign In"
+Cookies set by one step are sent by the next ones. Steps run in order; after a
+failed step the rest is skipped unless **Continue on failure** is on. The clock
+icon on a journey's card opens its run history, which says why a step failed.
 
-  2. Submit Credentials
-     - URL: https://app.example.com/api/login
-     - Method: POST
-     - Body: {"email": "test@example.com", "password": "test123"}
-     - Assert: Status 200
-     - Assert: Response has "token"
+Header values and request bodies may hold secrets, so an edited journey shows
+them as `[REDACTED]`. Leave that text in place to keep the stored value.
 
-  3. Access Dashboard
-     - URL: https://app.example.com/dashboard
-     - Headers:
-         Authorization: Bearer ${step2.token}
-     - Assert: Status 200
-     - Assert: Body contains "Welcome"
-```
+A failing journey is shown on the Journeys page. It does not trigger alert
+rules: use a monitor for anything you must be told about.
 
-### Step Types
+### What a Step Can Check
 
-| Type | Description |
-|------|-------------|
-| HTTP Request | Make HTTP call and validate response |
-| Wait | Pause for specified duration |
-| Condition | Conditional execution based on previous step |
-| Extract | Extract data from response for later use |
-
-### Assertions
-
-```yaml
-# Status code
-Assert: Status 200
-Assert: Status >= 200 && Status < 300
-
-# Response body
-Assert: Body contains "success"
-Assert: Body matches "^Hello.*"
-
-# JSON path
-Assert: JSON $.status == "ok"
-Assert: JSON $.data.items length > 0
-
-# Headers
-Assert: Header content-type contains "json"
-Assert: Header x-request-id exists
-
-# Response time
-Assert: Latency < 500
-```
+| Check | Compares |
+|-------|----------|
+| Status code | The HTTP status. Without this check a step accepts only 200 |
+| Body | Whether the response contains a text, or does not |
+| JSON value | The value at a path such as `data.items[0].id` (`$.data.items[0].id` also works) |
+| Header | A response header, such as `content-type` |
+| Response time (ms) | How long the step took |
 
 ## Cluster Management
 
