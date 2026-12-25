@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -154,12 +155,7 @@ func TestMultiNodeClusterJoinByAddress(t *testing.T) {
 		}
 		return false
 	}, func() string { return clusterStateDump(append(append([]*clusterTestNode(nil), nodes...), joiner)...) })
-	time.Sleep(time.Second) // let the ownership hand-over settle
-	before := make(map[string]map[string]int, len(soulIDs))
-	for _, id := range soulIDs {
-		before[id] = checks.byNode(id)
-	}
-	time.Sleep(2500 * time.Millisecond)
+	before := settledOwnershipWindow(t, nodes, soulIDs, checks)
 	joinerOwns := 0
 	for _, id := range soulIDs {
 		probing := []string{}
@@ -189,6 +185,68 @@ func TestMultiNodeClusterJoinByAddress(t *testing.T) {
 	postJSON(t, client, leader.baseURL+"/api/v1/souls", map[string]any{
 		"name": "after-join", "type": "tcp", "target": "127.0.0.1:9", "weight": "1s", "timeout": "1s",
 	})
+}
+
+// settledOwnershipWindow waits for 2.5 s in which every soul keeps the same
+// single owner, and returns the check counts at its start. A member that loses
+// contact with the majority gives up its souls until contact returns, by
+// design. With this cluster's 200 ms election timeout a starved CI runner
+// causes that by itself, so a fixed wait could measure such a gap.
+func settledOwnershipWindow(t *testing.T, nodes []*clusterTestNode, soulIDs []string, checks *checkCounter) map[string]map[string]int {
+	t.Helper()
+	const (
+		settle = 1500 * time.Millisecond // a new owner's first check comes within one 1 s interval
+		window = 2500 * time.Millisecond
+	)
+	// owners returns "soul=node" for every soul, or "" unless each has one owner.
+	owners := func() string {
+		var b strings.Builder
+		for _, id := range soulIDs {
+			owner := ""
+			for _, node := range nodes {
+				if !node.deps.ClusterWork.Owns(id) {
+					continue
+				}
+				if owner != "" {
+					return ""
+				}
+				owner = node.id
+			}
+			if owner == "" {
+				return ""
+			}
+			fmt.Fprintf(&b, "%s=%s ", id, owner)
+		}
+		return b.String()
+	}
+
+	var (
+		current string
+		since   time.Time
+		before  map[string]map[string]int
+	)
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		now := owners()
+		if now == "" || now != current {
+			current, since, before = now, time.Now(), nil
+			continue
+		}
+		if before == nil {
+			if time.Since(since) >= settle {
+				before = make(map[string]map[string]int, len(soulIDs))
+				for _, id := range soulIDs {
+					before[id] = checks.byNode(id)
+				}
+				since = time.Now()
+			}
+			continue
+		}
+		if time.Since(since) >= window {
+			return before
+		}
+	}
+	t.Fatalf("ownership did not stay settled for %s within a minute; state:\n%s", settle+window, clusterStateDump(nodes...))
+	return nil
 }
 
 // writeJoinNodeConfig writes the config of a node that has no peers, does not
