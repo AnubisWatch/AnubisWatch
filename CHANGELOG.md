@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.9] - 2026-12-25
+
 ### Fixed
 
 - Planned maintenance no longer lowers the uptime on a status page. Checks
