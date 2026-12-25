@@ -161,7 +161,7 @@ func TestSoulCommandsWithRunningServer(t *testing.T) {
 	if err := store.SaveSoul(t.Context(), secret); err != nil {
 		t.Fatal(err)
 	}
-	stop, err := startControlSocket(dir, store, logger)
+	stop, err := startControlSocket(dir, store, false, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

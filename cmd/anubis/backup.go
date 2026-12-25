@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/AnubisWatch/anubiswatch/internal/backup"
 	"github.com/AnubisWatch/anubiswatch/internal/storage"
@@ -21,7 +23,7 @@ func errorLogger() *slog.Logger {
 
 // backupCommand handles backup subcommands
 func backupCommand() {
-	if len(os.Args) < 3 {
+	if len(os.Args) < 3 || wantsHelp(os.Args[2:]) {
 		fmt.Println("⚖️  Backup Management")
 		fmt.Println("────────────────────────────────────────────")
 		fmt.Println()
@@ -40,7 +42,7 @@ func backupCommand() {
 		fmt.Println("  --no-compress       Do not compress the backup")
 		fmt.Println("  --include-history   Include the last 7 days of judgments, uptime summaries,")
 		fmt.Println("                      journey runs and alert events")
-		fmt.Println("  --output <path>     Custom output path")
+		fmt.Println("  --output <path>     File or directory to write it to")
 		fmt.Println()
 		fmt.Println("Examples:")
 		fmt.Println("  anubis backup create")
@@ -67,6 +69,36 @@ func backupCommand() {
 	}
 }
 
+func wantsHelp(args []string) bool {
+	return slices.Contains(args, "--help") || slices.Contains(args, "-h") || (len(args) > 0 && args[0] == "help")
+}
+
+// exitUnknownOption stops at a misspelled option: ignored, it left out the
+// history of a backup, or restored what was to be skipped.
+func exitUnknownOption(command, option string) {
+	fmt.Fprintf(os.Stderr, "Error: unknown option %q\nRun 'anubis %s --help' for the options.\n", option, command)
+	os.Exit(1)
+}
+
+// exitStorageError explains why the data could not be opened.
+func exitStorageError(action string, err error) {
+	fmt.Fprintf(os.Stderr, "Error %s: %v\n", action, err)
+	if errors.Is(err, os.ErrPermission) {
+		fmt.Fprintln(os.Stderr, "Run this command with sudo.")
+	}
+	os.Exit(1)
+}
+
+// outputFile returns the file --output names: path itself, or name inside it
+// when it is a directory or ends in a slash. A missing directory is created.
+func outputFile(path, name string) (string, error) {
+	info, err := os.Stat(path)
+	if (err == nil && info.IsDir()) || os.IsPathSeparator(path[len(path)-1]) {
+		path = filepath.Join(path, name)
+	}
+	return path, os.MkdirAll(filepath.Dir(path), 0o700)
+}
+
 // backupCreate creates a new backup
 func backupCreate() {
 	compress := true
@@ -83,9 +115,17 @@ func backupCreate() {
 		case "--include-history":
 			includeHistory = true
 		case "--output", "-o":
-			if i+1 < len(os.Args) {
-				outputPath = os.Args[i+1]
-				i++
+			if i+1 >= len(os.Args) || os.Args[i+1] == "" {
+				fmt.Fprintln(os.Stderr, "Error: --output needs a path")
+				os.Exit(1)
+			}
+			i++
+			outputPath = os.Args[i]
+		case "--config", "-c": // read by loadLocalCLIConfig
+			i++
+		default:
+			if !strings.HasPrefix(os.Args[i], "--config=") {
+				exitUnknownOption("backup", os.Args[i])
 			}
 		}
 	}
@@ -94,17 +134,20 @@ func backupCreate() {
 
 	created, path, err := createBackup(compress, includeHistory)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error creating backup: %v\n", err)
-		os.Exit(1)
+		exitStorageError("creating backup", err)
 	}
 
 	// Move to custom path if specified
 	if outputPath != "" {
-		if err := moveFile(path, outputPath); err != nil {
-			fmt.Fprintf(os.Stderr, "Error moving backup to output path: %v\n", err)
+		dest, err := outputFile(outputPath, filepath.Base(path))
+		if err == nil {
+			err = moveFile(path, dest)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error moving backup to output path: %v\nThe backup is kept at %s\n", err, path)
 			os.Exit(1)
 		}
-		path = outputPath
+		path = dest
 	}
 
 	fmt.Println("✓ Backup created successfully")
@@ -122,6 +165,11 @@ func backupCreate() {
 	fmt.Printf("  Alert Rules:    %d\n", created.Metadata.AlertRules)
 	fmt.Printf("  Status Pages:   %d\n", created.Metadata.StatusPages)
 	fmt.Printf("  Journeys:       %d\n", created.Metadata.Journeys)
+	if includeHistory {
+		fmt.Println("  History:        last 7 days")
+	} else {
+		fmt.Println("  History:        not included (add --include-history)")
+	}
 }
 
 // createBackup writes a backup to <data>/backups: directly when the server is
@@ -136,10 +184,23 @@ func createBackup(compress, includeHistory bool) (*backup.Backup, string, error)
 	}
 	defer store.Close()
 	mgr := backup.NewManager(store, getDataDir(), errorLogger())
+	if runsClustered(clusterEnvFile) {
+		mgr.UseClusterAccounts()
+	}
 	if err := mgr.Init(); err != nil {
 		return nil, "", err
 	}
 	return mgr.Create(context.Background(), backupOptions(compress, includeHistory))
+}
+
+// runsClustered reports whether the installed server is a cluster node:
+// `anubis cluster` writes that to envFile, other setups to the config file.
+func runsClustered(envFile string) bool {
+	if cfg := loadCLIConfig(); cfg != nil && cfg.Necropolis.Enabled {
+		return true
+	}
+	lines, err := (&clusterSetup{envFile: envFile}).readEnv()
+	return err == nil && slices.Contains(strings.Fields(envValue(lines, "ANUBIS_ARGS")), "--cluster")
 }
 
 // openLocalBackupManager validates the selected configuration even for
@@ -180,12 +241,13 @@ func backupList() {
 	fmt.Println("⚖️  Available Backups")
 	fmt.Println("────────────────────────────────────────────────────────────")
 	fmt.Println()
-	fmt.Printf("%-40s %-12s %-20s\n", "Filename", "Size", "Created")
+	fmt.Printf("%-70s %-12s %-20s\n", "Filename", "Size", "Created")
 	fmt.Println("────────────────────────────────────────────────────────────")
 
 	for _, b := range backups {
-		fmt.Printf("%-40s %-12s %-20s\n",
-			truncate(b.Filename, 38),
+		// The full name: backup info and delete need it.
+		fmt.Printf("%-70s %-12s %-20s\n",
+			b.Filename,
 			formatBytes(b.Size),
 			b.CreatedAt.Format("2006-01-02 15:04"))
 	}
@@ -234,7 +296,11 @@ func backupInfo() {
 		os.Exit(1)
 	}
 
-	b, err := mgr.Get(filename)
+	open := mgr.Get
+	if filepath.Base(filename) != filename {
+		open = mgr.Open // a path, such as one given to --output
+	}
+	b, err := open(filename)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error reading backup: %v\n", err)
 		os.Exit(1)
@@ -256,11 +322,24 @@ func backupInfo() {
 	fmt.Printf("  Alert Rules:    %d\n", b.Metadata.AlertRules)
 	fmt.Printf("  Status Pages:   %d\n", b.Metadata.StatusPages)
 	fmt.Printf("  Journeys:       %d\n", b.Metadata.Journeys)
+	fmt.Printf("  User Accounts:  %d\n", b.Users())
+	fmt.Printf("  Check Results:  %d\n", len(b.Data.Judgments))
+	warnMissingPasswords(b)
+}
+
+// warnMissingPasswords tells which accounts an old archive cannot restore.
+func warnMissingPasswords(b *backup.Backup) {
+	if n := b.UsersWithoutPassword(); n > 0 {
+		fmt.Println()
+		fmt.Printf("⚠️  This backup was made before v0.5.7 and lacks the passwords and roles of %d\n", n)
+		fmt.Println("   user account(s) besides the administrator. Members this server does not know")
+		fmt.Println("   yet cannot sign in: remove them under Settings and add them again.")
+	}
 }
 
 // restoreCommand handles restore operations
 func restoreCommand() {
-	if len(os.Args) < 3 {
+	if len(os.Args) < 3 || wantsHelp(os.Args[2:]) {
 		fmt.Println("⚖️  Restore from Backup")
 		fmt.Println("────────────────────────────────────────────")
 		fmt.Println()
@@ -307,6 +386,12 @@ func restoreCommand() {
 			force = true
 		case "--allow-unsigned":
 			allowUnsigned = true
+		case "--config", "-c": // read by loadLocalCLIConfig
+			i++
+		default:
+			if !strings.HasPrefix(os.Args[i], "--config=") {
+				exitUnknownOption("restore", os.Args[i])
+			}
 		}
 	}
 
@@ -318,9 +403,25 @@ func restoreCommand() {
 
 	// Verify backup file exists
 	if _, err := os.Stat(backupFile); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: Backup file not found: %s\n", backupFile)
+		if errors.Is(err, os.ErrNotExist) {
+			err = fmt.Errorf("backup file not found: %s", backupFile)
+		}
+		exitStorageError("opening the backup", err)
+	}
+
+	// Open storage first: nobody should confirm a restore that cannot start.
+	store, err := openLocalStorage()
+	if errors.Is(err, storage.ErrDataDirLocked) {
+		fmt.Fprintln(os.Stderr, "Error: the server is running. Stop it, restore, and start it again:")
+		fmt.Fprintln(os.Stderr, "  sudo systemctl stop anubis")
+		fmt.Fprintf(os.Stderr, "  sudo anubis restore %s\n", strings.Join(os.Args[2:], " "))
+		fmt.Fprintln(os.Stderr, "  sudo systemctl start anubis")
 		os.Exit(1)
 	}
+	if err != nil {
+		exitStorageError("opening storage", err)
+	}
+	defer store.Close()
 
 	// Confirm with user
 	if !force {
@@ -337,14 +438,6 @@ func restoreCommand() {
 		}
 		fmt.Println()
 	}
-
-	// Open storage
-	store, err := openLocalStorage()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error opening storage: %v\n", err)
-		os.Exit(1)
-	}
-	defer store.Close()
 
 	// Create backup manager
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
@@ -378,5 +471,12 @@ func restoreCommand() {
 	fmt.Println()
 	fmt.Println("✓ Restore completed successfully")
 	fmt.Println()
-	fmt.Println("Note: Some changes may require a server restart to take full effect.")
+	fmt.Println("Now start the server: sudo systemctl start anubis")
+	fmt.Println()
+	fmt.Println("Members sign in with their passwords from the backup. The administrator does too,")
+	fmt.Println("unless this server's config file has another password (auth.local.admin_password):")
+	fmt.Println("then that one applies.")
+	if restored, err := mgr.Open(backupFile); err == nil {
+		warnMissingPasswords(restored)
+	}
 }

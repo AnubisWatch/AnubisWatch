@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Backups hold every user account with its password and roles. They held only
+  the administrator's password, so after a restore no other member could sign
+  in. **Make a new backup after upgrading:** older archives cannot be completed.
+  Restoring one now keeps the passwords the server knows and tells which
+  accounts are affected.
+- A backup from a cluster holds the accounts of the cluster. It held those the
+  node had before it joined.
+- `anubis backup create` and `anubis restore` refuse an unknown option. A
+  misspelled `--include-history` made a backup without history, and a misspelled
+  `--skip-…` was restored anyway.
+- `anubis restore` says to stop the server when it runs, instead of asking to
+  sign in, and explains which passwords apply afterwards.
+- `anubis backup create --output` creates a missing directory and accepts an
+  existing one. `anubis backup info` accepts a path, and `anubis backup list`
+  shows complete file names.
+- docs/BACKUP.md describes steps that work. Its recovery steps used files that
+  AnubisWatch never had.
+
+### Security
+
+- Backups of a cluster no longer contain login sessions and password-reset
+  tokens.
+
 ## [0.5.6] - 2026-12-25
 
 ### Fixed

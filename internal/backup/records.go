@@ -15,7 +15,9 @@ import (
 
 // Records that describe this node or its Raft state rather than the user's
 // data. Restoring them onto another node would give it the wrong identity.
-var nodeLocalPrefixes = []string{"raft/", "system/cluster/", "system/jackals/"}
+// system/auth/ is a cluster's shared account state, which includes login
+// sessions; its accounts travel in the Auth section instead.
+var nodeLocalPrefixes = []string{"raft/", "system/cluster/", "system/jackals/", "system/auth/"}
 
 // History collections, the second key segment under a workspace. They are
 // backed up only with --include-history.
@@ -165,16 +167,53 @@ func (m *Manager) restoreJudgments(ctx context.Context, storage RestoreStorage, 
 	return failed, nil
 }
 
-// authState is the part of sessions.json that is backed up: accounts and the
-// admin password, not live sessions, reset tokens or lockouts.
+// sharedAuthKey is where a cluster keeps the accounts all its nodes use. The
+// sessions.json of its nodes is not updated any more.
+const sharedAuthKey = "system/auth/state"
+
+// authState is the part of the stored accounts that is backed up: users with
+// their passwords and roles, not live sessions, reset tokens, invitations or
+// lockouts.
 type authState struct {
-	Users             json.RawMessage `json:"users,omitempty"`
-	AdminEmail        string          `json:"admin_email,omitempty"`
-	AdminPasswordHash string          `json:"admin_password_hash,omitempty"`
-	AdminSeedHash     string          `json:"admin_seed_hash,omitempty"`
+	Users             map[string]json.RawMessage `json:"users,omitempty"`
+	AdminEmail        string                     `json:"admin_email,omitempty"`
+	AdminPasswordHash string                     `json:"admin_password_hash,omitempty"`
+	AdminSeedHash     string                     `json:"admin_seed_hash,omitempty"`
+	// Accounts holds each user's password hash, roles and disabled flag.
+	// Archives written before 0.5.7 lack it.
+	Accounts map[string]json.RawMessage `json:"accounts,omitempty"`
 }
 
+// sharedAuth is the stored form of a cluster's accounts
+// (auth.ClusterAuthState).
+type sharedAuth struct {
+	Revision uint64          `json:"revision"`
+	Data     json.RawMessage `json:"data"`
+	Receipts json.RawMessage `json:"receipts"`
+}
+
+// UseClusterAccounts makes backups take the accounts from the state the
+// cluster shares rather than from this node's own file.
+func (m *Manager) UseClusterAccounts() { m.clusterAccounts = true }
+
 func (m *Manager) collectAuth() (json.RawMessage, error) {
+	var state *authState
+	var err error
+	if m.clusterAccounts {
+		if state, err = readSharedAuth(m.storage); err != nil {
+			return nil, err
+		}
+	}
+	if state == nil {
+		if state, err = m.readAuthFile(); err != nil || state == nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(state)
+}
+
+// readAuthFile returns the accounts in sessions.json, or nil without one.
+func (m *Manager) readAuthFile() (*authState, error) {
 	data, err := os.ReadFile(filepath.Join(m.dataDir, sessionsFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -186,16 +225,109 @@ func (m *Manager) collectAuth() (json.RawMessage, error) {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", sessionsFile, err)
 	}
-	return json.Marshal(state)
+	return &state, nil
 }
 
-// restoreAuth replaces sessions.json with the backed-up accounts. Existing
-// login sessions end, which is what a restore should do.
-func (m *Manager) restoreAuth(raw json.RawMessage) error {
+// readSharedAuth returns the accounts a cluster shares, or nil when store
+// holds none.
+func readSharedAuth(store any) (*authState, error) {
+	shared, err := loadSharedAuth(store)
+	if err != nil || shared == nil {
+		return nil, err
+	}
+	return parseSharedAuth(shared)
+}
+
+func parseSharedAuth(shared *sharedAuth) (*authState, error) {
 	var state authState
-	if err := json.Unmarshal(raw, &state); err != nil {
+	if err := json.Unmarshal(shared.Data, &state); err != nil {
+		return nil, fmt.Errorf("parse the cluster's accounts: %w", err)
+	}
+	return &state, nil
+}
+
+func loadSharedAuth(store any) (*sharedAuth, error) {
+	src, ok := store.(RecordSource)
+	if !ok {
+		return nil, nil
+	}
+	found, err := src.PrefixScan(sharedAuthKey)
+	if err != nil {
+		return nil, err
+	}
+	raw, ok := found[sharedAuthKey]
+	if !ok {
+		return nil, nil
+	}
+	var shared sharedAuth
+	if err := json.Unmarshal(raw, &shared); err != nil {
+		return nil, fmt.Errorf("parse the cluster's accounts: %w", err)
+	}
+	return &shared, nil
+}
+
+// archivedAuth returns the accounts of an archive, or nil when it has none.
+// Archives written before 0.5.7 hold no passwords or roles, except those of a
+// cluster, which carry its shared state among the records.
+func archivedAuth(data *BackupData) (*authState, error) {
+	if len(data.Auth) == 0 {
+		return nil, nil
+	}
+	var state authState
+	if err := json.Unmarshal(data.Auth, &state); err != nil {
+		return nil, err
+	}
+	raw, ok := data.Records[sharedAuthKey]
+	if len(state.Accounts) > 0 || !ok {
+		return &state, nil
+	}
+	var shared sharedAuth
+	if err := json.Unmarshal(raw, &shared); err != nil {
+		return nil, fmt.Errorf("parse the cluster's accounts: %w", err)
+	}
+	return parseSharedAuth(&shared)
+}
+
+// restoreAuth replaces the node's accounts with the backed-up ones. Existing
+// login sessions end, which is what a restore should do.
+func (m *Manager) restoreAuth(store RestoreStorage, state *authState) error {
+	shared, err := loadSharedAuth(store)
+	if err != nil {
 		return err
 	}
+	if len(state.Accounts) == 0 {
+		// The archive does not know the passwords; keep those the node has.
+		current, err := m.readAuthFile()
+		if shared != nil {
+			current, err = parseSharedAuth(shared)
+		}
+		if err == nil && current != nil {
+			state.Accounts = make(map[string]json.RawMessage)
+			for id, account := range current.Accounts {
+				if _, ok := state.Users[id]; ok {
+					state.Accounts[id] = account
+				}
+			}
+		}
+	}
+	// A node that ran in a cluster reads the shared state, not the file.
+	if sink, ok := store.(RecordSink); ok && shared != nil {
+		data, err := json.Marshal(state)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(sharedAuth{Revision: shared.Revision + 1, Data: data, Receipts: json.RawMessage("[]")})
+		if err != nil {
+			return err
+		}
+		if err := sink.Put(sharedAuthKey, raw); err != nil {
+			return err
+		}
+	}
+	return m.writeAuthFile(state)
+}
+
+func (m *Manager) writeAuthFile(state *authState) error {
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err

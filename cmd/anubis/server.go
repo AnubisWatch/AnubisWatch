@@ -248,7 +248,8 @@ func (s *Server) Start(ctx context.Context) error {
 	// Live backups are a convenience: a file system without Unix sockets, or a
 	// path too long for one, must not keep the monitoring from starting.
 	if s.deps.Store != nil {
-		stop, err := startControlSocket(cfg.Storage.Path, s.deps.Store, logger)
+		_, inCluster := s.deps.Authenticator.(*auth.ClusterAuthenticator)
+		stop, err := startControlSocket(cfg.Storage.Path, s.deps.Store, inCluster, logger)
 		if err != nil {
 			logger.Warn("live backup is unavailable; stop the server to back it up", "err", err)
 		} else {

@@ -27,10 +27,11 @@ import (
 
 // Manager handles backup and restore operations
 type Manager struct {
-	storage    BackupStorage
-	logger     *slog.Logger
-	dataDir    string
-	backupsDir string
+	storage         BackupStorage
+	logger          *slog.Logger
+	dataDir         string
+	backupsDir      string
+	clusterAccounts bool // see UseClusterAccounts
 }
 
 // BackupStorage interface for data access
@@ -132,8 +133,8 @@ type BackupData struct {
 	// restore uses it instead of the typed sections above, which are kept
 	// for readability and for `backup info`.
 	Records map[string][]byte `json:"records,omitempty"`
-	// Auth holds the local user accounts and admin password hash from
-	// sessions.json. Login sessions and reset tokens are left out.
+	// Auth holds the user accounts with their password hashes and roles
+	// (see authState). Login sessions and reset tokens are left out.
 	Auth json.RawMessage `json:"auth,omitempty"`
 }
 
@@ -415,6 +416,11 @@ func (m *Manager) Restore(ctx context.Context, storage RestoreStorage, backupPat
 		}
 	}
 
+	auth, err := archivedAuth(&backup.Data)
+	if err != nil {
+		return fmt.Errorf("failed to read the user accounts: %w", err)
+	}
+
 	failed := 0
 	if len(backup.Data.Records) > 0 {
 		failedRecords, err := m.restoreRecords(sink, backup.Data.Records, opts)
@@ -445,8 +451,8 @@ func (m *Manager) Restore(ctx context.Context, storage RestoreStorage, backupPat
 			"failed_records", failed)
 		return &PartialRestoreError{FailedRecords: failed}
 	}
-	if opts.IncludeUsers && len(backup.Data.Auth) > 0 {
-		if err := m.restoreAuth(backup.Data.Auth); err != nil {
+	if opts.IncludeUsers && auth != nil {
+		if err := m.restoreAuth(storage, auth); err != nil {
 			return fmt.Errorf("failed to restore user accounts: %w", err)
 		}
 		m.logger.Info("Restored user accounts")
@@ -684,6 +690,28 @@ func (m *Manager) Get(filename string) (*Backup, error) {
 	}
 
 	return m.readBackupFile(path)
+}
+
+// Open reads a backup at any path.
+func (m *Manager) Open(path string) (*Backup, error) { return m.readBackupFile(path) }
+
+// UsersWithoutPassword returns how many accounts besides the administrator an
+// archive restores without a password, because it was written before 0.5.7.
+func (b *Backup) UsersWithoutPassword() int {
+	state, err := archivedAuth(&b.Data)
+	if err != nil || state == nil || len(state.Accounts) > 0 {
+		return 0
+	}
+	return max(0, len(state.Users)-1)
+}
+
+// Users returns how many user accounts the archive holds.
+func (b *Backup) Users() int {
+	state, err := archivedAuth(&b.Data)
+	if err != nil || state == nil {
+		return 0
+	}
+	return len(state.Users)
 }
 
 // Helper methods
