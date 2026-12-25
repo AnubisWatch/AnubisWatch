@@ -27,6 +27,9 @@ type update struct {
 // not repeat a notification already sent. Escalations and appended events
 // keep the status and send nothing, and a status older than the recency
 // window (log replay after a restart) is never mailed.
+//
+// Every alert rule that covers a soul opens an incident of its own. Visitors
+// are told about the service, not the rules: see serviceOutage.
 func (h *Handler) NotifyIncident(incident *core.Incident) {
 	s := h.subs
 	if s == nil || incident == nil || incident.ID == "" {
@@ -43,8 +46,9 @@ func (h *Handler) NotifyIncident(incident *core.Incident) {
 		}
 	}
 	s.seen[incident.ID] = status
+	news := (!seen || prev != status) && s.trackOutage(incident)
 	s.seenMu.Unlock()
-	if seen && prev == status {
+	if !news {
 		return
 	}
 
@@ -83,11 +87,11 @@ func (h *Handler) NotifyIncident(incident *core.Incident) {
 	if at.IsZero() || s.now().Sub(at) > notifyRecencyWindow {
 		return
 	}
-	if s.shouldNotify != nil && !s.shouldNotify() {
-		return
-	}
 	soulID, workspace := incident.SoulID, incident.WorkspaceID
 	s.submit(func() {
+		if s.shouldNotify != nil && !s.shouldNotify() {
+			return
+		}
 		lister, ok := h.repository.(PageLister)
 		if !ok {
 			return
@@ -104,6 +108,64 @@ func (h *Handler) NotifyIncident(incident *core.Incident) {
 			s.sendToSubscribers(page, u)
 		}
 	})
+}
+
+// serviceOutage is what subscribers were last told about one soul.
+type serviceOutage struct {
+	status core.IncidentStatus
+	// incidents opened during the current outage. One left open after the
+	// service recovered (its rule does not resolve by itself) is not among
+	// them, so closing it later says nothing about a newer outage.
+	incidents map[string]bool
+}
+
+// trackOutage records an incident's new status for its soul and reports
+// whether it is news to subscribers: the first incident of an outage, its
+// first acknowledgement and its first resolution are. An outage this node has
+// not seen (it restarted) counts as news. The caller holds seenMu.
+func (s *subscriptions) trackOutage(incident *core.Incident) bool {
+	workspace := incident.WorkspaceID
+	if workspace == "" {
+		workspace = "default"
+	}
+	key := workspace + "/" + incident.SoulID
+	outage := s.outages[key]
+	if outage == nil {
+		if len(s.outages) >= maxTrackedIncidentStates {
+			for k, o := range s.outages {
+				if o.status == core.IncidentResolved {
+					delete(s.outages, k)
+				}
+			}
+		}
+		outage = &serviceOutage{status: incident.Status, incidents: map[string]bool{incident.ID: true}}
+		s.outages[key] = outage
+		if incident.Status == core.IncidentResolved {
+			outage.incidents = nil
+		}
+		return true
+	}
+	switch incident.Status {
+	case core.IncidentOpen:
+		if outage.status != core.IncidentResolved {
+			outage.incidents[incident.ID] = true
+			return false
+		}
+		outage.incidents = map[string]bool{incident.ID: true}
+	case core.IncidentAcked:
+		if outage.status != core.IncidentOpen || !outage.incidents[incident.ID] {
+			return false
+		}
+	case core.IncidentResolved:
+		if outage.status == core.IncidentResolved || !outage.incidents[incident.ID] {
+			return false
+		}
+		outage.incidents = nil
+	default:
+		return false
+	}
+	outage.status = incident.Status
+	return true
 }
 
 // NotifyStatusPageChange emails subscribers about incidents an operator

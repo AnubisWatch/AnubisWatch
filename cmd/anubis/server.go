@@ -827,7 +827,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		shouldNotify := func() bool { return true }
 		if clusterMgr != nil && clusterMgr.IsClustered() {
 			// Incident hooks fire on every node; only the Pharaoh mails.
-			shouldNotify = clusterMgr.IsLeader
+			shouldNotify = func() bool { return leaderAfterElection(clusterMgr, leaderWait) }
 		}
 		statusPageHandler.EnableSubscriptions(statuspage.SubscriptionOptions{
 			Mailer:       mailQueue,

@@ -72,7 +72,8 @@ type SubscriptionOptions struct {
 	// ClientIP resolves the client address for rate limiting; RemoteAddr when nil.
 	ClientIP func(*http.Request) string
 	// ShouldNotify reports whether this node sends incident notifications.
-	// In a cluster only the leader does; nil means always (single node).
+	// In a cluster only the leader does; nil means always (single node). It
+	// runs on a background worker and may wait for an election to finish.
 	ShouldNotify func() bool
 	Logger       *slog.Logger
 }
@@ -98,6 +99,8 @@ type subscriptions struct {
 
 	seenMu sync.Mutex
 	seen   map[string]string // alert incident ID -> last status notified/observed
+	// outages holds what subscribers were told per soul ("workspace/soul").
+	outages map[string]*serviceOutage
 
 	jobs chan func()
 }
@@ -134,6 +137,7 @@ func (h *Handler) EnableSubscriptions(opts SubscriptionOptions) *Handler {
 		addrLimiter:  newWindowLimiter(addressConfirmLimit, addressConfirmWindow),
 		pageLimiter:  newWindowLimiter(pageConfirmLimit, pageConfirmWindow),
 		seen:         make(map[string]string),
+		outages:      make(map[string]*serviceOutage),
 		jobs:         make(chan func(), 256),
 	}
 	go func() {
@@ -499,7 +503,7 @@ func (s *subscriptions) confirmationEmail(page *core.StatusPage, sub *core.Statu
 	name := page.Name
 	msg := mail.Message{
 		To:      sub.Email,
-		Subject: oneLine("Confirm your subscription to " + name + " status updates"),
+		Subject: oneLine("Confirm your subscription to " + name),
 		Kind:    "subscription_confirm",
 		Text: "Someone (hopefully you) asked to receive status updates for " + name + " at this address.\n\n" +
 			"Confirm the subscription within 48 hours:\n" + confirm + "\n\n" +

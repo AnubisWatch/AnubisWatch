@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
 	"github.com/AnubisWatch/anubiswatch/internal/mail"
@@ -25,6 +26,23 @@ func newMailQueue(cfg *core.Config, logger *slog.Logger) (*mail.Queue, error) {
 		"tls", cfg.Mail.EffectiveTLS(),
 		"public_url", cfg.Server.PublicBaseURL())
 	return mail.NewQueue(mailer, logger, mail.QueueOptions{}), nil
+}
+
+// leaderWait bounds how long a notification waits for a cluster leader.
+const leaderWait = 30 * time.Second
+
+// leaderAfterElection reports whether this node is the leader, waiting up to
+// wait while the cluster has none. The node that opened an incident may do so
+// during an election and then win it: asking it at once would find no leader,
+// and nobody would send the email.
+func leaderAfterElection(mgr interface {
+	HasQuorum() bool
+	IsLeader() bool
+}, wait time.Duration) bool {
+	for deadline := time.Now().Add(wait); !mgr.HasQuorum() && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+	}
+	return mgr.IsLeader()
 }
 
 // incidentHook feeds alert incidents to the live WebSocket stream and, when
