@@ -187,9 +187,10 @@ values file, not the values file content.
 
 ## Offline backup and recovery drill
 
-For the supported single-node deployment, schedule a maintenance window: the
-backup/restore CLI opens the embedded data directory exclusively, so stop the
-server before either operation. Never run a drill against the production PVC.
+For the supported single-node deployment, schedule a maintenance window: a
+restore opens the embedded data directory exclusively, so stop the server
+first. A backup also works while the server runs; stop it when the archive must
+match the inventory of step 1 exactly. Never run a drill against the production PVC.
 Keep the backup, matching configuration, and storage encryption keys in
 protected recovery storage. Creating a logical backup requires the key that
 opens the encrypted source database. Physical data-file recovery also needs

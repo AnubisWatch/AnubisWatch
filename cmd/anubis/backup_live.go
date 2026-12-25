@@ -51,8 +51,11 @@ func controlSocketPath(dataDir string) string {
 // startControlSocket serves live backups until the returned function is called.
 // The caller holds the data directory's lock, so a socket already there is a
 // leftover of a dead process.
-func startControlSocket(dataDir string, store backup.BackupStorage, logger *slog.Logger) (func(), error) {
+func startControlSocket(dataDir string, store backup.BackupStorage, inCluster bool, logger *slog.Logger) (func(), error) {
 	mgr := backup.NewManager(store, dataDir, logger)
+	if inCluster {
+		mgr.UseClusterAccounts()
+	}
 	if err := mgr.Init(); err != nil {
 		return nil, err
 	}

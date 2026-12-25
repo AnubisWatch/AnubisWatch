@@ -43,7 +43,7 @@ func TestLiveBackupRestoresElsewhere(t *testing.T) {
 
 	// A killed server leaves its socket behind.
 	for range 2 {
-		stop, err := startControlSocket(dir, store, logger)
+		stop, err := startControlSocket(dir, store, false, logger)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +93,7 @@ func TestControlSocketKeepsForeignFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := startControlSocket(dir, nil, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+	if _, err := startControlSocket(dir, nil, false, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
 		t.Fatal("a regular file was replaced")
 	}
 	if data, _ := os.ReadFile(path); string(data) != "mine" {

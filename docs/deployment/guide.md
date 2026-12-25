@@ -284,9 +284,11 @@ For an operator-focused deployment, smoke-test, and rollback flow, use the
 ### Backup & Recovery
 
 ```bash
-# With the server stopped; see docs/BACKUP.md
-anubis backup create --include-history --output ./backup.json.gz
-anubis restore ./backup.json.gz
+# Works while the server runs; see docs/BACKUP.md
+sudo anubis backup create --include-history --output ./backup.json.gz
+
+# Restoring needs the server stopped
+sudo anubis restore ./backup.json.gz
 ```
 
 ### CORS Configuration
