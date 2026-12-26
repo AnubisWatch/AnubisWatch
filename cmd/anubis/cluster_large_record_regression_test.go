@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,23 @@ func TestClusterLargeRecords(t *testing.T) {
 	}
 	nodes := make([]*clusterTestNode, 3)
 	for i := range nodes {
-		nodes[i] = bootClusterNode(t, ids[i], writeClusterNodeConfig(t, i, ids, addrs, ports[i], email, password, "hash"), ports[i])
+		config := writeClusterNodeConfig(t, i, ids, addrs, ports[i], email, password, "hash")
+		// The shared config elects after 200 ms. Under the race detector it takes
+		// longer than that to encode a record of this size, so use the defaults.
+		data, err := os.ReadFile(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for from, to := range map[string]string{`"election_timeout": "200ms"`: `"election_timeout": "1s"`, `"heartbeat_timeout": "100ms"`: `"heartbeat_timeout": "300ms"`} {
+			if !bytes.Contains(data, []byte(from)) {
+				t.Fatalf("%s not found in the test config", from)
+			}
+			data = bytes.Replace(data, []byte(from), []byte(to), 1)
+		}
+		if err := os.WriteFile(config, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		nodes[i] = bootClusterNode(t, ids[i], config, ports[i])
 	}
 	defer func() {
 		for _, n := range nodes {
@@ -46,8 +63,12 @@ func TestClusterLargeRecords(t *testing.T) {
 		follower = nodes[1]
 	}
 
+	clients := map[*clusterTestNode]*http.Client{}
+	for _, node := range []*clusterTestNode{leader, follower} {
+		clients[node], _ = loginAsAdmin(t, node.baseURL, email, password)
+	}
 	save := func(node *clusterTestNode, size int) (int, string) {
-		client, _ := loginAsAdmin(t, node.baseURL, email, password)
+		client := clients[node]
 		body, _ := json.Marshal(map[string]any{"name": fmt.Sprintf("size-%d", size), "description": strings.Repeat("x", size), "widgets": []any{}, "refresh_sec": 60})
 		resp, err := client.Post(node.baseURL+"/api/v1/dashboards", "application/json", bytes.NewReader(body))
 		if err != nil {
