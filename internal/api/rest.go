@@ -4266,6 +4266,9 @@ func (s *RESTServer) internalError(ctx *Context, err error, context string) erro
 	if refused, werr := quotaExceeded(ctx, err); refused {
 		return werr
 	}
+	if core.IsRecordTooLarge(err) {
+		return ctx.Error(http.StatusRequestEntityTooLarge, "too large to save: make it smaller or split it up")
+	}
 	s.logger.Error("internal server error", "context", context, "error", err, "path", ctx.Request.URL.Path)
 	return ctx.Error(http.StatusInternalServerError, "internal server error")
 }

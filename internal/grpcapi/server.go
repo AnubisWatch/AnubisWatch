@@ -1162,6 +1162,7 @@ func (s *Server) DeleteSoul(ctx context.Context, req *v1.DeleteSoulRequest) (*em
 // predicate the REST API answers with 503) is codes.Unavailable, which
 // clients treat as retryable; a workspace quota refusal is
 // codes.ResourceExhausted naming the quota and its limit (REST answers 409);
+// a record over the storage limit is codes.InvalidArgument (REST answers 413);
 // anything else is codes.Internal. Every mutating RPC reports its store
 // failure through here.
 func writeError(err error, what string) error {
@@ -1177,6 +1178,9 @@ func writeError(err error, what string) error {
 			msg += " (leader " + raftErr.NodeID + ")"
 		}
 		return status.Error(codes.Unavailable, msg)
+	}
+	if core.IsRecordTooLarge(err) {
+		return status.Error(codes.InvalidArgument, what+": too large to save")
 	}
 	return status.Errorf(codes.Internal, "%s: %v", what, err)
 }

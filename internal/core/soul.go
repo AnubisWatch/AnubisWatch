@@ -786,8 +786,26 @@ func WriteOutcomeUnknown(err error) bool {
 	return errors.As(err, &raftErr) && raftErr.Code == ErrLeadershipLost
 }
 
+// RecordTooLargeError reports a write that does not fit in one storage record.
+type RecordTooLargeError struct {
+	Limit int // bytes, as encoded for the write-ahead log
+}
+
+func (e *RecordTooLargeError) Error() string {
+	return fmt.Sprintf("record too large: exceeds the maximum encoded size of %d bytes", e.Limit)
+}
+
+// IsRecordTooLarge reports whether err means that a write was refused for its
+// size, here or by the cluster's leader. Repeating it cannot succeed.
+func IsRecordTooLarge(err error) bool {
+	var tooLarge *RecordTooLargeError
+	var raftErr *RaftError
+	return errors.As(err, &tooLarge) || errors.As(err, &raftErr) && raftErr.Code == ErrRecordTooLarge
+}
+
 // Common Raft error codes
 const (
+	ErrRecordTooLarge     = "RECORD_TOO_LARGE"
 	ErrNotLeader          = "NOT_LEADER"
 	ErrNoLeader           = "NO_LEADER"
 	ErrLeadershipLost     = "LEADERSHIP_LOST"

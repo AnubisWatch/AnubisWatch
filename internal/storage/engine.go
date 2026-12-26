@@ -499,7 +499,16 @@ func (db *CobaltDB) putMany(values map[string][]byte) error {
 	sort.Strings(keys)
 	db.writeMu.Lock()
 	defer db.writeMu.Unlock()
-	if err := db.wal.AppendBatch(stored); err != nil {
+	// A batch encodes its values twice. A single one is written like Put does,
+	// so that whatever Put accepts fits here too: a cluster follower stores with
+	// this what the leader stored with Put.
+	var err error
+	if len(keys) == 1 {
+		err = db.wal.Append(keys[0], stored[keys[0]])
+	} else {
+		err = db.wal.AppendBatch(stored)
+	}
+	if err != nil {
 		return fmt.Errorf("WAL batch append failed: %w", err)
 	}
 	db.data.mu.Lock()
@@ -1289,7 +1298,7 @@ func writeEntryLocked(f *os.File, entry walEntry) (int, error) {
 
 	data, _ := json.Marshal(entry)
 	if len(data) > maxWALEntryBytes {
-		return 0, fmt.Errorf("WAL entry exceeds maximum encoded size of %d bytes", maxWALEntryBytes)
+		return 0, &core.RecordTooLargeError{Limit: maxWALEntryBytes}
 	}
 
 	buf := make([]byte, 4+len(data))
