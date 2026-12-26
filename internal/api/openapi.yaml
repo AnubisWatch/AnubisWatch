@@ -4327,12 +4327,30 @@ components:
           description: Which secret config keys are set.
           additionalProperties:
             type: boolean
+        delivery:
+          $ref: '#/components/schemas/AlertChannelDelivery'
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+    AlertChannelDelivery:
+      type: object
+      description: What the channel still has to deliver. Left out when nothing waits. Read only.
+      required: [pending]
+      properties:
+        pending:
+          type: integer
+          description: Notifications waiting for this channel.
+        failing_since:
+          type: string
+          format: date-time
+          description: When the channel stopped accepting notifications. Left out while they only wait their turn.
+        last_error:
+          type: string
+          description: Why, in a few words, without the destination's address.
+          example: connection refused
     AlertChannelCreate:
       type: object
       required:

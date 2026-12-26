@@ -222,7 +222,8 @@ export function useChannels() {
 
   const updateChannel = async (id: string, channel: Partial<AlertChannel>) => {
     const existing = data?.data.find((c) => c.id === id)
-    const payload = existing ? { ...existing, ...channel, id } : channel
+    // What waits for the channel is reported by the server, not a setting.
+    const payload = existing ? { ...existing, ...channel, id, delivery: undefined } : channel
     const result = await api.put<AlertChannel>(`/channels/${id}`, payload)
     await refreshChannels()
     return result

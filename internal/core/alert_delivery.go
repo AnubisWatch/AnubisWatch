@@ -12,4 +12,19 @@ type PendingAlertDelivery struct {
 	ChannelFingerprint string    `json:"channel_fingerprint,omitempty"`
 	Attempts           int       `json:"attempts"`
 	NextAttempt        time.Time `json:"next_attempt"`
+	// FailingSince and LastError describe the destination, not this record:
+	// since when it accepts nothing, and why. Zero while no send failed.
+	FailingSince time.Time `json:"failing_since,omitzero"`
+	LastError    string    `json:"last_error,omitempty"`
+}
+
+// AlertChannelDelivery is what a channel still has to deliver.
+type AlertChannelDelivery struct {
+	// Pending counts the notifications waiting for this channel.
+	Pending int `json:"pending"`
+	// FailingSince is when the channel stopped accepting notifications; nil
+	// while the last send succeeded.
+	FailingSince *time.Time `json:"failing_since,omitempty"`
+	// LastError says in a few words why, without the destination's address.
+	LastError string `json:"last_error,omitempty"`
 }

@@ -88,6 +88,8 @@ type redactedChannelDTO struct {
 	CreatedAt   interface{}            `json:"created_at,omitempty"`
 	UpdatedAt   interface{}            `json:"updated_at,omitempty"`
 	HasSecrets  map[string]bool        `json:"has_secrets,omitempty"`
+	// Delivery is set while notifications wait for this channel.
+	Delivery *core.AlertChannelDelivery `json:"delivery,omitempty"`
 }
 
 func redactSecretValue(value string) string {

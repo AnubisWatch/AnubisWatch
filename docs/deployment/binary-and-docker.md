@@ -133,7 +133,9 @@ and starts at zero until the first scan completes. A changed or
 deleted destination leaves its pending messages fenced. Receiver acceptance
 before the completion write can result in duplicates. Failures before admission
 and crash losses not detected by the process are not counted. Cluster mode
-still uses the in-memory queue; these metrics do not guarantee delivery.
+sends from the in-memory queue and shares what a channel did not accept, so the
+node that owns the monitor retries it; the backlog gauge then counts what this
+node has to retry. These metrics do not guarantee delivery.
 `anubis_alert_transition_retry_pending` and
 `anubis_alert_transition_retry_capacity` show the volatile retry state for
 failed transition-triggered admissions. A pending value means intervention may

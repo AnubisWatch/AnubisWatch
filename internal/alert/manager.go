@@ -67,6 +67,8 @@ type Manager struct {
 	outboxMu               sync.Mutex             // guards outboxBusy
 	outboxBusy             map[outboxChannel]bool // channels being delivered to
 	outboxSends            sync.WaitGroup
+	channelHealth          map[outboxChannel]channelHealth // channels whose last send failed; guarded by outboxMu
+	retries                *retryQueue                     // cluster mode: undelivered notifications, shared
 
 	// Worker tracking
 	wg sync.WaitGroup
@@ -255,6 +257,11 @@ func (m *Manager) Start() error {
 
 		m.loadDedupState()
 	}
+	if m.retries != nil {
+		if err := m.retries.reload(); err != nil {
+			m.logger.Warn("Failed to load undelivered notifications", "error", err)
+		}
+	}
 
 	// Start workers
 	for i := 0; i < 5; i++ {
@@ -264,7 +271,7 @@ func (m *Manager) Start() error {
 			m.worker()
 		}()
 	}
-	if m.outbox != nil {
+	if m.pendingStore() != nil {
 		m.wg.Add(1)
 		go func() { defer m.wg.Done(); m.runOutbox() }()
 	}
@@ -954,8 +961,8 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 	sem := make(chan struct{}, 10) // Limit concurrent dispatchers
 
 	// attempted counts sends actually started and delivered those that
-	// succeeded. Only a send that ran and failed releases the dedup entry
-	// (see below).
+	// succeeded or are kept for a retry. Only a send that ran and failed
+	// releases the dedup entry (see below).
 	var deliveredMu sync.Mutex
 	attempted, delivered := 0, 0
 
@@ -1005,6 +1012,15 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 		go func(ch *core.AlertChannel, channelEvent core.AlertEvent) {
 			defer wg.Done()
 			defer func() { <-sem }()
+
+			if m.retries != nil {
+				if sent, queued := m.sendOrQueue(&channelEvent, ch); sent || queued {
+					deliveredMu.Lock()
+					delivered++
+					deliveredMu.Unlock()
+				}
+				return
+			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			err := m.sendToChannel(ctx, &channelEvent, ch)

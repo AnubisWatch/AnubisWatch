@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.15] - 2026-12-26
+
+### Added
+
+- The Alerts page and the overview show a channel that accepts no notifications:
+  since when, why, and how many notifications wait for it.
+
+### Fixed
+
+- Clusters keep a notification its channel did not accept, and deliver it when
+  the channel is back, also when another node has taken the monitor over. Lost
+  until now: recoveries, the second channel of a rule when the first one worked,
+  and rules on a change of status.
+- Clusters no longer send to a dead channel again on every check. Tries to a
+  channel that fails are at most a minute apart, on single servers too.
+- A send the channel refused no longer uses up its rate limit on a single
+  server, which delayed the retry to the next window.
+- The overview no longer calls alerts degraded for good after one failed send.
+
 ## [0.5.14] - 2026-12-26
 
 ### Fixed

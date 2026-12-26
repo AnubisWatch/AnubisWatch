@@ -68,6 +68,8 @@ function channelSummary(config: Record<string, unknown>): string {
   ].filter(Boolean).join(' ')
 }
 
+const waiting = (count: number) => `${count} notification${count === 1 ? '' : 's'} waiting`
+
 const generatedChannelFields: Partial<Record<ChannelType, ChannelField[]>> = {
   email: [
     { key: 'username', label: 'SMTP Username', placeholder: 'Optional' },
@@ -311,6 +313,16 @@ export function Alerts() {
     refetch: refetchIncidents,
     acknowledgeIncident
   } = useIncidents()
+
+  // Channels that accept nothing right now. The page follows them until they
+  // are back.
+  const failingChannels = channels.filter(channel => channel.enabled && channel.delivery?.failing_since)
+  const anyFailing = failingChannels.length > 0
+  useEffect(() => {
+    if (!anyFailing) return
+    const timer = window.setInterval(() => void refetchChannels(), 30_000)
+    return () => window.clearInterval(timer)
+  }, [anyFailing, refetchChannels])
 
   const handleRefresh = async () => {
     if (activeTab === 'channels') await refetchChannels()
@@ -567,6 +579,20 @@ export function Alerts() {
           )}
       </PageHeader>
 
+      {anyFailing && activeTab !== 'channels' && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 text-sm text-amber-300">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <p className="flex-1 min-w-[12rem]">
+            {failingChannels.length === 1
+              ? `Channel ${failingChannels[0].name} does not accept notifications.`
+              : `${failingChannels.length} channels do not accept notifications.`}
+          </p>
+          <button onClick={() => setActiveTab('channels')} className="font-medium underline hover:text-amber-200">
+            {failingChannels.length === 1 ? 'Show channel' : 'Show channels'}
+          </button>
+        </div>
+      )}
+
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
@@ -821,6 +847,7 @@ export function Alerts() {
           {channels.map((channel) => {
             const config = channelConfig[channel.type as ChannelType] || channelConfig.webhook
             const Icon = config.icon
+            const failing = failingChannels.includes(channel)
             return (
               <div key={channel.id} className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-5 hover:border-gray-600 transition-all group">
                 <div className="flex items-start justify-between">
@@ -838,12 +865,24 @@ export function Alerts() {
                   </div>
                   <div className="flex items-center gap-2">
                     <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
-                      channel.enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-800 text-gray-500'
+                      failing ? 'bg-amber-500/10 text-amber-400' : channel.enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-800 text-gray-500'
                     }`}>
-                      {channel.enabled ? 'Active' : 'Disabled'}
+                      {failing ? 'Not delivering' : channel.enabled ? 'Active' : 'Disabled'}
                     </span>
                   </div>
                 </div>
+
+                {failing && channel.delivery?.failing_since && (
+                  <div className="mt-4 p-3 rounded-lg text-sm bg-amber-500/10 text-amber-300">
+                    <p className="font-medium">
+                      Not accepted since {formatDateTime(channel.delivery.failing_since)}
+                      {channel.delivery.last_error && `: ${channel.delivery.last_error}`}
+                    </p>
+                    <p className="mt-1 text-amber-300/80">
+                      {waiting(channel.delivery.pending)}. AnubisWatch keeps trying for up to 24 hours and sends the latest state once the channel answers.
+                    </p>
+                  </div>
+                )}
 
                 {testResult?.id === channel.id && (
                   <div className={`mt-4 p-3 rounded-lg text-sm ${

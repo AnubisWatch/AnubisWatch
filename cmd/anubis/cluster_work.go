@@ -69,6 +69,9 @@ type clusterWork struct {
 	// last ownership pass. It only holds more than the primary when
 	// necropolis.distribution.redundancy is above 1.
 	owners map[string][]string
+	// journeyOwners is the member that runs each journey, from the same pass;
+	// nil until the first one.
+	journeyOwners map[string]string
 
 	// journeyCtx parents the journey loops this node runs; cancelled on halt.
 	journeyCtx    context.Context
@@ -262,6 +265,9 @@ func (w *clusterWork) reconcileJourneys(self string) {
 	}
 	journeys := collectJourneys(context.Background(), w.cfg, w.store, w.logger)
 	plan := w.mgr.PlanJourneys(journeys)
+	w.ownedMu.Lock()
+	w.journeyOwners = plan
+	w.ownedMu.Unlock()
 	mine := make([]*core.JourneyConfig, 0, len(journeys))
 	for _, j := range journeys {
 		if plan[j.ID] == self {
@@ -355,6 +361,61 @@ func (w *clusterWork) Owns(soulID string) bool {
 	w.ownedMu.RLock()
 	defer w.ownedMu.RUnlock()
 	return w.owned[soulID]
+}
+
+// sendsAlertsFor reports whether this node retries undelivered notifications
+// of a monitor or journey: its primary owner does. What nobody owns any more
+// (it was deleted) is left to the leader.
+func (w *clusterWork) sendsAlertsFor(id string) bool {
+	if !w.mgr.Running() {
+		return false
+	}
+	w.ownedMu.RLock()
+	planned := w.owners != nil && w.journeyOwners != nil
+	set, journeyOwner := w.owners[id], w.journeyOwners[id]
+	w.ownedMu.RUnlock()
+	self := w.mgr.NodeID()
+	switch {
+	case !planned:
+		return false
+	case len(set) > 0:
+		return set[0] == self
+	case journeyOwner != "":
+		return journeyOwner == self
+	}
+	return w.mgr.IsLeader()
+}
+
+// clusterDeliveries shares undelivered notifications (alert.DeliveryRetryStore)
+// under the keys the standalone outbox uses.
+type clusterDeliveries struct {
+	work  *clusterWork
+	store *storage.CobaltDB
+}
+
+func pendingDeliveryKey(workspace, eventID, channelID string) string {
+	return fmt.Sprintf("%s/alerts/outbox/%s/%s", workspaceOrDefault(workspace), eventID, channelID)
+}
+
+func (d *clusterDeliveries) SavePendingDelivery(item *core.PendingAlertDelivery) error {
+	return d.work.replicateAsync(pendingDeliveryKey(item.Event.WorkspaceID, item.Event.ID, item.ChannelID), item)
+}
+
+func (d *clusterDeliveries) DeletePendingDelivery(workspace, eventID, channelID string) error {
+	d.work.batcher.Enqueue(core.FSMCommand{Op: core.FSMDelete, Key: pendingDeliveryKey(workspace, eventID, channelID), Origin: d.work.mgr.NodeID()})
+	return nil
+}
+
+func (d *clusterDeliveries) LoadPendingDeliveries() ([]core.PendingAlertDelivery, error) {
+	var all []core.PendingAlertDelivery
+	for _, workspace := range allWorkspaceIDs(context.Background(), d.store, d.work.logger, "undelivered notifications") {
+		items, err := d.store.ListPendingAlertDeliveries(workspace)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, items...)
+	}
+	return all, nil
 }
 
 // judgmentStore is the storage surface the replicated-judgment handler uses:
@@ -553,11 +614,28 @@ func (w *clusterWork) handleEvent(ev clusterEvent) {
 	case parts[1] == "souls", parts[1] == "journeys":
 		w.Trigger()
 	case parts[1] == "alerts" && len(parts) == 4 && w.alerts != nil && !local:
+		if parts[2] == "outbox" {
+			w.applyPendingDelivery(parts[0], parts[3], cmd)
+			return
+		}
 		w.applyAlertRecord(parts[2], parts[3], cmd)
 	case parts[1] == "heartbeats" && cmd.Op == core.FSMSet && w.engine != nil:
 		// A ping landed on some node; only the owner runs the soul, so only
 		// it judges the ping (EvaluateSoul is a no-op elsewhere).
 		w.engine.EvaluateSoul(parts[2])
+	}
+}
+
+func (w *clusterWork) applyPendingDelivery(workspace, id string, cmd core.FSMCommand) {
+	if cmd.Op != core.FSMSet {
+		if eventID, channelID, ok := strings.Cut(id, "/"); ok {
+			w.alerts.UnloadPendingDelivery(workspace, eventID, channelID)
+		}
+		return
+	}
+	var item core.PendingAlertDelivery
+	if json.Unmarshal(cmd.Value, &item) == nil {
+		w.alerts.LoadPendingDelivery(&item)
 	}
 }
 
