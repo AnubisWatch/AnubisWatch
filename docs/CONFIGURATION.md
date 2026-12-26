@@ -1273,7 +1273,9 @@ notified when the incident opens; each stage then fires once, `wait` after
 the previous stage (the first one: after the incident opened), as long as
 its `condition` holds: `not_acknowledged` (the default) stops at
 acknowledgement, `not_resolved` continues until the incident resolves. An
-omitted or zero `wait` means 15 minutes.
+omitted or zero `wait` means 15 minutes. A stage without a channel that exists
+and is enabled is passed over. An escalation its channel does not accept is
+retried for up to 24 hours, while its `condition` holds.
 
 ```yaml
 verdicts:

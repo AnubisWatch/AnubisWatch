@@ -1913,8 +1913,10 @@ func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core
 		current = &updated
 		m.incidents[incidentID] = current
 	} else {
-		// Keep events appended while the write was in flight.
+		// Keep events appended and stages reached while the write was in
+		// flight.
 		updated.Events = current.Events
+		keepEscalation(&updated, current)
 		*current = updated
 	}
 	onApplied()
@@ -2072,6 +2074,10 @@ func (m *Manager) checkEscalations() {
 		if inc.Status != core.IncidentOpen && inc.Status != core.IncidentAcked {
 			continue
 		}
+		// Every node of a cluster holds every incident; one escalates it.
+		if m.retries != nil && !m.retries.owns(inc.SoulID) {
+			continue
+		}
 		rule, ok := m.rules[inc.RuleID]
 		if !ok || rule.Escalation == nil || len(rule.Escalation.Stages) == 0 {
 			continue
@@ -2088,6 +2094,11 @@ func (m *Manager) checkEscalations() {
 	m.mu.RUnlock()
 
 	for _, w := range work {
+		select {
+		case <-m.stopCh:
+			return
+		default:
+		}
 		m.escalateIncident(w.incident, w.rule)
 	}
 }
@@ -2128,110 +2139,6 @@ func (m *Manager) shouldEscalate(incident *core.Incident, rule *core.AlertRule) 
 	}
 
 	return timeSinceLastEvent >= wait
-}
-
-// escalateIncident escalates an incident to higher-level channels
-func (m *Manager) escalateIncident(incident *core.Incident, rule *core.AlertRule) {
-	m.mu.Lock()
-
-	esc := rule.Escalation
-	if esc == nil || len(esc.Stages) == 0 {
-		m.mu.Unlock()
-		return
-	}
-
-	// Check if we have more stages
-	if incident.EscalationLevel >= len(esc.Stages) {
-		m.mu.Unlock()
-		return
-	}
-
-	// Snapshot the fields used after m.mu is released below: updateIncident
-	// replaces the incident object under the write lock while escalation
-	// dispatch runs, so reading the live pointer after Unlock raced with it.
-	incidentID := incident.ID
-	soulID := incident.SoulID
-	soulName := incident.SoulName
-	soulType := incident.SoulType
-	workspaceID := incident.WorkspaceID
-	level := incident.EscalationLevel
-
-	// Get current stage
-	stage := esc.Stages[level]
-
-	// Get escalation channels
-	channels := make([]*core.AlertChannel, 0, len(stage.Channels))
-	for _, chID := range stage.Channels {
-		// Same eligibility as dispatch: a disabled channel is never notified
-		// and a channel of another workspace never sees this incident.
-		if ch, ok := m.channels[chID]; ok && ch.Enabled &&
-			workspaceOrDefault(ch.WorkspaceID) == workspaceOrDefault(workspaceID) {
-			channels = append(channels, ch)
-		}
-	}
-
-	if len(channels) == 0 {
-		m.mu.Unlock()
-		m.logger.Warn("No escalation channels available",
-			"incident_id", incidentID,
-			"rule_id", rule.ID)
-		return
-	}
-
-	// Create escalation event
-	now := time.Now()
-	event := &core.AlertEvent{
-		ID:          generateAlertID(),
-		SoulID:      soulID,
-		SoulName:    soulName,
-		SoulType:    soulType,
-		WorkspaceID: workspaceID,
-		Status:      core.SoulDead, // Escalations are for critical incidents
-		PrevStatus:  core.SoulDead,
-		Message:     fmt.Sprintf("[ESCALATED Level %d] %s", level+1, soulName),
-		Severity:    core.SeverityCritical,
-		Timestamp:   now,
-	}
-
-	// Unlock before calling sendToChannel (which also uses mutex)
-	m.mu.Unlock()
-
-	// Send to escalation channels
-	// Use separate context with timeout - escalation alerts should be timely but not blocking
-	for _, channel := range channels {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := m.sendToChannel(ctx, event, channel)
-		cancel()
-
-		if err != nil {
-			m.logger.Error("Failed to send escalation alert",
-				"channel", channel.ID,
-				"incident_id", incidentID,
-				"error", err)
-		}
-	}
-
-	// Update incident
-	m.mu.Lock()
-	incident.EscalationLevel++
-	incident.LastEscalatedAt = &now
-	newLevel := incident.EscalationLevel
-
-	if m.storage != nil {
-		if err := m.storage.SaveIncident(incident); err != nil {
-			m.logger.Error("Failed to save escalated incident",
-				"incident_id", incidentID,
-				"error", err)
-		}
-	}
-	notify := m.incidentNotifier(incident)
-	m.mu.Unlock()
-	notify()
-
-	m.logger.Info("Incident escalated",
-		"incident_id", incidentID,
-		"level", newLevel,
-		"channels", len(channels))
 }
 
 // workspaceOrDefault maps the empty workspace to "default".

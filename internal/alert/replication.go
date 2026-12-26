@@ -56,6 +56,9 @@ func (m *Manager) LoadIncident(incident *core.Incident) {
 		return
 	}
 	m.mu.Lock()
+	if current := m.incidents[incident.ID]; current != nil {
+		keepEscalation(incident, current)
+	}
 	m.incidents[incident.ID] = incident
 	notify := m.incidentNotifier(incident)
 	m.mu.Unlock()

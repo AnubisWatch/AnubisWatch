@@ -30,7 +30,7 @@ and configuration tested must be recorded.
 - A successful webhook response is evidence that the receiver accepted the
   request, not that a human read the notification.
 - Standalone rule, recovery and flapping notifications use a persistent
-  per-channel outbox after successful admission. Escalations, channel tests
+  per-channel outbox after successful admission. Channel tests
   and status-page mail use separate paths. Cluster notifications and replication batches still use memory
   queues. Persistence, receiver acknowledgement and process failure have
   distinct boundaries; do not claim exactly-once or lossless notifications.
@@ -152,7 +152,7 @@ configured through the UI, and restart/restore remain unverified.
   remain. Retry metadata is held
   only in memory, limited to 10,000 entries, and cannot survive a process
   restart. Admission failures and retry capacity exhaustion need operator
-  attention. Escalations, channel tests and status-page mail
+  attention. Channel tests and status-page mail
   do not use this outbox. Logical backups include pending records even without
   history; restoring alerts replays them. Restoring an older backup can repeat
   notifications already delivered since the backup.
