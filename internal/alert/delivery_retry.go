@@ -219,9 +219,13 @@ func (m *Manager) queueRetry(event *core.AlertEvent, ch *core.AlertChannel, atte
 	if attempts > 0 {
 		item.NextAttempt = time.Now().UTC().Add(retryDelay(attempts))
 	}
+	return m.keepForRetry(item)
+}
+
+func (m *Manager) keepForRetry(item *core.PendingAlertDelivery) bool {
 	m.stampFailure(item)
 	if err := m.retries.SavePendingAlertDelivery(item); err != nil {
-		m.logger.Error("Failed to keep notification", "channel", ch.ID, "error", err)
+		m.logger.Error("Failed to keep notification", "channel", item.ChannelID, "error", err)
 		return false
 	}
 	m.wakeOutbox()

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.16] - 2026-12-26
+
+### Fixed
+
+- An escalation whose channel is down is kept and delivered when the channel is
+  back. It counted as sent and was lost. One that waits is dropped when the
+  incident is resolved, or acknowledged where that ends the stage.
+- In a cluster only the node that owns the monitor escalates its incident. Every
+  node did, so one stage could notify several times.
+- An escalation stage whose channels are deleted or disabled no longer stops the
+  stages after it.
+- An older copy of an incident no longer sets its escalation back.
+
 ## [0.5.15] - 2026-12-26
 
 ### Added

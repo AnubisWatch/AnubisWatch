@@ -16,6 +16,10 @@ type PendingAlertDelivery struct {
 	// since when it accepts nothing, and why. Zero while no send failed.
 	FailingSince time.Time `json:"failing_since,omitzero"`
 	LastError    string    `json:"last_error,omitempty"`
+	// IncidentID is set on an escalation, which nobody needs any more once the
+	// incident is resolved or, unless UntilResolved, acknowledged.
+	IncidentID    string `json:"incident_id,omitempty"`
+	UntilResolved bool   `json:"until_resolved,omitempty"`
 }
 
 // AlertChannelDelivery is what a channel still has to deliver.

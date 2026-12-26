@@ -483,6 +483,9 @@ func (m *Manager) undeliverable(item *core.PendingAlertDelivery) string {
 	if ts := item.Event.Timestamp; !ts.IsZero() && time.Since(ts) > maxPendingAge {
 		return "older than 24 hours"
 	}
+	if reason := m.escalationSettled(item); reason != "" {
+		return reason
+	}
 	// A channel that is only missing from memory (it could not be loaded) is
 	// not a deleted one: storage has to confirm it.
 	if m.pendingChannel(item) == nil && m.storage != nil {
@@ -546,7 +549,9 @@ func (m *Manager) deliverPending(item *core.PendingAlertDelivery) deliveryResult
 		return deliveryDeferred
 	}
 	// A clustered notification passed the rate limit before its first send.
-	if m.retries == nil && m.isRateLimited(ch, &item.Event) {
+	// An escalation is never limited.
+	limited := m.retries == nil && item.IncidentID == ""
+	if limited && m.isRateLimited(ch, &item.Event) {
 		m.mu.Lock()
 		m.stats.rateLimitedAlerts++
 		m.mu.Unlock()
@@ -560,7 +565,7 @@ func (m *Manager) deliverPending(item *core.PendingAlertDelivery) deliveryResult
 	cancel()
 	m.noteChannelResult(ch, err)
 	if err != nil {
-		if m.retries == nil {
+		if limited {
 			m.refundRateLimit(ch, &item.Event)
 		}
 		m.stampFailure(item)

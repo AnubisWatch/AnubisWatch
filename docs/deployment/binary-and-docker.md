@@ -127,7 +127,7 @@ rule, recovery and flapping notifications successfully admitted to the
 persistent outbox are retried after
 restart; `anubis_alert_outbox_pending` reports an approximate per-channel
 backlog at the last completed scan. The in-memory queue metrics do not count
-that backlog. Escalations, channel tests and status-page mail use separate
+that backlog. Channel tests and status-page mail use separate
 delivery paths. The gauge can be stale during a long scan or after a scan error,
 and starts at zero until the first scan completes. A changed or
 deleted destination leaves its pending messages fenced. Receiver acceptance
