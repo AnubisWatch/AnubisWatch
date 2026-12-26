@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.20] - 2026-12-27
+
 ### Fixed
 
 - One large record, such as a dashboard of 400 kB, no longer stops a cluster
