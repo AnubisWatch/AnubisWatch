@@ -6483,10 +6483,26 @@ export interface components {
             has_secrets?: {
                 [key: string]: boolean;
             };
+            delivery?: components["schemas"]["AlertChannelDelivery"];
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        /** @description What the channel still has to deliver. Left out when nothing waits. Read only. */
+        AlertChannelDelivery: {
+            /** @description Notifications waiting for this channel. */
+            pending: number;
+            /**
+             * Format: date-time
+             * @description When the channel stopped accepting notifications. Left out while they only wait their turn.
+             */
+            failing_since?: string;
+            /**
+             * @description Why, in a few words, without the destination's address.
+             * @example connection refused
+             */
+            last_error?: string;
         };
         AlertChannelCreate: {
             name: string;

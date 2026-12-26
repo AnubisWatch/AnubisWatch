@@ -99,7 +99,9 @@ func (m *Manager) prepareDeliveries(rule *core.AlertRule, event *core.AlertEvent
 			m.mu.RUnlock()
 			return nil, fmt.Errorf("fingerprint channel: %w", err)
 		}
-		records = append(records, &core.PendingAlertDelivery{Event: eventCopy, ChannelID: ch.ID, ChannelFingerprint: fingerprint})
+		record := &core.PendingAlertDelivery{Event: eventCopy, ChannelID: ch.ID, ChannelFingerprint: fingerprint}
+		m.stampFailure(record)
+		records = append(records, record)
 	}
 	m.mu.RUnlock()
 	if filtered > 0 {
@@ -338,11 +340,12 @@ func (m *Manager) startOutboxDeliveries() {
 	}
 	m.outboxMu.Unlock()
 
+	store := m.pendingStore()
 	var pending int64
 	scanFailed := false
 	due := make(map[outboxChannel][]core.PendingAlertDelivery)
-	for _, ws := range m.outbox.ListWorkspaceIDs() {
-		items, err := m.outbox.ListPendingAlertDeliveries(ws)
+	for _, ws := range store.ListWorkspaceIDs() {
+		items, err := store.ListPendingAlertDeliveries(ws)
 		if err != nil {
 			m.logger.Error("Failed to load notification outbox", "workspace", ws, "error", err)
 			scanFailed = true
@@ -356,6 +359,14 @@ func (m *Manager) startOutboxDeliveries() {
 			return items[i].Event.Timestamp.Before(items[j].Event.Timestamp)
 		})
 		for _, item := range items {
+			if m.retries != nil && !m.retries.owns(item.Event.SoulID) {
+				// Another node sends it. A record nobody took care of in time
+				// is removed by any node.
+				if ts := item.Event.Timestamp; !ts.IsZero() && time.Since(ts) > maxPendingAge+time.Hour {
+					m.dropPending(&item, "older than 24 hours")
+				}
+				continue
+			}
 			if key := (outboxChannel{ws, item.ChannelID}); !busy[key] {
 				due[key] = append(due[key], item)
 			}
@@ -410,12 +421,22 @@ func (m *Manager) deliverChannel(items []core.PendingAlertDelivery) {
 		// A record for the channel's earlier configuration is not sent unless
 		// that configuration comes back, so newer alerts do not wait for it.
 		if m.channelChanged(item) {
+			// In a cluster the next failing check announces it through the
+			// new configuration instead.
+			if m.retries != nil && m.pendingChannel(item) != nil && m.dropPending(item, "channel configuration changed") {
+				m.outboxPending.Add(-1)
+				m.releaseUndelivered(&item.Event)
+			}
 			continue
 		}
 		if blocked[item.Event.SoulID] {
 			continue
 		}
 		if time.Now().Before(item.NextAttempt) {
+			blocked[item.Event.SoulID] = true
+			continue
+		}
+		if m.channelWaits(item) {
 			blocked[item.Event.SoulID] = true
 			continue
 		}
@@ -446,9 +467,9 @@ func repeatedByNewer(items []core.PendingAlertDelivery) []bool {
 		same := seen && event.RuleID != "" &&
 			dedupStatus(&items[j].Event) == dedupStatus(event) &&
 			items[j].ChannelFingerprint == items[i].ChannelFingerprint
-		// The first of a row was tried without success; those after it only
-		// waited for it and have no attempts of their own.
-		stuck[key] = same && (stuck[key] || items[j].Attempts > 0)
+		// The first of a row was tried without success, or not even tried
+		// because its channel was down; those after it only waited for it.
+		stuck[key] = same && (stuck[key] || items[j].Attempts > 0 || !items[j].FailingSince.IsZero())
 		if stuck[key] {
 			repeated[j] = true
 		}
@@ -494,7 +515,7 @@ func (m *Manager) channelChanged(item *core.PendingAlertDelivery) bool {
 }
 
 func (m *Manager) dropPending(item *core.PendingAlertDelivery, reason string) bool {
-	if err := m.outbox.DeletePendingAlertDelivery(item.Event.WorkspaceID, item.Event.ID, item.ChannelID); err != nil {
+	if err := m.pendingStore().DeletePendingAlertDelivery(item.Event.WorkspaceID, item.Event.ID, item.ChannelID); err != nil {
 		m.logger.Error("Failed to drop notification", "channel", item.ChannelID, "error", err)
 		return false
 	}
@@ -524,7 +545,8 @@ func (m *Manager) deliverPending(item *core.PendingAlertDelivery) deliveryResult
 		m.deferPending(item, "channel configuration changed")
 		return deliveryDeferred
 	}
-	if m.isRateLimited(ch, &item.Event) {
+	// A clustered notification passed the rate limit before its first send.
+	if m.retries == nil && m.isRateLimited(ch, &item.Event) {
 		m.mu.Lock()
 		m.stats.rateLimitedAlerts++
 		m.mu.Unlock()
@@ -536,24 +558,48 @@ func (m *Manager) deliverPending(item *core.PendingAlertDelivery) deliveryResult
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	err = m.sendToChannel(ctx, &event, ch)
 	cancel()
+	m.noteChannelResult(ch, err)
 	if err != nil {
-		m.deferPending(item, "delivery failed")
+		if m.retries == nil {
+			m.refundRateLimit(ch, &item.Event)
+		}
+		m.stampFailure(item)
+		m.deferPending(item, "delivery failed: "+deliveryFailureReason(err))
 		return deliveryFailed
 	}
-	if err := m.outbox.DeletePendingAlertDelivery(item.Event.WorkspaceID, item.Event.ID, item.ChannelID); err != nil {
+	if err := m.pendingStore().DeletePendingAlertDelivery(item.Event.WorkspaceID, item.Event.ID, item.ChannelID); err != nil {
 		m.logger.Error("Failed to complete notification", "channel", item.ChannelID, "error", err)
 		return deliveryDeferred
 	}
 	return deliveryDone
 }
 
+// refundRateLimit gives back the send a channel did not accept: the limit
+// protects the receiver, who never saw it, and the retry must not wait for the
+// next window.
+func (m *Manager) refundRateLimit(ch *core.AlertChannel, event *core.AlertEvent) {
+	if !ch.RateLimit.Enabled {
+		return
+	}
+	m.history.Mu.Lock()
+	entry := m.history.Entries[rateLimitKey(ch.ID, event.SoulID, ch.RateLimit.GroupingKey)]
+	if entry == nil || entry.Count == 0 {
+		m.history.Mu.Unlock()
+		return
+	}
+	entry.Count--
+	snapshot := *entry
+	m.history.Mu.Unlock()
+	m.persistHistoryEntry(event.WorkspaceID, snapshot)
+}
+
 func (m *Manager) deferPending(item *core.PendingAlertDelivery, reason string) {
 	if item.Attempts < 1_000_000 {
 		item.Attempts++
 	}
-	delay := time.Second << min(item.Attempts, 8)
+	delay := retryDelay(item.Attempts)
 	item.NextAttempt = time.Now().UTC().Add(delay)
-	if err := m.outbox.SavePendingAlertDelivery(item); err != nil {
+	if err := m.pendingStore().SavePendingAlertDelivery(item); err != nil {
 		m.logger.Error("Failed to persist notification retry", "channel", item.ChannelID, "error", err)
 	}
 	m.logger.Warn("Notification remains pending", "channel", item.ChannelID, "reason", reason, "retry_after", delay)

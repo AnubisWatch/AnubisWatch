@@ -701,10 +701,13 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	}
 	alertStorage := &alertStorageAdapter{store: store, work: work, quota: quota}
 	alertMgr := alert.NewManager(alertStorage, logger)
-	// Standalone nodes own their disk. Cluster delivery needs replicated
-	// ownership and must not use a node-local outbox as a shared queue.
+	// Standalone nodes own their disk and admit every notification to it.
+	// Cluster nodes send first and share what was not delivered, so the
+	// monitor's owner retries it, also after another node takes over.
 	if work == nil {
 		alertMgr.SetDeliveryOutbox(store)
+	} else {
+		alertMgr.SetDeliveryRetries(&clusterDeliveries{work: work, store: store}, work.sendsAlertsFor)
 	}
 
 	// Initialize probe engine

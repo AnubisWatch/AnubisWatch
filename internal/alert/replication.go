@@ -73,6 +73,12 @@ func (m *Manager) Resync() {
 	rules, ruleErr := m.storage.ListRules("")
 	incidents, incErr := m.storage.ListActiveIncidents()
 
+	if m.retries != nil {
+		if err := m.retries.reload(); err != nil {
+			m.logger.Warn("Failed to reload undelivered notifications", "error", err)
+		}
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if chErr == nil {

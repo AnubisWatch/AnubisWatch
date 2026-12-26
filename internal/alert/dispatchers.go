@@ -134,8 +134,11 @@ func redactedRequestError(err error, req *http.Request) error {
 		return fmt.Errorf("request failed: %w", err)
 	}
 	redacted := redactURL(req.URL)
-	return fmt.Errorf("failed to send request to %s: %s", redacted,
-		strings.ReplaceAll(err.Error(), req.URL.String(), redacted))
+	return &requestError{
+		text: fmt.Sprintf("failed to send request to %s: %s", redacted,
+			strings.ReplaceAll(err.Error(), req.URL.String(), redacted)),
+		reason: deliveryFailureReason(err),
+	}
 }
 
 // closeResponseBody drains and closes the response body to ensure connection reuse

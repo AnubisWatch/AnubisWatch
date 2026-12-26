@@ -127,6 +127,7 @@ export function Dashboard() {
   })), [activity])
   const hasActivity = chartData.some(point => point.latency !== null)
 
+  const failingChannels = channels.filter(channel => channel.enabled && channel.delivery?.failing_since).length
   const systemStatus: SystemStatus[] = [
     {
       name: 'Probe Engine',
@@ -154,11 +155,14 @@ export function Dashboard() {
     },
     {
       name: 'Alerts',
-      // Failed deliveries are the one thing the counters can flag.
-      status: (statsData?.alerts?.failed_alerts ?? 0) > 0 ? 'degraded' : 'operational',
-      value: `${statsData?.alerts?.sent_alerts ?? 0} sent · ${statsData?.alerts?.failed_alerts ?? 0} failed`,
+      // A channel that accepts nothing now is a problem; a send that failed
+      // once and was delivered later is not.
+      status: failingChannels > 0 ? 'degraded' : 'operational',
+      value: failingChannels > 0
+        ? `${failingChannels} channel${failingChannels === 1 ? '' : 's'} not delivering`
+        : `${statsData?.alerts?.sent_alerts ?? 0} sent`,
       icon: Shield,
-      color: (statsData?.alerts?.failed_alerts ?? 0) > 0 ? 'text-amber-400' : 'text-emerald-400'
+      color: failingChannels > 0 ? 'text-amber-400' : 'text-emerald-400'
     },
   ]
 

@@ -155,8 +155,13 @@ configured through the UI, and restart/restore remain unverified.
   attention. Escalations, channel tests and status-page mail
   do not use this outbox. Logical backups include pending records even without
   history; restoring alerts replays them. Restoring an older backup can repeat
-  notifications already delivered since the backup. Cluster mode retains the
-  in-memory path pending a replicated ownership and failover design.
+  notifications already delivered since the backup.
+- **Cluster retries:** a cluster node sends first. What a channel does not
+  accept is replicated as the same kind of pending record and retried by the
+  monitor's primary owner, so a takeover continues it. A notification still
+  queued or being sent when its node dies can be lost, and a takeover or a
+  partition can repeat one. Correcting a channel drops its pending records, and
+  the next failing check notifies again.
 - **To decide using evidence:** acceptable alert loss window, retries and
   duplicate tolerance; supported minimum configuration and tested capacity;
   Journey failure/recovery semantics; interface and authentication support

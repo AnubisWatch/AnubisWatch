@@ -19,6 +19,16 @@ func (m *Manager) flushOutbox() {
 	m.outboxSends.Wait()
 }
 
+// endChannelWaits lets channels that failed be tried again at once.
+func (m *Manager) endChannelWaits() {
+	m.outboxMu.Lock()
+	defer m.outboxMu.Unlock()
+	for key, health := range m.channelHealth {
+		health.next = time.Time{}
+		m.channelHealth[key] = health
+	}
+}
+
 type outboxDispatcher struct {
 	mu       sync.Mutex
 	calls    map[string]int
@@ -79,6 +89,7 @@ func TestOutboxRestartAndPerChannelCompletion(t *testing.T) {
 		t.Fatalf("pending gauge = %d, want 1", m.GetStats().OutboxPending)
 	}
 	dispatcher.fail["b"] = false
+	m.endChannelWaits()
 	items[0].NextAttempt = time.Time{}
 	if err := db.SavePendingAlertDelivery(&items[0]); err != nil {
 		t.Fatal(err)
@@ -211,6 +222,7 @@ func TestOutboxKeepsRecoveryBehindFailedDelivery(t *testing.T) {
 		}
 	}
 	d.fail["c"] = false
+	m.endChannelWaits()
 	m.flushOutbox()
 	items, err = db.ListPendingAlertDeliveries("default")
 	if err != nil || len(items) != 0 || d.calls["c"] != 3 {

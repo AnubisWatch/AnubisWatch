@@ -1852,8 +1852,9 @@ func (s *RESTServer) handleListChannels(ctx *Context) error {
 	nextOffset := offset + limit
 
 	redacted := make([]*redactedChannelDTO, 0, len(channels))
+	deliveries := s.channelDeliveries(ctx.Workspace)
 	for _, channel := range channels {
-		redacted = append(redacted, channelDTO(ctx, channel))
+		redacted = append(redacted, withDelivery(channelDTO(ctx, channel), deliveries))
 	}
 
 	response := PaginatedResponse{
@@ -1871,6 +1872,26 @@ func (s *RESTServer) handleListChannels(ctx *Context) error {
 	}
 
 	return ctx.JSON(http.StatusOK, response)
+}
+
+// channelDeliveries returns what the workspace's channels still have to
+// deliver, when the alert manager keeps track of it.
+func (s *RESTServer) channelDeliveries(workspace string) map[string]core.AlertChannelDelivery {
+	if tracker, ok := s.alert.(interface {
+		ChannelDeliveries(workspace string) map[string]core.AlertChannelDelivery
+	}); ok {
+		return tracker.ChannelDeliveries(workspace)
+	}
+	return nil
+}
+
+func withDelivery(dto *redactedChannelDTO, deliveries map[string]core.AlertChannelDelivery) *redactedChannelDTO {
+	if dto != nil {
+		if state, ok := deliveries[dto.ID]; ok {
+			dto.Delivery = &state
+		}
+	}
+	return dto
 }
 
 func (s *RESTServer) handleCreateChannel(ctx *Context) error {
@@ -1911,7 +1932,7 @@ func (s *RESTServer) handleGetChannel(ctx *Context) error {
 		if ch.WorkspaceID != "" && ch.WorkspaceID != ctx.Workspace {
 			return ctx.Error(http.StatusForbidden, "access denied: channel belongs to another workspace")
 		}
-		return ctx.JSON(http.StatusOK, channelDTO(ctx, ch))
+		return ctx.JSON(http.StatusOK, withDelivery(channelDTO(ctx, ch), s.channelDeliveries(ctx.Workspace)))
 	}
 	// Fallback to storage with user's workspace
 	channel, err := s.store.GetChannelNoCtx(id, ctx.Workspace)
