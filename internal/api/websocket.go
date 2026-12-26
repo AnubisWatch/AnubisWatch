@@ -121,23 +121,11 @@ func (s *WebSocketServer) Start() {
 
 // Stop stops the WebSocket server
 func (s *WebSocketServer) Stop() {
-	// Cancel the server context first — this signals broadcastLoop to exit
-	// via its <-ctx.Done() select branch. Then close the broadcast channel
-	// as a secondary signal (the drain loop handles remaining messages).
-	s.stopOnce.Do(func() {
-		s.cancel()
+	// broadcastLoop sends what is queued and exits. The broadcast channel stays
+	// open: a cluster event may still be on its way to it.
+	s.stopOnce.Do(func() { s.cancel() })
 
-		// Close broadcast channel to signal broadcastLoop. Closing while holding
-		// no lock is safe: broadcastLoop reads the channel without holding the
-		// mutex; safeSend's defer/recover guards against sends racing close.
-		if s.broadcast != nil {
-			close(s.broadcast)
-		}
-	})
-
-	// Wait for broadcastLoop to exit after context cancellation and channel
-	// close. TheWg.Wait ensures the loop has finished before we close
-	// client channels.
+	// The loop must have finished before the client channels are closed.
 	s.stopWg.Wait()
 
 	s.mu.Lock()
@@ -629,10 +617,17 @@ func (s *WebSocketServer) broadcastLoop(ctx context.Context) {
 		case <-ctx.Done():
 			// Server context cancelled — drain remaining broadcast messages
 			// before exiting so in-flight messages aren't dropped.
-			for msg := range s.broadcast {
-				s.broadcastMessage(msg)
+			for {
+				select {
+				case msg, ok := <-s.broadcast:
+					if !ok {
+						return
+					}
+					s.broadcastMessage(msg)
+				default:
+					return
+				}
 			}
-			return
 		case msg, ok := <-s.broadcast:
 			if !ok {
 				// Channel closed externally (Stop called)
@@ -842,7 +837,15 @@ func (s *WebSocketServer) BroadcastClusterEvent(event string, payload interface{
 	}
 
 	s.broadcastToRoom("event:cluster", msg)
-	s.broadcast <- msg
+	// The callers are cluster and Raft callbacks: never make them wait.
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return
+	}
+	select {
+	case s.broadcast <- msg:
+	default:
+		s.logger.Warn("live update dropped: the broadcast queue is full", "event", event)
+	}
 }
 
 // BroadcastJackalJoined broadcasts that a jackal node joined the cluster
@@ -1008,6 +1011,7 @@ func (s *WebSocketServer) reserveConnection(ip string) bool {
 	limiter, exists := s.ipLimits[ip]
 	if !exists {
 		limiter = &connectionLimiter{
+			connections:  1,
 			lastConnect:  time.Now(),
 			connectCount: 1,
 			windowReset:  time.Now().Add(s.rateLimitWindow),

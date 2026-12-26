@@ -783,6 +783,13 @@ func ensureResourceWorkspace(resource interface{}, workspace, name string) error
 	return nil
 }
 
+func userWorkspace(user *api.User) string {
+	if user == nil || user.Workspace == "" {
+		return "default"
+	}
+	return user.Workspace
+}
+
 func (s *Server) checkPermission(ctx context.Context, permission string) (*api.User, error) {
 	user, ok := GetUserFromContext(ctx)
 	if !ok {
@@ -1037,7 +1044,7 @@ func (s *Server) GetSoul(ctx context.Context, req *v1.GetSoulRequest) (*v1.Soul,
 	if err != nil || soul == nil {
 		return nil, status.Errorf(codes.NotFound, "soul not found: %s", req.Id)
 	}
-	if soul.WorkspaceID != "" && soul.WorkspaceID != user.Workspace {
+	if soul.WorkspaceID != "" && soul.WorkspaceID != userWorkspace(user) {
 		return nil, status.Error(codes.PermissionDenied, "access denied: soul belongs to another workspace")
 	}
 	return soulToPB(soul), nil
@@ -1089,7 +1096,7 @@ func (s *Server) UpdateSoul(ctx context.Context, req *v1.UpdateSoulRequest) (*v1
 	if err != nil || existing == nil {
 		return nil, status.Errorf(codes.NotFound, "soul not found: %s", req.Id)
 	}
-	if existing.WorkspaceID != "" && existing.WorkspaceID != user.Workspace {
+	if existing.WorkspaceID != "" && existing.WorkspaceID != userWorkspace(user) {
 		return nil, status.Error(codes.PermissionDenied, "access denied: soul belongs to another workspace")
 	}
 	if req.Target != nil && *req.Target != existing.Target && grpcSoulHasSecrets(existing) {
@@ -1138,7 +1145,7 @@ func (s *Server) DeleteSoul(ctx context.Context, req *v1.DeleteSoulRequest) (*em
 	if err != nil || existing == nil {
 		return nil, status.Errorf(codes.NotFound, "soul not found: %s", req.Id)
 	}
-	if existing.WorkspaceID != "" && existing.WorkspaceID != user.Workspace {
+	if existing.WorkspaceID != "" && existing.WorkspaceID != userWorkspace(user) {
 		return nil, status.Error(codes.PermissionDenied, "access denied: soul belongs to another workspace")
 	}
 	if err := s.store.DeleteSoulNoCtx(req.Id); err != nil {
@@ -1201,11 +1208,12 @@ func (s *Server) ListJudgments(ctx context.Context, req *v1.ListJudgmentsRequest
 		soulID = *req.SoulId
 	}
 
+	workspace := userWorkspace(user)
 	// If soulID specified, verify it belongs to caller's workspace (IDOR protection).
 	if soulID != "" {
 		soul, err := s.store.GetSoulNoCtx(soulID)
 		if err == nil && soul != nil {
-			if soul.WorkspaceID != "" && soul.WorkspaceID != user.Workspace {
+			if soul.WorkspaceID != "" && soul.WorkspaceID != workspace {
 				return nil, status.Error(codes.PermissionDenied, "access denied: soul belongs to another workspace")
 			}
 		}
@@ -1219,7 +1227,7 @@ func (s *Server) ListJudgments(ctx context.Context, req *v1.ListJudgmentsRequest
 	fetchLimit := 0
 	var judgments []*core.Judgment
 	if soulID == "" {
-		souls, err := s.store.ListSoulsNoCtx(user.Workspace, 0, 0)
+		souls, err := s.store.ListSoulsNoCtx(workspace, 0, 0)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to list souls for judgments: %v", err)
 		}
@@ -1435,7 +1443,7 @@ func (s *Server) GetChannel(ctx context.Context, req *v1.GetChannelRequest) (*v1
 		return nil, err
 	}
 
-	ch, err := s.store.GetChannelNoCtx(req.Id, user.Workspace)
+	ch, err := s.store.GetChannelNoCtx(req.Id, userWorkspace(user))
 	if err != nil || ch == nil {
 		return nil, status.Errorf(codes.NotFound, "channel not found: %s", req.Id)
 	}
@@ -1635,7 +1643,7 @@ func (s *Server) GetRule(ctx context.Context, req *v1.GetRuleRequest) (*v1.Rule,
 		return nil, err
 	}
 
-	r, err := s.store.GetRuleNoCtx(req.Id, user.Workspace)
+	r, err := s.store.GetRuleNoCtx(req.Id, userWorkspace(user))
 	if err != nil || r == nil {
 		return nil, status.Errorf(codes.NotFound, "rule not found: %s", req.Id)
 	}
@@ -1711,7 +1719,8 @@ func (s *Server) UpdateRule(ctx context.Context, req *v1.UpdateRuleRequest) (*v1
 		return nil, err
 	}
 
-	existing, err := s.store.GetRuleNoCtx(req.Id, user.Workspace)
+	workspace := userWorkspace(user)
+	existing, err := s.store.GetRuleNoCtx(req.Id, workspace)
 	if err != nil || existing == nil {
 		return nil, status.Errorf(codes.NotFound, "rule not found: %s", req.Id)
 	}
@@ -1741,7 +1750,7 @@ func (s *Server) UpdateRule(ctx context.Context, req *v1.UpdateRuleRequest) (*v1
 	if err := next.ValidateMetrics(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	if id := next.UnknownChannel(existing, s.channelExists(user.Workspace)); id != "" {
+	if id := next.UnknownChannel(existing, s.channelExists(workspace)); id != "" {
 		return nil, status.Errorf(codes.InvalidArgument, "unknown channel %q", id)
 	}
 
@@ -1749,7 +1758,7 @@ func (s *Server) UpdateRule(ctx context.Context, req *v1.UpdateRuleRequest) (*v1
 		return nil, writeError(err, "failed to update rule")
 	}
 
-	updated, _ := s.store.GetRuleNoCtx(req.Id, user.Workspace)
+	updated, _ := s.store.GetRuleNoCtx(req.Id, workspace)
 	return ruleToPB(updated), nil
 }
 

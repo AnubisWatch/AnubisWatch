@@ -3186,18 +3186,14 @@ func TestWSClient_Structure(t *testing.T) {
 	}
 }
 
-func TestBroadcastChannel_Closed(t *testing.T) {
-	logger := newTestLogger()
-	server := NewWebSocketServer(logger, &mockAuthenticator{}, nil)
+// The channel stays open after Stop: closing it made a late cluster event panic.
+func TestBroadcastAfterStopIsDropped(t *testing.T) {
+	server := NewWebSocketServer(newTestLogger(), nil, nil)
 	server.Start()
-
-	// Stop will close the broadcast channel
 	server.Stop()
-
-	// Verify channel is closed by attempting to receive
-	_, ok := <-server.broadcast
-	if ok {
-		t.Error("Expected broadcast channel to be closed")
+	server.BroadcastClusterEvent("raft.leader_change", nil)
+	if n := len(server.broadcast); n != 0 {
+		t.Errorf("%d messages queued after Stop", n)
 	}
 }
 

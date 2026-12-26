@@ -49,7 +49,7 @@ func TestFailureRateUsesWindowAndThreshold(t *testing.T) {
 			if got := manager.failureRateCondition(cond, current); got != tc.want {
 				t.Fatalf("persisted current double counted: trigger=%v", got)
 			}
-			if got := manager.evaluateCondition(cond, core.SoulAlive, current); got != tc.want {
+			if got := manager.evaluateCondition("", cond, core.SoulAlive, current); got != tc.want {
 				t.Fatalf("compound condition differs: %v", got)
 			}
 		})

@@ -125,7 +125,17 @@ func (b *Batcher) Stop(ctx context.Context) {
 		return
 	}
 	for b.Pending() > 0 && ctx.Err() == nil {
-		if err := b.flushOnce(); err != nil {
+		timeout := batchApplyTimeout
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return
+			}
+			if remaining < timeout {
+				timeout = remaining
+			}
+		}
+		if err := b.flushOnceWithTimeout(timeout); err != nil {
 			b.logger.Warn("final replication flush failed", "pending", b.Pending(), "err", err)
 			return
 		}
@@ -158,9 +168,13 @@ func (b *Batcher) loop() {
 	}
 }
 
-// flushOnce submits the oldest commands as one batch entry. On failure they
-// are put back at the front of the queue.
+// flushOnce submits the oldest commands as one batch entry using the default
+// apply timeout. On failure they are put back at the front of the queue.
 func (b *Batcher) flushOnce() error {
+	return b.flushOnceWithTimeout(batchApplyTimeout)
+}
+
+func (b *Batcher) flushOnceWithTimeout(timeout time.Duration) error {
 	b.mu.Lock()
 	n, size := 0, 0
 	for n < len(b.pending) && n < b.maxCommands {
@@ -187,7 +201,7 @@ func (b *Batcher) flushOnce() error {
 		b.logger.Error("failed to encode replication batch; dropping it", "commands", len(batch), "err", err)
 		return nil
 	}
-	_, _, err = b.apply(core.FSMCommand{Op: core.FSMBatch, Value: data}, batchApplyTimeout)
+	_, _, err = b.apply(core.FSMCommand{Op: core.FSMBatch, Value: data}, timeout)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err != nil {

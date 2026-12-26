@@ -92,15 +92,17 @@ func (c *WebSocketChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Ju
 		return failJudgment(soul, fmt.Errorf("WebSocket credentials require wss")), nil
 	}
 
-	// Determine host and port
-	host := u.Host
-	if !strings.Contains(host, ":") {
+	// Determine host and port (use u.Port() so IPv6 literals like [::1] still
+	// get their default port).
+	port := u.Port()
+	if port == "" {
 		if u.Scheme == "wss" {
-			host += ":443"
+			port = "443"
 		} else {
-			host += ":80"
+			port = "80"
 		}
 	}
+	host := net.JoinHostPort(u.Hostname(), port)
 
 	// SSRF protection: validate target before connecting
 	if err := ValidateTarget(soul.Target); err != nil {

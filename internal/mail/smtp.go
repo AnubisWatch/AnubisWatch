@@ -45,12 +45,16 @@ func SendRaw(ctx context.Context, srv Server, from string, to []string, msg []by
 			return fmt.Errorf("invalid email address %q", addr)
 		}
 	}
-	tlsMode := strings.ToLower(srv.TLS)
-	if tlsMode == "" || tlsMode == "auto" {
+	tlsMode := strings.ToLower(strings.TrimSpace(srv.TLS))
+	switch tlsMode {
+	case "", "auto":
 		tlsMode = "auto"
 		if srv.Port == 465 {
 			tlsMode = "implicit"
 		}
+	case "implicit", "starttls", "none":
+	default:
+		return fmt.Errorf("unknown SMTP TLS mode %q", srv.TLS)
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(srv.Port))
 	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}

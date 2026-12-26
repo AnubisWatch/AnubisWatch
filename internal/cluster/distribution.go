@@ -268,10 +268,12 @@ func (d *Distributor) ReassignSoul(soulID string) error {
 	// Reassign
 	newNode, err := d.AssignSoul(soul)
 	if err != nil {
-		// Try to restore old assignment
+		// Restore old assignment only if currentNode is still registered.
+		// Never re-attach a soul to an unregistered node, which would leave
+		// it permanently stranded even after healthy nodes join.
 		d.mu.Lock()
-		d.soulMap[soulID] = currentNode
 		if node, exists := d.nodeLoads[currentNode]; exists {
+			d.soulMap[soulID] = currentNode
 			node.SoulCount++
 		}
 		d.mu.Unlock()

@@ -341,9 +341,20 @@ func (l *LDAPAuthenticator) SwitchWorkspace(token, workspace string) (*api.User,
 			l.mu.Unlock()
 			return nil, fmt.Errorf("user not found")
 		}
-		user.Workspace = workspace
+		candidate := copyUser(user)
+		candidate.Workspace = workspace
 		l.mu.Unlock()
-		return copyUser(user), nil
+
+		resolved, err := l.local.ResolveExternalUser(candidate)
+		if err != nil {
+			return nil, err
+		}
+		l.mu.Lock()
+		if current := l.users[sess.UserID]; current != nil {
+			current.Workspace = resolved.Workspace
+		}
+		l.mu.Unlock()
+		return resolved, nil
 	}
 	l.mu.Unlock()
 
