@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.18] - 2026-12-26
+
 ### Security
 
 - Theme values of a status page cannot leave the page's style block any more. A
