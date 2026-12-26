@@ -3791,7 +3791,7 @@ func TestJourneyRunUIStatus(t *testing.T) {
 	}{
 		{core.SoulAlive, "passed"},
 		{core.SoulDead, "failed"},
-		{core.SoulDegraded, "pending"},
+		{core.SoulDegraded, "degraded"},
 		{core.SoulUnknown, "pending"},
 		{core.SoulEmbalmed, "pending"},
 	}

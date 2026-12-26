@@ -597,21 +597,24 @@ export function Journeys() {
     return matchesSearch && matchesFilter
   })
 
+  // Before its first run a journey has no success rate.
+  const ran = journeys.filter(j => j.last_status !== 'unknown')
   const stats = {
     total: journeys.length,
     active: journeys.filter(j => j.enabled).length,
     disabled: journeys.filter(j => !j.enabled).length,
     issues: journeys.filter(j => j.last_status === 'failed').length,
     totalSteps: journeys.reduce((acc, j) => acc + (j.step_count || 0), 0),
-    avgSuccessRate: journeys.length > 0
-      ? Math.round(journeys.reduce((acc, j) => acc + j.success_rate, 0) / journeys.length)
-      : 0
+    avgSuccessRate: ran.length > 0
+      ? `${Math.round(ran.reduce((acc, j) => acc + j.success_rate, 0) / ran.length)}%`
+      : '—'
   }
 
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'passed': return 'bg-emerald-500'
       case 'failed': return 'bg-rose-500'
+      case 'degraded':
       case 'pending': return 'bg-amber-500'
       default: return 'bg-gray-500'
     }
@@ -621,6 +624,7 @@ export function Journeys() {
     switch (status) {
       case 'passed': return 'text-emerald-400'
       case 'failed': return 'text-rose-400'
+      case 'degraded':
       case 'pending': return 'text-amber-400'
       default: return 'text-gray-400'
     }
@@ -707,7 +711,7 @@ export function Journeys() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-gray-400 text-sm font-medium">Avg Success</p>
-              <p className="text-2xl font-bold text-blue-400 mt-1">{stats.avgSuccessRate}%</p>
+              <p className="text-2xl font-bold text-blue-400 mt-1">{stats.avgSuccessRate}</p>
             </div>
             <div className="w-10 h-10 bg-blue-500/10 rounded-xl flex items-center justify-center">
               <TrendingUp className="w-5 h-5 text-blue-400" />
@@ -830,7 +834,7 @@ export function Journeys() {
                       <Activity className="w-4 h-4 text-amber-400" />
                     )}
                     <span className={`text-sm font-medium ${getStatusTextColor(journey.last_status)}`}>
-                      {journey.last_status.charAt(0).toUpperCase() + journey.last_status.slice(1)}
+                      {journey.last_status === 'unknown' ? 'Not run yet' : journey.last_status.charAt(0).toUpperCase() + journey.last_status.slice(1)}
                     </span>
                     {journey.last_run && (
                       <span className="text-gray-500 text-sm">
@@ -852,7 +856,7 @@ export function Journeys() {
               </div>
 
               <div className="px-5 py-3 bg-gray-800/30 flex items-center justify-between">
-                <div className="flex items-center gap-2">
+                {journey.last_status === 'unknown' ? <span /> : <div className="flex items-center gap-2" title="Success rate of the last 100 runs">
                   <div className="w-16 h-1.5 bg-gray-700 rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full ${journey.success_rate >= 90 ? 'bg-emerald-500' : journey.success_rate >= 70 ? 'bg-amber-500' : 'bg-rose-500'}`}
@@ -862,7 +866,7 @@ export function Journeys() {
                   <span className={`text-xs font-medium ${journey.success_rate >= 90 ? 'text-emerald-400' : journey.success_rate >= 70 ? 'text-amber-400' : 'text-rose-400'}`}>
                     {journey.success_rate.toFixed(1)}%
                   </span>
-                </div>
+                </div>}
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => handleRun(journey.id)}

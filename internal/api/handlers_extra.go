@@ -277,7 +277,8 @@ func (s *RESTServer) buildJourneyListItem(ctx context.Context, workspace string,
 			continue
 		}
 		totalDuration += run.Duration
-		if run.Status == core.SoulAlive {
+		// As with uptime, a slow answer is not a failure.
+		if run.Status == core.SoulAlive || run.Status == core.SoulDegraded {
 			successes++
 		}
 		counted++
@@ -296,6 +297,8 @@ func journeyRunUIStatus(status core.SoulStatus) string {
 		return "passed"
 	case core.SoulDead:
 		return "failed"
+	case core.SoulDegraded:
+		return "degraded"
 	default:
 		return "pending"
 	}

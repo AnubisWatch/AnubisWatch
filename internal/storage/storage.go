@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -287,22 +288,44 @@ func (db *CobaltDB) SaveJourneyRun(ctx context.Context, run *core.JourneyRun) er
 	return db.Put(key, data)
 }
 
-// QueryJourneyRuns retrieves runs for a journey
+// QueryJourneyRuns retrieves the newest runs of a journey, newest first; a limit
+// of 0 means all. It picks them by key and reads only those: a journey keeps
+// months of runs, and lists need the last few.
 func (db *CobaltDB) QueryJourneyRuns(ctx context.Context, workspaceID, journeyID string, limit int) ([]*core.JourneyRun, error) {
 	if workspaceID == "" {
 		workspaceID = "default"
 	}
 
 	prefix := fmt.Sprintf("%s/journey-runs/%s/", workspaceID, journeyID)
-	results, err := db.PrefixScan(prefix)
+	keys, err := db.List(prefix)
 	if err != nil {
 		return nil, err
 	}
+	// Keys end in "<started_at>/<id>", or "<started_at>" before runs had an ID there.
+	startedAt := func(key string) int64 {
+		started, _, _ := strings.Cut(strings.TrimPrefix(key, prefix), "/")
+		ms, _ := strconv.ParseInt(started, 10, 64)
+		return ms
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if a, b := startedAt(keys[i]), startedAt(keys[j]); a != b {
+			return a > b
+		}
+		return keys[i] > keys[j]
+	})
 
-	runs := make([]*core.JourneyRun, 0, len(results))
-	for _, data := range results {
-		if data == nil {
-			continue
+	runs := []*core.JourneyRun{}
+	for _, key := range keys {
+		if limit > 0 && len(runs) == limit {
+			break
+		}
+		data, err := db.Get(key)
+		var notFound *core.NotFoundError
+		if errors.As(err, &notFound) {
+			continue // deleted since it was listed
+		}
+		if err != nil {
+			return nil, err
 		}
 		var run core.JourneyRun
 		if err := json.Unmarshal(data, &run); err != nil {
@@ -311,16 +334,6 @@ func (db *CobaltDB) QueryJourneyRuns(ctx context.Context, workspaceID, journeyID
 		}
 		runs = append(runs, &run)
 	}
-
-	// Sort by started time descending
-	sort.Slice(runs, func(i, j int) bool {
-		return runs[i].StartedAt > runs[j].StartedAt
-	})
-
-	if limit > 0 && len(runs) > limit {
-		runs = runs[:limit]
-	}
-
 	return runs, nil
 }
 
@@ -331,20 +344,21 @@ func (db *CobaltDB) GetJourneyRun(ctx context.Context, workspaceID, journeyID, r
 	}
 
 	prefix := fmt.Sprintf("%s/journey-runs/%s/", workspaceID, journeyID)
-	results, err := db.PrefixScan(prefix)
+	keys, err := db.List(prefix)
 	if err != nil {
 		return nil, err
 	}
-
-	for _, data := range results {
-		if data == nil {
+	for _, key := range keys {
+		// Only a key without an ID needs its record read to know whose it is.
+		if _, id, ok := strings.Cut(strings.TrimPrefix(key, prefix), "/"); ok && id != runID {
+			continue
+		}
+		data, err := db.Get(key)
+		if err != nil {
 			continue
 		}
 		var run core.JourneyRun
-		if err := json.Unmarshal(data, &run); err != nil {
-			continue
-		}
-		if run.ID == runID {
+		if json.Unmarshal(data, &run) == nil && run.ID == runID {
 			return &run, nil
 		}
 	}

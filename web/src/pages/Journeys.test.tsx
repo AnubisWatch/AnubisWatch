@@ -108,7 +108,7 @@ describe('Journeys', () => {
     expect(screen.getByText('Failed DNS')).toBeInTheDocument()
     expect(screen.getByText('Pending TCP')).toBeInTheDocument()
     expect(screen.getByText('Unknown TLS')).toBeInTheDocument()
-    expect(screen.getByText('Avg Success').parentElement).toHaveTextContent('56%')
+    expect(screen.getByText('Avg Success').parentElement).toHaveTextContent('75%')
     expect(screen.getByText('1.2s')).toBeInTheDocument()
     expect(screen.getAllByText('0 steps').length).toBeGreaterThan(0)
 

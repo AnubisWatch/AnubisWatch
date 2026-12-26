@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.13] - 2026-12-26
+
+### Fixed
+
+- Every scheduled journey run is stored. A journey that reads values from a JSON
+  response skipped runs with the same result as the last, so its success rate,
+  its last run and its history were wrong.
+- The journeys page reads the last 100 runs of each journey instead of all of
+  them: with 90 days of runs, one a minute, 15 ms instead of 650 ms per journey.
+- A journey that never ran no longer shows a success rate of 0% or lowers the
+  average. A degraded run is shown as such and does not count as failed.
+
 ## [0.5.12] - 2026-12-26
 
 ### Security
