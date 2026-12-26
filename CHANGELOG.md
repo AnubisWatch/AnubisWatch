@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.15] - 2026-12-26
+
 ### Added
 
 - The Alerts page and the overview show a channel that accepts no notifications:
