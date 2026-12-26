@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.14] - 2026-12-26
+
 ### Fixed
 
 - The monitors page no longer slows down as history grows. It read every stored
