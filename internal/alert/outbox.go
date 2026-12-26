@@ -157,7 +157,7 @@ func (m *Manager) recordIncidentWithOutbox(rule *core.AlertRule, soul *core.Soul
 	created := target == nil
 	var updated core.Incident
 	if created {
-		updated = core.Incident{ID: generateIncidentID(), RuleID: rule.ID, SoulID: soul.ID, SoulName: soul.Name,
+		updated = core.Incident{ID: generateIncidentID(), RuleID: rule.ID, SoulID: soul.ID, SoulName: soul.Name, SoulType: soul.Type,
 			WorkspaceID: workspace, Status: core.IncidentOpen, Severity: event.Severity, StartedAt: event.Timestamp,
 			Events: []core.AlertEvent{*event}}
 	} else {
@@ -230,7 +230,7 @@ func (m *Manager) resolveWithOutbox(rule *core.AlertRule, soul *core.Soul, previ
 	}
 	event := &core.AlertEvent{
 		ID: generateAlertID(), RuleID: rule.ID, SoulID: soul.ID,
-		SoulName: soul.Name, WorkspaceID: defaultWorkspace(soul.WorkspaceID),
+		SoulName: soul.Name, SoulType: soul.Type, WorkspaceID: defaultWorkspace(soul.WorkspaceID),
 		Status: core.SoulAlive, PrevStatus: previous, Judgment: judgment,
 		Message: judgment.Message, Details: m.extractDetails(judgment),
 		Severity: core.SeverityInfo, Timestamp: time.Now().UTC(),

@@ -6,6 +6,7 @@ import { fetchAllPages } from '../api/pagination'
 import { PageHeader } from '../components/PageHeader'
 import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import { formatSeconds } from '../utils/alertConditions'
+import { monitorLink } from '../utils/monitorLink'
 import { useCan } from '../utils/permissions'
 import { formatDateTime, useDisplayTimeZone } from '../utils/date'
 
@@ -223,7 +224,7 @@ export function Incidents() {
                     <div className="flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 mb-2">
                         <StatusIcon className={`w-5 h-5 shrink-0 ${statusColor}`} />
-                        <Link to={`/souls/${inc.soul_id}`} className="font-semibold text-white hover:text-amber-400">{inc.soul_name || inc.soul_id}</Link>
+                        <Link to={monitorLink(inc)} className="font-semibold text-white hover:text-amber-400">{inc.soul_name || inc.soul_id}</Link>
                         <span className={`text-xs px-2 py-0.5 rounded-md border ${severityColors[inc.severity]}`}>
                           {inc.severity}
                         </span>

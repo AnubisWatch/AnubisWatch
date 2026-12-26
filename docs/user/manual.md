@@ -159,54 +159,28 @@ Config:
 
 ### Alert Rules
 
-Create rules to trigger alerts:
+A rule says when to alert and whom to notify. Under **Alerts**, create a rule
+and choose one of these conditions:
 
-```yaml
-Name: Critical Service Down
-Condition: soul.status == 'dead' && soul.type == 'http'
-Channels:
-  - Engineering Team
-  - #alerts Slack
-Cooldown: 5 minutes
-Auto-resolve: true
+| Alert when | Fires |
+|------------|-------|
+| Monitor or journey is down | After a number of failed checks in a row |
+| Response is slow | When one check takes longer than a limit |
+| Too many failed checks | When a share of the checks in a period fail |
+| Certificate expires soon | When a TLS certificate has fewer days left than a limit |
 
-Name: High Latency
-Condition: judgment.latency > 2000 && soul.name contains 'api'
-Channels:
-  - #alerts Slack
-Cooldown: 15 minutes
-```
-
-### Condition Syntax
-
-```javascript
-// Basic conditions
-soul.status == 'dead'
-soul.status != 'alive'
-
-// Numeric comparisons
-judgment.latency > 1000
-judgment.latency >= 500
-
-// String matching
-soul.name contains 'api'
-soul.target startswith 'https'
-
-// Logical operators
-soul.status == 'dead' && soul.type == 'http'
-soul.status == 'dead' || judgment.latency > 2000
-
-// Time-based
-judgment.timestamp > now() - 5m
-```
+A rule made in the dashboard covers every monitor and journey of the workspace.
+Rules for chosen monitors, tags or types, and further conditions, can be set in
+the config file or through the API: see
+[CONFIGURATION.md](../CONFIGURATION.md#alert-rules-verdicts).
 
 ### Incident Management
 
-When an alert triggers, an incident is created:
+When a rule fires, an incident opens:
 
-1. **Acknowledge**: "I'm working on this"
-2. **Resolve**: "Issue is fixed"
-3. **Snooze**: "Remind me in X minutes"
+1. **Acknowledge**: "I'm working on this". Escalation stops
+2. **Resolve**: "It is fixed". Rules with automatic resolving do this when the
+   monitor or journey recovers
 
 ## Synthetic Monitoring
 
@@ -216,66 +190,40 @@ Journeys are multi-step synthetic tests that simulate user workflows.
 
 ### Creating a Journey
 
-1. Navigate to **Journeys** in the sidebar
-2. Click **Create Journey**
-3. Define steps:
+Navigate to **Journeys** and click **Create Journey**. This one signs in and
+then opens the account page:
 
-```yaml
-Name: User Login Flow
-Description: Test the complete login process
+1. **Add Step**, method `POST`, target `https://shop.example.com/api/login`.
+   Type the request body, such as `{"user": "test", "password": "..."}`, and add
+   the header `Content-Type: application/json`
+2. Under **Save from the response for later steps**, add a value named `token`,
+   from the JSON body, at `data.token`
+3. **Add Step**, target `https://shop.example.com/api/me`, with the header
+   `Authorization: Bearer ${token}`
+4. Under **The step passes when**, choose what to check in the response
 
-Steps:
-  1. Load Login Page
-     - URL: https://app.example.com/login
-     - Assert: Status 200
-     - Assert: Body contains "Sign In"
+Cookies set by one step are sent by the next ones. Steps run in order; after a
+failed step the rest is skipped unless **Continue on failure** is on. The clock
+icon on a journey's card opens its run history, which says why a step failed.
 
-  2. Submit Credentials
-     - URL: https://app.example.com/api/login
-     - Method: POST
-     - Body: {"email": "test@example.com", "password": "test123"}
-     - Assert: Status 200
-     - Assert: Response has "token"
+Header values and request bodies may hold secrets, so an edited journey shows
+them as `[REDACTED]`. Leave that text in place to keep the stored value.
 
-  3. Access Dashboard
-     - URL: https://app.example.com/dashboard
-     - Headers:
-         Authorization: Bearer ${step2.token}
-     - Assert: Status 200
-     - Assert: Body contains "Welcome"
-```
+Alert rules cover journeys too: a "Monitor or journey is down" rule notifies you
+when a journey keeps failing, names the step that failed, and tells you when it
+works again. Runs you start by hand do not alert. Slow-response and certificate
+rules look at single checks and leave journeys out; add a response time check to
+a step instead.
 
-### Step Types
+### What a Step Can Check
 
-| Type | Description |
-|------|-------------|
-| HTTP Request | Make HTTP call and validate response |
-| Wait | Pause for specified duration |
-| Condition | Conditional execution based on previous step |
-| Extract | Extract data from response for later use |
-
-### Assertions
-
-```yaml
-# Status code
-Assert: Status 200
-Assert: Status >= 200 && Status < 300
-
-# Response body
-Assert: Body contains "success"
-Assert: Body matches "^Hello.*"
-
-# JSON path
-Assert: JSON $.status == "ok"
-Assert: JSON $.data.items length > 0
-
-# Headers
-Assert: Header content-type contains "json"
-Assert: Header x-request-id exists
-
-# Response time
-Assert: Latency < 500
-```
+| Check | Compares |
+|-------|----------|
+| Status code | The HTTP status. Without this check a step accepts only 200 |
+| Body | Whether the response contains a text, or does not |
+| JSON value | The value at a path such as `data.items[0].id` (`$.data.items[0].id` also works) |
+| Header | A response header, such as `content-type` |
+| Response time (ms) | How long the step took |
 
 ## Cluster Management
 

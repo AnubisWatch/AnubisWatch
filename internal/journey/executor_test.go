@@ -1474,14 +1474,14 @@ func TestExtractJSONPath_DefaultMarshal(t *testing.T) {
 	}
 }
 
-func TestExtractJSONPath_InvalidPathPrefix(t *testing.T) {
+func TestExtractJSONPath_PrefixIsOptional(t *testing.T) {
 	db := newTestDB(t)
 	defer db.Close()
 	executor := NewExecutor(db, newTestLogger())
 
 	result := executor.extractJSONPath(`{"id": 1}`, "id")
-	if result != "" {
-		t.Errorf("Expected empty for path without '$.' prefix, got %s", result)
+	if result != "1" {
+		t.Errorf("path without '$.' prefix = %q, want 1", result)
 	}
 }
 

@@ -4572,6 +4572,9 @@ components:
           type: string
         soul_name:
           type: string
+        soul_type:
+          type: string
+          description: Check type of the monitor, or journey when soul_id is a journey.
         workspace_id:
           type: string
         status:
@@ -4981,13 +4984,13 @@ components:
       properties:
         type:
           type: string
-          description: status_code, body_contains, json_path, header, response_time, ...
+          description: status_code, body_contains, json_path, header, regex, response_time.
         target:
           type: string
           description: JSON path, header name, etc.
         operator:
           type: string
-          description: equals, not_equals, contains, greater_than, less_than, regex
+          description: equals, not_equals, contains, not_contains, regex, greater_than, less_than, greater_equals, less_equals
         expected:
           type: string
         message:

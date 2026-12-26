@@ -1317,6 +1317,15 @@ verdicts:
 | `target` | string | - | **Yes** | Target URL |
 | `http` | object | - | No | HTTP config |
 | `extract` | object | - | No | Variable extraction |
+| `assertions` | array | - | No | Checks on the response: `type`, `target`, `operator`, `expected` |
+
+`type` is `status_code`, `body_contains`, `json_path`, `header`, `regex` or
+`response_time` (milliseconds); `json_path` and `header` need a `target`.
+`operator` is `equals`, `not_equals`, `contains`, `not_contains`, `regex`,
+`greater_than`, `less_than`, `greater_equals` or `less_equals`; `body_contains`
+knows only `contains` and `not_contains`. A step without a `status_code`
+assertion accepts only the codes in `http.valid_status` (200 by default). A step
+that uses a variable an earlier step failed to extract fails and says so.
 
 ### `extract` Block
 
@@ -1329,10 +1338,21 @@ verdicts:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `from` | string | - | `body`, `header`, `cookie` |
-| `json_path` | string | - | JSON path (for body) |
+| `json_path` | string | - | JSON path (for body), such as `$.data.items[0].id`; the `$.` is optional |
 | `header_name` | string | - | Header name |
 | `cookie_name` | string | - | Cookie name |
 | `regex` | string | - | Regex pattern |
+
+### Alerts for Journeys
+
+Every scheduled run goes through the alert rules like a check of a monitor with
+the journey's ID and name. Scope `all` and `type:journey` cover journeys.
+Conditions on the result (`consecutive_failures`, `status_change`, `status_for`,
+`failure_rate`, `recovery`, `degraded`) apply; `threshold` and `anomaly` measure
+one check and never fire for a journey. Failure counts and rates of journeys are
+kept in memory: after a restart, or when another cluster node takes the journey
+over, they start again. Notifications show `${name}` in place of the values of
+journey variables.
 
 ### Journey Example
 

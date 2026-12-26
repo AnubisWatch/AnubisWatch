@@ -527,7 +527,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 	}
 	m.mu.RUnlock()
 
-	m.noteRateJudgment(judgment, rules)
+	m.noteRateJudgment(soul, judgment, rules)
 
 	// Flap detection (set by the owning probe engine): while the soul flaps,
 	// rule alerts are suppressed and auto-resolve waits; the judgments that
@@ -577,7 +577,11 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 		}
 
 		// Check conditions
-		triggered := m.checkConditions(rule, evaluationPrev, judgment)
+		conditions := rule
+		if soul.Type == core.JourneyMonitorType {
+			conditions = journeyRule(rule)
+		}
+		triggered := m.checkConditions(conditions, evaluationPrev, judgment)
 		if !triggered {
 			// On a healthy judgment, auto-resolve any open incident for
 			// this (rule, soul) pair if the rule has AutoResolve enabled.
@@ -593,7 +597,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 					// incident recovered inside the rule's cooldown window.
 					event := &core.AlertEvent{
 						ID: generateAlertID(), RuleID: rule.ID, SoulID: soul.ID,
-						SoulName: soul.Name, WorkspaceID: soul.WorkspaceID,
+						SoulName: soul.Name, SoulType: soul.Type, WorkspaceID: soul.WorkspaceID,
 						Status: core.SoulAlive, PrevStatus: rulePrev, Judgment: judgment,
 						Message: judgment.Message, Details: m.extractDetails(judgment),
 						Severity: core.SeverityInfo, Timestamp: time.Now().UTC(),
@@ -615,6 +619,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 			RuleID:      rule.ID,
 			SoulID:      soul.ID,
 			SoulName:    soul.Name,
+			SoulType:    soul.Type,
 			WorkspaceID: soul.WorkspaceID,
 			Status:      judgment.Status,
 			PrevStatus:  evaluationPrev,
@@ -687,6 +692,7 @@ func (m *Manager) enqueueFlapNotice(rule *core.AlertRule, soul *core.Soul, prevS
 		Kind:        kind,
 		SoulID:      soul.ID,
 		SoulName:    soul.Name,
+		SoulType:    soul.Type,
 		WorkspaceID: soul.WorkspaceID,
 		Status:      judgment.Status,
 		PrevStatus:  prevStatus,
@@ -807,6 +813,7 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 		RuleID:      rule.ID,
 		SoulID:      soul.ID,
 		SoulName:    soul.Name,
+		SoulType:    soul.Type,
 		WorkspaceID: soul.WorkspaceID,
 		Status:      core.IncidentOpen,
 		Severity:    event.Severity,
@@ -2129,6 +2136,7 @@ func (m *Manager) escalateIncident(incident *core.Incident, rule *core.AlertRule
 	incidentID := incident.ID
 	soulID := incident.SoulID
 	soulName := incident.SoulName
+	soulType := incident.SoulType
 	workspaceID := incident.WorkspaceID
 	level := incident.EscalationLevel
 
@@ -2160,6 +2168,7 @@ func (m *Manager) escalateIncident(incident *core.Incident, rule *core.AlertRule
 		ID:          generateAlertID(),
 		SoulID:      soulID,
 		SoulName:    soulName,
+		SoulType:    soulType,
 		WorkspaceID: workspaceID,
 		Status:      core.SoulDead, // Escalations are for critical incidents
 		PrevStatus:  core.SoulDead,

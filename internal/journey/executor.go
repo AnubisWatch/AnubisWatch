@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,11 @@ type Executor struct {
 	nodeID   string                 // identifier of this jackal node
 	region   string                 // region of this jackal node
 	lastHash map[string]string      // journey ID -> last dedup hash
+	// lastStatus is the status last reported to alerter. Starting a journey
+	// clears it: the stored runs then say what the status was, also when
+	// another node ran the journey or this one restarted.
+	lastStatus map[string]core.SoulStatus
+	alerter    Alerter
 
 	// saveRun persists a finished run; nil means e.db.SaveJourneyRun. Cluster
 	// mode replaces it so runs replicate to every node.
@@ -90,12 +96,13 @@ func NewExecutorWithNodeID(db *storage.CobaltDB, logger *slog.Logger, nodeID, re
 		region = "default"
 	}
 	return &Executor{
-		db:       db,
-		logger:   logger.With("component", "duat"),
-		running:  make(map[string]*journeyRun),
-		lastHash: make(map[string]string),
-		nodeID:   nodeID,
-		region:   region,
+		db:         db,
+		logger:     logger.With("component", "duat"),
+		running:    make(map[string]*journeyRun),
+		lastHash:   make(map[string]string),
+		lastStatus: make(map[string]core.SoulStatus),
+		nodeID:     nodeID,
+		region:     region,
 	}
 }
 
@@ -123,6 +130,7 @@ func (e *Executor) startLocked(ctx context.Context, journey *core.JourneyConfig,
 	journeyCtx, cancel := context.WithCancel(ctx)
 	run := &journeyRun{cancel: cancel, fingerprint: fingerprint}
 	e.running[journey.ID] = run
+	delete(e.lastStatus, journey.ID)
 
 	go e.runJourneyLoop(journeyCtx, journey, run)
 
@@ -262,6 +270,8 @@ func (e *Executor) RunOnce(ctx context.Context, journey *core.JourneyConfig) (*c
 type JourneyContext struct {
 	Variables map[string]string
 	CookieJar http.CookieJar
+	// extractedBy names the step that reads each variable from a response.
+	extractedBy map[string]string
 }
 
 // executeJourney executes a single scheduled journey run.
@@ -302,8 +312,14 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 	// Create shared journey context with cookie jar
 	jar, _ := cookiejar.New(nil)
 	journeyCtx := &JourneyContext{
-		Variables: run.Variables,
-		CookieJar: jar,
+		Variables:   run.Variables,
+		CookieJar:   jar,
+		extractedBy: make(map[string]string),
+	}
+	for _, step := range journey.Steps {
+		for name := range step.Extract {
+			journeyCtx.extractedBy[name] = step.Name
+		}
 	}
 
 	// Share one execution budget across all steps. Keep the caller's context
@@ -375,6 +391,12 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 		run.Status = core.SoulAlive
 	}
 
+	// Before deduplication: every scheduled run counts, also an unchanged one
+	// that is not stored. Manual runs do not alert; any node may take them.
+	if allowDedupSkip {
+		e.reportStatus(ctx, journey, run)
+	}
+
 	// Deduplicate before saving; the hash represents the last persisted run.
 	hash := e.computeDedupHashFromRun(journey, run)
 	if allowDedupSkip && hash != "" {
@@ -429,6 +451,12 @@ func (e *Executor) executeStep(ctx context.Context, jctx *JourneyContext, step c
 		Extracted: make(map[string]string),
 	}
 
+	if name := unresolvedVariable(jctx, step); name != "" {
+		result.Status = core.SoulDead
+		result.Message = fmt.Sprintf("${%s} has no value: step %q did not find it in its response", name, jctx.extractedBy[name])
+		return result
+	}
+
 	// Interpolate variables in target
 	target := e.interpolateVariables(step.Target, jctx.Variables)
 
@@ -454,6 +482,11 @@ func (e *Executor) executeStep(ctx context.Context, jctx *JourneyContext, step c
 		// it themselves.
 		if len(httpCopy.ValidStatus) == 0 {
 			httpCopy.ValidStatus = []int{http.StatusOK}
+		}
+		// A status_code assertion replaces that default: with it in force, a
+		// step could not expect a 201 or a 404.
+		if slices.Equal(httpCopy.ValidStatus, []int{http.StatusOK}) && assertsStatusCode(step.Assertions) {
+			httpCopy.ValidStatus = nil
 		}
 		httpCopy.Method = e.interpolateVariables(httpCopy.Method, jctx.Variables)
 		httpCopy.Body = e.interpolateVariables(httpCopy.Body, jctx.Variables)
@@ -575,23 +608,51 @@ func (e *Executor) executeStep(ctx context.Context, jctx *JourneyContext, step c
 
 	// Run assertions if configured
 	if len(step.Assertions) > 0 {
-		assertionResults := e.runAssertions(judgment, step.Assertions)
-		failedAssertions := 0
-		for _, ar := range assertionResults {
+		var failures []string
+		for _, ar := range e.runAssertions(judgment, step.Assertions) {
 			if !ar.Passed {
-				failedAssertions++
-				if result.Message == "" {
-					result.Message = ar.Message
-				}
+				failures = append(failures, ar.Message)
 			}
 		}
-		if failedAssertions > 0 {
+		if len(failures) > 0 {
+			// A request that failed by itself has the better explanation.
+			if result.Status != core.SoulDead {
+				result.Message = failures[0]
+				if n := len(failures) - 1; n > 0 {
+					result.Message += fmt.Sprintf(" (and %d more)", n)
+				}
+			}
 			result.Status = core.SoulDead
-			result.Message = fmt.Sprintf("%d of %d assertions failed", failedAssertions, len(step.Assertions))
 		}
 	}
 
 	return result
+}
+
+func assertsStatusCode(assertions []core.Assertion) bool {
+	return slices.ContainsFunc(assertions, func(a core.Assertion) bool { return a.Type == "status_code" })
+}
+
+// unresolvedVariable returns a variable that step uses and an earlier step
+// should have read from its response but did not. Sent as is, "${token}" only
+// shows up as a confusing refusal by the target.
+func unresolvedVariable(jctx *JourneyContext, step core.JourneyStep) string {
+	step.Extract = nil
+	config, err := json.Marshal(step)
+	if err != nil {
+		return ""
+	}
+	names := make([]string, 0, len(jctx.extractedBy))
+	for name := range jctx.extractedBy {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if _, ok := jctx.Variables[name]; !ok && strings.Contains(string(config), "${"+name+"}") {
+			return name
+		}
+	}
+	return ""
 }
 
 // interpolateVariables replaces original placeholders without reinterpreting
@@ -607,6 +668,9 @@ func (e *Executor) interpolateVariables(s string, variables map[string]string) s
 // extractVariables extracts variables from a judgment result
 func (e *Executor) extractVariables(judgment *core.Judgment, rules map[string]core.ExtractionRule) map[string]string {
 	extracted := make(map[string]string)
+	if judgment.Details == nil {
+		return extracted
+	}
 
 	for name, rule := range rules {
 		var value string
@@ -696,13 +760,19 @@ func (e *Executor) extractJSONPath(body, path string) string {
 	return value
 }
 
+// jsonPathIndex matches the array index in "items[0].id".
+var jsonPathIndex = regexp.MustCompile(`\[(\d+)\]`)
+
 // lookupJSONPath distinguishes failed resolution from a valid empty/null value.
+// "$.data.items[0].id" and "data.items.0.id" name the same value.
 func (e *Executor) lookupJSONPath(body, path string) (string, bool) {
-	if !strings.HasPrefix(path, "$.") {
+	path = strings.TrimPrefix(strings.TrimSpace(path), "$")
+	path = strings.TrimPrefix(jsonPathIndex.ReplaceAllString(path, ".$1"), ".")
+	if path == "" {
 		return "", false
 	}
 
-	keys := strings.Split(strings.TrimPrefix(path, "$."), ".")
+	keys := strings.Split(path, ".")
 
 	var data interface{}
 	decoder := json.NewDecoder(strings.NewReader(body))
@@ -717,15 +787,22 @@ func (e *Executor) lookupJSONPath(body, path string) (string, bool) {
 
 	current := data
 	for _, key := range keys {
-		obj, ok := current.(map[string]interface{})
-		if !ok {
+		switch node := current.(type) {
+		case map[string]interface{}:
+			v, exists := node[key]
+			if !exists {
+				return "", false
+			}
+			current = v
+		case []interface{}:
+			i, err := strconv.Atoi(key)
+			if err != nil || i < 0 || i >= len(node) {
+				return "", false
+			}
+			current = node[i]
+		default:
 			return "", false
 		}
-		v, exists := obj[key]
-		if !exists {
-			return "", false
-		}
-		current = v
 	}
 
 	switch v := current.(type) {
@@ -864,7 +941,7 @@ func (e *Executor) runAssertion(judgment *core.Judgment, assertion core.Assertio
 	case "body_contains":
 		if judgment.Details != nil {
 			actual = judgment.Details.ResponseBody
-			passed = strings.Contains(actual, assertion.Expected)
+			passed = strings.Contains(actual, assertion.Expected) != (assertion.Operator == "not_contains")
 		}
 
 	case "header":
@@ -896,12 +973,43 @@ func (e *Executor) runAssertion(judgment *core.Judgment, assertion core.Assertio
 		if assertion.Message != "" {
 			ar.Message = assertion.Message
 		} else {
-			ar.Message = fmt.Sprintf("assertion failed: expected %s %s %s, got %s",
-				assertion.Type, assertion.Operator, assertion.Expected, actual)
+			ar.Message = assertionFailure(assertion, actual)
 		}
 	}
 
 	return ar
+}
+
+// assertionFailure explains a failed assertion. It repeats the actual value
+// only where that cannot be a secret: run history is shown to read-only
+// members, and a response may hold tokens or personal data.
+func assertionFailure(a core.Assertion, actual string) string {
+	operator := strings.ReplaceAll(a.Operator, "_", " ")
+	if operator == "" {
+		operator = "equals"
+	}
+	switch a.Type {
+	case "status_code":
+		return fmt.Sprintf("expected status code %s %s, got %s", operator, a.Expected, actual)
+	case "response_time":
+		return fmt.Sprintf("expected response time %s %s ms, got %s ms", operator, a.Expected, actual)
+	case "body_contains":
+		if a.Operator == "not_contains" {
+			return fmt.Sprintf("response body contains %q", a.Expected)
+		}
+		return fmt.Sprintf("response body does not contain %q", a.Expected)
+	case "json_path", "header":
+		what := "JSON value"
+		if a.Type == "header" {
+			what = "response header"
+		}
+		if a.Target == "" {
+			return fmt.Sprintf("the %s to check is not named", what)
+		}
+		return fmt.Sprintf("expected %s %s %s %q", what, a.Target, operator, a.Expected)
+	default:
+		return fmt.Sprintf("expected %s %s %q", a.Type, operator, a.Expected)
+	}
 }
 
 // compareValues compares two values using the given operator
@@ -913,6 +1021,8 @@ func (e *Executor) compareValues(actual, operator, expected string) bool {
 		return actual != expected
 	case "contains":
 		return strings.Contains(actual, expected)
+	case "not_contains":
+		return !strings.Contains(actual, expected)
 	case "regex":
 		re, err := regexp.Compile(expected)
 		return err == nil && re.MatchString(actual)

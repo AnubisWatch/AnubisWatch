@@ -29,6 +29,7 @@ import {
 import { useChannels, useIncidents, useRules } from '../api/hooks'
 import type { AlertChannel, AlertRule } from '../api/client'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { monitorLink } from '../utils/monitorLink'
 import { useCan } from '../utils/permissions'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { formatDate, formatDateTime, useDisplayTimeZone } from '../utils/date'
@@ -952,7 +953,7 @@ export function Alerts() {
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <Link to={`/souls/${alert.soul_id}`} className="text-gray-300 hover:text-amber-400">{alert.soul_name || alert.soul_id}</Link>
+                      <Link to={monitorLink(alert)} className="text-gray-300 hover:text-amber-400">{alert.soul_name || alert.soul_id}</Link>
                     </td>
                     <td className="px-6 py-4">
                       {getSeverityBadge(alert.severity)}

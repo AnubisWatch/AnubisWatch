@@ -34,8 +34,8 @@ and configuration tested must be recorded.
   and status-page mail use separate paths. Cluster notifications and replication batches still use memory
   queues. Persistence, receiver acknowledgement and process failure have
   distinct boundaries; do not claim exactly-once or lossless notifications.
-- Journey execution exists; automatic notification on a failed Journey is
-  not assumed. Define and implement its intended contract separately.
+- Scheduled Journey runs go through the alert rules; the contract is in
+  docs/CONFIGURATION.md, "Alerts for Journeys".
 - REST, gRPC, MCP and UI feature/authorization parity is not assumed.
 - Optional SMTP, OIDC/LDAP, alternative check types, other notification
   providers, Kubernetes and HA require their own tests before a support claim.

@@ -46,8 +46,9 @@ func judgmentTime(j *core.Judgment) time.Time {
 
 // Keep the standalone/in-memory seam useful without retaining judgments beyond
 // any configured rate window. Production uses persisted history across restarts.
-func (m *Manager) noteRateJudgment(j *core.Judgment, rules []*core.AlertRule) {
-	if _, persisted := m.storage.(JudgmentHistoryStore); persisted {
+// Journeys have no stored judgments, so their window always lives in memory.
+func (m *Manager) noteRateJudgment(soul *core.Soul, j *core.Judgment, rules []*core.AlertRule) {
+	if _, persisted := m.storage.(JudgmentHistoryStore); persisted && soul.Type != core.JourneyMonitorType {
 		return
 	}
 	var window time.Duration
@@ -120,7 +121,12 @@ func (m *Manager) failureRateCondition(cond core.AlertCondition, judgment *core.
 // sample timestamped after end would otherwise be filtered out by callers.
 func (m *Manager) windowSamples(cond core.AlertCondition, judgment *core.Judgment, end time.Time) []rateSample {
 	start := end.Add(-rateWindow(cond))
-	var samples []rateSample
+	m.mu.RLock()
+	samples := append([]rateSample(nil), m.rateSamples[rateKey(judgment)]...)
+	m.mu.RUnlock()
+	if len(samples) > 0 {
+		return samples
+	}
 	if store, ok := m.storage.(JudgmentHistoryStore); ok {
 		history, err := store.ListAlertJudgments(defaultWorkspace(judgment.WorkspaceID), judgment.SoulID, start, end)
 		if err != nil {
@@ -142,12 +148,7 @@ func (m *Manager) windowSamples(cond core.AlertCondition, judgment *core.Judgmen
 			samples = append(samples, rateSample{at: end, status: judgment.Status, id: judgment.ID})
 		}
 	} else {
-		m.mu.RLock()
-		samples = append(samples, m.rateSamples[rateKey(judgment)]...)
-		m.mu.RUnlock()
-		if len(samples) == 0 {
-			samples = []rateSample{{at: end, status: judgment.Status}}
-		}
+		samples = []rateSample{{at: end, status: judgment.Status}}
 	}
 	return samples
 }
