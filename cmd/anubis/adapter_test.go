@@ -523,7 +523,7 @@ func TestStorageGetLatestJudgment(t *testing.T) {
 	ctx := context.Background()
 
 	// No judgments yet
-	_, err := storageGetLatestJudgment(db, ctx, "default", "soul-1")
+	_, err := db.GetLatestJudgment(ctx, "default", "soul-1")
 	if err == nil {
 		t.Error("expected error when no judgments exist")
 	}
@@ -534,9 +534,9 @@ func TestStorageGetLatestJudgment(t *testing.T) {
 		t.Fatalf("SaveJudgmentNoCtx failed: %v", err)
 	}
 
-	latest, err := storageGetLatestJudgment(db, ctx, "", "soul-1")
+	latest, err := db.GetLatestJudgment(ctx, "", "soul-1")
 	if err != nil {
-		t.Fatalf("storageGetLatestJudgment failed: %v", err)
+		t.Fatalf("GetLatestJudgment failed: %v", err)
 	}
 	if latest == nil || latest.ID != "j1" {
 		t.Errorf("expected j1, got %v", latest)

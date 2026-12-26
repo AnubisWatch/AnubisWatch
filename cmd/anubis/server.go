@@ -2068,45 +2068,6 @@ func (r *statusPageRepository) DeleteSubscription(subscriptionID string) error {
 	return r.store.DeleteStatusPageSubscription(subscriptionID)
 }
 
-// storageGetLatestJudgment retrieves the most recent judgment for a soul
-func storageGetLatestJudgment(store *storage.CobaltDB, ctx context.Context, workspaceID, soulID string) (*core.Judgment, error) {
-	if workspaceID == "" {
-		workspaceID = "default"
-	}
-
-	// Scan with prefix to find latest
-	prefix := fmt.Sprintf("%s/judgments/%s/", workspaceID, soulID)
-	results, err := store.PrefixScan(prefix)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(results) == 0 {
-		return nil, &core.NotFoundError{Entity: "judgment", ID: soulID}
-	}
-
-	// Unpadded decimal timestamp keys do not sort chronologically.
-	var latest *core.Judgment
-	for _, data := range results {
-		if data == nil {
-			continue
-		}
-		var j core.Judgment
-		if err := json.Unmarshal(data, &j); err != nil {
-			continue
-		}
-		if latest == nil || j.Timestamp.After(latest.Timestamp) {
-			latest = &j
-		}
-	}
-
-	if latest == nil {
-		return nil, &core.NotFoundError{Entity: "judgment", ID: soulID}
-	}
-
-	return latest, nil
-}
-
 // compactionRetentionConflicts reports each resolution whose retention ends
 // before compaction can roll its buckets up. A bucket is rolled up once its
 // whole span is past the compaction threshold, so the source level must be

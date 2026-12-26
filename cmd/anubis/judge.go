@@ -176,7 +176,7 @@ func showJudgments() {
 
 		// Try to get latest judgment
 		if store != nil {
-			j, err := storageGetLatestJudgment(store, ctx, soul.WorkspaceID, soul.ID)
+			j, err := store.GetLatestJudgment(ctx, soul.WorkspaceID, soul.ID)
 			if err == nil {
 				status = string(j.Status)
 				latency = j.Duration.String()

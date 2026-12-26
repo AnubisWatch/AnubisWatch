@@ -237,7 +237,7 @@ func statusCommand() {
 	dead := 0
 	degraded := 0
 	for _, soul := range souls {
-		j, err := storageGetLatestJudgment(store, ctx, soul.WorkspaceID, soul.ID)
+		j, err := store.GetLatestJudgment(ctx, soul.WorkspaceID, soul.ID)
 		if err != nil {
 			continue
 		}

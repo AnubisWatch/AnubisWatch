@@ -277,3 +277,27 @@ func TestListJourneys_TotalCountHeaderAndPaging(t *testing.T) {
 		})
 	}
 }
+
+// The overview read at most 1000 checks per soul: one a minute is 1440 a day.
+func TestStatsOverviewCountsEveryCheckOfTheDay(t *testing.T) {
+	store := newMockStorage()
+	store.souls["s"] = &core.Soul{ID: "s", WorkspaceID: "default"}
+	now := time.Now()
+	for i := 1; i <= 1200; i++ {
+		id, status := fmt.Sprint(i), core.SoulAlive
+		if i > 1100 { // the oldest hundred failed
+			status = core.SoulDead
+		}
+		store.judgments[id] = &core.Judgment{ID: id, SoulID: "s", Status: status, Duration: 20 * time.Millisecond, Timestamp: now.Add(-time.Duration(i) * time.Minute)}
+	}
+	rec := callHandler(t, newTestServerWithStorage(store).handleStatsOverview, http.MethodGet, "/api/v1/stats/overview", "default", nil)
+	var got struct {
+		Judgments map[string]float64 `json:"judgments"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if j := got.Judgments; j["today"] != 1200 || j["failures"] != 100 || j["avg_latency_ms"] != 20 {
+		t.Errorf("judgments = %v, want 1200 checks, 100 failures, 20 ms", j)
+	}
+}

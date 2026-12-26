@@ -202,7 +202,15 @@ func (db *CobaltDB) GetLatestJudgment(ctx context.Context, workspaceID, soulID s
 		workspaceID = "default"
 	}
 
-	// Scan with prefix to find latest
+	recent, err := db.ListJudgments(core.ContextWithWorkspaceID(ctx, workspaceID), soulID, time.Time{}, time.Now().Add(24*time.Hour), 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(recent) > 0 {
+		return recent[0], nil
+	}
+
+	// Only timestamps far in the future, or outside UnixNano, are left.
 	prefix := fmt.Sprintf("%s/judgments/%s/", workspaceID, soulID)
 	results, err := db.PrefixScan(prefix)
 	if err != nil {

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The monitors page no longer slows down as history grows. It read every stored
+  check of a monitor to show the last one: 450 ms per monitor with 90 days of
+  one check a minute, now less than 1 ms. Saving a monitor, heartbeat monitors
+  and `anubis judge` did the same.
+- A page of monitors reads only its own monitors from the store, not all.
+- The overview counts all checks of the last 24 hours. It stopped at 1000 per
+  monitor, so a check every minute was undercounted, and at 1000 monitors.
+
 ## [0.5.13] - 2026-12-26
 
 ### Fixed

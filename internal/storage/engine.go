@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -1870,45 +1871,33 @@ func (db *CobaltDB) ListSouls(ctx context.Context, workspaceID string, offset, l
 		prefix = "default/souls/"
 	}
 
-	results, err := db.PrefixScan(prefix)
+	// Keys end in the soul's ID and are listed in order, so a page decodes only
+	// its own souls.
+	keys, err := db.List(prefix)
 	if err != nil {
 		return nil, err
 	}
-
-	// Collect all souls first
-	allSouls := make([]*core.Soul, 0, len(results))
-	for _, data := range results {
-		if data == nil {
-			continue
+	souls := []*core.Soul{}
+	for _, key := range keys[min(max(offset, 0), len(keys)):] {
+		if limit > 0 && len(souls) == limit {
+			break
+		}
+		data, err := db.Get(key)
+		var notFound *core.NotFoundError
+		if errors.As(err, &notFound) {
+			continue // deleted since it was listed
+		}
+		if err != nil {
+			return nil, err
 		}
 		var soul core.Soul
 		if err := json.Unmarshal(data, &soul); err != nil {
 			db.logger.Warn("failed to unmarshal soul", "err", err)
 			continue
 		}
-		allSouls = append(allSouls, &soul)
+		souls = append(souls, &soul)
 	}
-
-	// PrefixScan returns a map, so pagination needs a stable ordering or the
-	// same offset can select different Souls on consecutive requests.
-	sort.Slice(allSouls, func(i, j int) bool {
-		return allSouls[i].ID < allSouls[j].ID
-	})
-
-	// Apply pagination
-	if offset < 0 {
-		offset = 0
-	}
-	if offset >= len(allSouls) {
-		return []*core.Soul{}, nil
-	}
-
-	end := offset + limit
-	if limit <= 0 || end > len(allSouls) {
-		end = len(allSouls)
-	}
-
-	return allSouls[offset:end], nil
+	return souls, nil
 }
 
 // DeleteSoul removes a soul

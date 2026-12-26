@@ -429,8 +429,39 @@ func (db *CobaltDB) DeleteChannel(ctx context.Context, id string) error {
 	return db.Delete(key)
 }
 
-// ListJudgments returns judgments for a soul within a time range
+// ListJudgments returns judgments for a soul within a time range, newest first.
 func (db *CobaltDB) ListJudgments(ctx context.Context, soulID string, start, end time.Time, limit int) ([]*core.Judgment, error) {
+	// The newest few lie at the end of the range. Look back from there in
+	// growing steps: a soul keeps months of checks, and decoding them all to
+	// show the last one took half a second per soul.
+	if soulID != "" && limit > 0 && end.After(minRangeScanTime) && end.Before(maxRangeScanTime) {
+		oldest := start
+		if oldest.Before(minRangeScanTime) {
+			oldest = minRangeScanTime
+		}
+		for back := time.Hour; end.Add(-back).After(oldest); back *= 2 {
+			judgments, err := db.scanJudgments(ctx, soulID, end.Add(-back), end)
+			if err != nil {
+				return nil, err
+			}
+			if len(judgments) >= limit {
+				return judgments[:limit], nil
+			}
+		}
+	}
+
+	judgments, err := db.scanJudgments(ctx, soulID, start, end)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(judgments) > limit {
+		judgments = judgments[:limit]
+	}
+	return judgments, nil
+}
+
+// scanJudgments reads the judgments after start and before end, newest first.
+func (db *CobaltDB) scanJudgments(ctx context.Context, soulID string, start, end time.Time) ([]*core.Judgment, error) {
 	workspaceID := core.WorkspaceIDFromContext(ctx)
 	prefix := fmt.Sprintf("%s/judgments/", workspaceID)
 	if soulID != "" {
@@ -479,9 +510,6 @@ func (db *CobaltDB) ListJudgments(ctx context.Context, soulID string, start, end
 		return judgments[i].Timestamp.After(judgments[j].Timestamp)
 	})
 
-	if limit > 0 && len(judgments) > limit {
-		judgments = judgments[:limit]
-	}
 	return judgments, nil
 }
 

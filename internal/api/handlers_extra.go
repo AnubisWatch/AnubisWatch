@@ -277,7 +277,7 @@ func (s *RESTServer) buildJourneyListItem(ctx context.Context, workspace string,
 			continue
 		}
 		totalDuration += run.Duration
-		// As with uptime, a slow answer is not a failure.
+		// A degraded run was slow but got through every step.
 		if run.Status == core.SoulAlive || run.Status == core.SoulDegraded {
 			successes++
 		}
