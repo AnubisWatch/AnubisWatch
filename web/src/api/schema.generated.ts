@@ -7081,14 +7081,15 @@ export interface components {
         WidgetQuery: {
             /** @enum {string} */
             source: "souls" | "judgments" | "stats" | "alerts";
-            /** @description For souls, one of count, list, status_distribution. */
+            /** @description What to show; anything else answers 400. souls: count, list, status_distribution. judgments (a time series): count, latency, uptime. stats: total, alive, dead, degraded (monitors now), uptime, checks, failures, latency (over time_range). alerts: count (open incidents), channels, rules. */
             metric?: string;
-            /** @description For example soul_id. */
+            /** @description soul_id limits souls, judgments and stats to one monitor. */
             filters?: {
                 [key: string]: string;
             };
-            /** @description Number with an h, d or w suffix, such as 24h or 7d. */
+            /** @description Number with an h, d or w suffix, such as 24h or 7d, or 1y; at most a year. Default 24h. */
             time_range?: string;
+            /** @description Only avg. */
             aggregation?: string;
         };
         Workspace: {

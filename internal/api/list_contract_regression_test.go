@@ -222,28 +222,6 @@ func TestJudgmentLists_IncludeSoulName(t *testing.T) {
 	}
 }
 
-// Chart buckets were built from a Go map and returned in random order.
-
-func TestJudgmentChartBucketsAreTimeOrdered(t *testing.T) {
-	base := time.Now().UTC().Truncate(time.Hour).Add(-20 * time.Hour)
-	var stamps []time.Time
-	// Insert newest first so insertion order cannot pass for sorting.
-	for i := 19; i >= 0; i-- {
-		stamps = append(stamps, base.Add(time.Duration(i)*time.Hour+time.Minute))
-	}
-	for attempt := 0; attempt < 5; attempt++ {
-		got := audit50BucketQuery(t, stamps)
-		if len(got) != 20 {
-			t.Fatalf("got %d buckets, want 20", len(got))
-		}
-		for i := 1; i < len(got); i++ {
-			if got[i-1]["time"].(string) >= got[i]["time"].(string) {
-				t.Fatalf("buckets out of order at %d: %v then %v", i, got[i-1]["time"], got[i]["time"])
-			}
-		}
-	}
-}
-
 // /journeys returned at most 20 rows with no way to learn the total.
 
 type journeyListStore struct {

@@ -182,6 +182,19 @@ When a rule fires, an incident opens:
 2. **Resolve**: "It is fixed". Rules with automatic resolving do this when the
    monitor or journey recovers
 
+## Dashboards
+
+A dashboard shows the numbers you choose on one page.
+
+1. Under **Dashboards**, click **New Dashboard**. Start empty or from a template
+2. Click **Edit**, then **Add Widget**
+3. Choose what to **show** (uptime, response time, failed checks, monitors by
+   status and more), **as** what, for which **monitor** and **period**
+
+In edit mode widgets can be changed, moved and deleted, and **Settings** changes
+the name and how often the dashboard refreshes. Editing needs permission to
+change settings; everyone in the workspace can look.
+
 ## Synthetic Monitoring
 
 ### What are Journeys?

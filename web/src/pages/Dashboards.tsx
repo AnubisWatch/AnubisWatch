@@ -11,6 +11,7 @@ export function Dashboards() {
   const can = useCan()
   const { dashboards, loading, error, deleteDashboard } = useDashboards()
   const [deleting, setDeleting] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState('')
 
   const handleDelete = async (id: string) => {
   	setDeleting(id)
@@ -20,7 +21,12 @@ export function Dashboards() {
   	if (!deleting) return
   	const id = deleting
   	setDeleting(null)
-  	await deleteDashboard(id)
+  	setDeleteError('')
+  	try {
+  	  await deleteDashboard(id)
+  	} catch (err) {
+  	  setDeleteError(err instanceof Error ? err.message : 'Failed to delete the dashboard')
+  	}
   }
 
   const getWidgetIcon = (type: string) => {
@@ -46,6 +52,8 @@ export function Dashboards() {
           New Dashboard
         </Link>
       </PageHeader>
+
+      {deleteError && <p role="alert" className="text-sm text-rose-400">Could not delete: {deleteError}</p>}
 
       {/* Dashboard Grid */}
       {loading ? (
@@ -122,7 +130,7 @@ export function Dashboards() {
               </div>
 
               <div className="flex items-center justify-between text-xs text-gray-500">
-                <span>{d.widgets?.length || 0} widgets</span>
+                <span>{d.widgets?.length === 1 ? '1 widget' : `${d.widgets?.length || 0} widgets`}</span>
                 {d.refresh_sec > 0 && (
                   <span className="flex items-center gap-1">
                     <Activity className="w-3 h-3" />

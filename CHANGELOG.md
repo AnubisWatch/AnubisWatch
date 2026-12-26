@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A dashboard's monitor table returned the monitors' request headers and other
+  settings unmasked. A member who may only read could see credentials in them.
+  It now returns name, status, type, target and response time.
+
+### Added
+
+- Widgets are chosen from a list (uptime, response time, failed checks, monitors
+  by status and more), for all monitors or one, over a chosen period. The form
+  asked for the name of a metric, and showed something else when it was wrong.
+- Widgets can be edited and moved, and a dashboard's name, description and
+  refresh changed. A new dashboard can start from a template.
+
+### Changed
+
+- Dashboard query API: an unknown metric, period or aggregation answers 400.
+  `stats` counts monitors in `alive`, `dead` and `degraded`, and checks in
+  `checks` and `failures`. Time series hold every bucket of the period, with null
+  for the latency of one without checks. `alerts` no longer returns totals of
+  other workspaces.
+
+### Fixed
+
+- Dashboards showed wrong uptime: only the newest 100 checks of each monitor
+  counted, so a day with 20 hours of outage could read 100%. They now show the
+  same figures as the monitor's page.
+- A gauge without data says so instead of showing 0%, and a widget that could not
+  load shows the error.
+- The response time chart drew the number of checks.
+- A refresh no longer closes the form being filled in or blanks the page.
+- Dashboards fit phones, and more than one row of widgets.
+
 ## [0.5.11] - 2026-12-26
 
 ### Added

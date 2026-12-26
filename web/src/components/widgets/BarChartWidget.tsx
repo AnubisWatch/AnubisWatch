@@ -1,94 +1,59 @@
-import { useEffect, useState } from 'react'
-import { api } from '../../api/client'
-import type { WidgetConfig } from '../../api/client'
-import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell
-} from 'recharts'
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { useWidgetData } from '../../hooks/useWidgetData'
+import { bucketLabel, chartTooltip } from '../../utils/dashboardWidgets'
+import { WidgetFrame, type WidgetProps } from './WidgetFrame'
 
-interface BarChartWidgetProps {
-  widget: WidgetConfig
-  dashboardId: string
+interface Point { time: string; count: number; passed: number; failed: number }
+
+const statuses: Record<string, { name: string; color: string }> = {
+  healthy: { name: 'Up', color: '#10b981' },
+  unhealthy: { name: 'Down', color: '#f43f5e' },
+  degraded: { name: 'Degraded', color: '#f59e0b' },
+  embalmed: { name: 'Maintenance', color: '#8b5cf6' },
+  unknown: { name: 'Not checked', color: '#6b7280' },
 }
 
-export function BarChartWidget({ widget, dashboardId }: BarChartWidgetProps) {
-  const [data, setData] = useState<Array<Record<string, unknown>>>([])
-  const [loading, setLoading] = useState(true)
+export function BarChartWidget({ widget, dashboardId, refreshKey }: WidgetProps) {
+  const { data, loading, error } = useWidgetData<Point[] | Record<string, number>>(widget, dashboardId, refreshKey)
+  const axis = { stroke: '#6b7280', fontSize: 12, tickLine: false }
 
-  useEffect(() => {
-    let cancelled = false
-    const fetch = async () => {
-      setLoading(true)
-      try {
-        const result = await api.post<Array<Record<string, unknown>> | Record<string, unknown>>(
-          `/dashboards/${dashboardId}/query`,
-          widget.query
-        )
-        if (!cancelled) setData(Array.isArray(result) ? result : result ? [result] : [])
-      } catch {
-        if (!cancelled) setData([])
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-    fetch()
-    return () => { cancelled = true }
-  }, [dashboardId, widget.query])
-
-  if (loading) {
-    return <div className="flex items-center justify-center h-full"><div className="w-6 h-6 border-2 border-amber-500/30 border-t-amber-500 rounded-full animate-spin" /></div>
-  }
-
-  if (data.length === 0) {
-    return <div className="flex items-center justify-center h-full text-gray-500 text-sm">No data</div>
-  }
-
-  // Check if data has passed/failed (judgment data) or is a simple distribution
-  const hasPassFail = data.length > 0 && ('passed' in data[0] || 'failed' in data[0])
-
-  if (hasPassFail) {
+  if (Array.isArray(data)) {
     return (
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-          <XAxis dataKey="time" stroke="#6b7280" fontSize={12} tickLine={false} />
-          <YAxis stroke="#6b7280" fontSize={12} tickLine={false} axisLine={false} />
-          <Tooltip
-            contentStyle={{
-              backgroundColor: '#1f2937',
-              border: '1px solid #374151',
-              borderRadius: '8px',
-              color: '#fff'
-            }}
-          />
-          <Bar dataKey="passed" fill="#10b981" radius={[4, 4, 0, 0]} />
-          <Bar dataKey="failed" fill="#f43f5e" radius={[4, 4, 0, 0]} />
-        </BarChart>
-      </ResponsiveContainer>
+      <WidgetFrame loading={loading} error={error} empty={!data.some((point) => point.count > 0)}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+            <XAxis dataKey="time" {...axis} minTickGap={24} tickFormatter={(time: string) => bucketLabel(time, widget.query.time_range)} />
+            <YAxis {...axis} axisLine={false} allowDecimals={false} width={48} />
+            <Tooltip {...chartTooltip} cursor={{ fill: '#37415155' }} labelFormatter={(time) => bucketLabel(String(time), widget.query.time_range)} />
+            <Bar dataKey="passed" name="Passed" stackId="checks" fill="#10b981" isAnimationActive={false} />
+            <Bar dataKey="failed" name="Failed" stackId="checks" fill="#f43f5e" isAnimationActive={false} />
+          </BarChart>
+        </ResponsiveContainer>
+      </WidgetFrame>
     )
   }
 
-  // Simple key-value data (e.g., status distribution)
-  const entries = Object.entries(data[0] || {})
+  // In the order of statuses; the server sends them sorted by name.
+  const names = Object.keys(statuses)
+  const place = (key: string) => (names.includes(key) ? names.indexOf(key) : names.length)
+  const bars = Object.entries(data ?? {})
+    .sort(([a], [b]) => place(a) - place(b))
+    .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+    .map(([key, value]) => ({ name: statuses[key]?.name ?? key, color: statuses[key]?.color ?? '#f59e0b', value }))
   return (
-    <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={entries.map(([key, val]) => ({ name: key, value: val }))}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
-        <XAxis dataKey="name" stroke="#6b7280" fontSize={12} tickLine={false} />
-        <YAxis stroke="#6b7280" fontSize={12} tickLine={false} axisLine={false} />
-        <Tooltip
-          contentStyle={{
-            backgroundColor: '#1f2937',
-            border: '1px solid #374151',
-            borderRadius: '8px',
-            color: '#fff'
-          }}
-        />
-        <Bar dataKey="value" radius={[4, 4, 0, 0]}>
-          {entries.map((_, i) => (
-            <Cell key={i} fill={['#f59e0b', '#10b981', '#f43f5e', '#3b82f6', '#8b5cf6'][i % 5]} />
-          ))}
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
+    <WidgetFrame loading={loading} error={error} empty={!bars.some((bar) => bar.value > 0)}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={bars}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+          <XAxis dataKey="name" {...axis} />
+          <YAxis {...axis} axisLine={false} allowDecimals={false} width={48} />
+          <Tooltip {...chartTooltip} cursor={{ fill: '#37415155' }} />
+          <Bar dataKey="value" name="Monitors" isAnimationActive={false}>
+            {bars.map((bar) => <Cell key={bar.name} fill={bar.color} />)}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </WidgetFrame>
   )
 }

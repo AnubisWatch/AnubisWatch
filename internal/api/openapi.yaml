@@ -5538,17 +5538,23 @@ components:
           - alerts
         metric:
           type: string
-          description: For souls, one of count, list, status_distribution.
+          description: >-
+            What to show; anything else answers 400. souls: count, list,
+            status_distribution. judgments (a time series): count, latency,
+            uptime. stats: total, alive, dead, degraded (monitors now), uptime,
+            checks, failures, latency (over time_range). alerts: count (open
+            incidents), channels, rules.
         filters:
           type: object
-          description: For example soul_id.
+          description: soul_id limits souls, judgments and stats to one monitor.
           additionalProperties:
             type: string
         time_range:
           type: string
-          description: Number with an h, d or w suffix, such as 24h or 7d.
+          description: Number with an h, d or w suffix, such as 24h or 7d, or 1y; at most a year. Default 24h.
         aggregation:
           type: string
+          description: Only avg.
     Workspace:
       type: object
       required: [id, name, slug, description, owner_id, status, created_at, updated_at]
