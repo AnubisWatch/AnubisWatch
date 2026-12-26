@@ -709,6 +709,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	} else {
 		alertMgr.SetDeliveryRetries(&clusterDeliveries{work: work, store: store}, work.sendsAlertsFor)
 	}
+	alertMgr.SetMonitorLookup(monitorLookup(cfg, store))
 
 	// Initialize probe engine
 	probeStore := &probeStorageAdapter{store: store, timeseries: timeSeries}

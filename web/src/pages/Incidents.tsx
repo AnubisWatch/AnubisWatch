@@ -32,6 +32,13 @@ function incidentDuration(incident: Incident): string {
   return hours < 24 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} d ${hours % 24} h`
 }
 
+// Who or what resolved an incident; the server has two names of its own.
+function resolution(by: string): string {
+  if (by === 'auto-resolved') return 'automatically'
+  if (by === 'monitor-deleted') return 'because the monitor was deleted'
+  return `by ${by}`
+}
+
 export function Incidents() {
   // Dates follow Settings → Timezone; re-render when it changes.
   useDisplayTimeZone()
@@ -257,7 +264,7 @@ export function Incidents() {
                           <div>
                             <span className="text-gray-500">Resolved:</span> {formatDate(inc.resolved_at)}
                             {inc.resolved_by && (
-                              <span className="ml-1">by {inc.resolved_by}</span>
+                              <span className="ml-1">{resolution(inc.resolved_by)}</span>
                             )}
                           </div>
                         )}

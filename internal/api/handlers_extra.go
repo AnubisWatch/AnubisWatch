@@ -167,6 +167,7 @@ func (s *RESTServer) handleDeleteJourney(ctx *Context) error {
 	if err := s.store.DeleteJourneyNoCtx(id); err != nil {
 		return s.internalError(ctx, err, "failed to delete journey")
 	}
+	s.closeIncidentsOf(id)
 	return ctx.JSON(http.StatusNoContent, nil)
 }
 

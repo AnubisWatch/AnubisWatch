@@ -42,7 +42,7 @@ test("a channel that refuses notifications is shown, and gets them once it is ba
 		channels: [channel],
 		conditions: [{ type: "consecutive_failures", threshold: 1 }],
 	});
-	await create("souls", { name: "shop", type: "tcp", target: "127.0.0.1:1", enabled: true, weight: "2s", timeout: "1s" });
+	const monitor = await create("souls", { name: "shop", type: "tcp", target: "127.0.0.1:1", enabled: true, weight: "2s", timeout: "1s" });
 	await expect
 		.poll(async () => (await (await page.request.get(`${server.baseURL}/api/v1/channels`)).json()).data[0].delivery?.failing_since, { timeout: 15_000 })
 		.toBeTruthy();
@@ -63,5 +63,11 @@ test("a channel that refuses notifications is shown, and gets them once it is ba
 	await page.getByRole("tab", { name: /Channels/ }).click();
 	await expect(page.getByText("Ops hook")).toBeVisible();
 	await expect(page.getByText("Not delivering")).toHaveCount(0);
+
+	// Deleting the monitor closes what it left open.
+	expect((await page.request.delete(`${server.baseURL}/api/v1/souls/${monitor}`)).status()).toBe(204);
+	await page.goto(`${server.baseURL}/incidents`);
+	await expect(page.getByText("because the monitor was deleted")).toBeVisible();
+	if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}.incident.png` });
 	expect(filterExpectedE2EIssues(issues)).toEqual([]);
 });
