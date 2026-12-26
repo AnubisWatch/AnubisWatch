@@ -1,7 +1,7 @@
 package raft
 
 import (
-	"bytes"
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,12 +40,6 @@ type hardState struct {
 	LastApplied uint64 `json:"last_applied"`
 	LogBase     uint64 `json:"log_base"`
 	LogBaseTerm uint64 `json:"log_base_term"`
-}
-
-type snapshotInstall struct {
-	index uint64
-	term  uint64
-	data  bytes.Buffer
 }
 
 // newAtomicState creates an atomic.Value initialized with the given RaftState
@@ -1660,7 +1654,7 @@ func (n *Node) handleInstallSnapshot(req *core.InstallSnapshotRequest) *core.Ins
 		n.mu.Unlock()
 		n.snapshotMu.Lock()
 		if n.incomingSnapshot != nil && n.incomingSnapshot.index <= boundary {
-			n.incomingSnapshot = nil
+			n.dropIncomingLocked()
 		}
 		n.snapshotMu.Unlock()
 		return &core.InstallSnapshotResponse{Term: term, Success: true}
@@ -1670,44 +1664,41 @@ func (n *Node) handleInstallSnapshot(req *core.InstallSnapshotRequest) *core.Ins
 	n.snapshotMu.Lock()
 	defer n.snapshotMu.Unlock()
 	if req.Offset == 0 {
-		n.incomingSnapshot = &snapshotInstall{index: req.LastIncludedIndex, term: req.LastIncludedTerm}
+		n.dropIncomingLocked()
+		install, err := n.newSnapshotInstall(req.LastIncludedIndex, req.LastIncludedTerm)
+		if err != nil {
+			n.logger.Error("Failed to receive snapshot", "error", err)
+			return &core.InstallSnapshotResponse{Term: term, Success: false}
+		}
+		n.incomingSnapshot = install
 	}
 	install := n.incomingSnapshot
-	if install == nil || install.index != req.LastIncludedIndex || install.term != req.LastIncludedTerm || uint64(install.data.Len()) != req.Offset {
+	if install == nil || install.index != req.LastIncludedIndex || install.term != req.LastIncludedTerm || install.size != req.Offset {
 		return &core.InstallSnapshotResponse{Term: term, Success: false}
 	}
-	if _, err := install.data.Write(req.Data); err != nil {
+	if err := install.write(req.Data); err != nil {
+		n.logger.Error("Failed to receive snapshot", "error", err)
+		n.dropIncomingLocked()
 		return &core.InstallSnapshotResponse{Term: term, Success: false}
 	}
 	if !req.Done {
 		return &core.InstallSnapshotResponse{Term: term, Success: true}
 	}
-	payload := append([]byte(nil), install.data.Bytes()...)
 	if _, ok := n.fsm.(*StorageFSM); ok {
 		// Validate the image without replacing live state before publishing it.
-		var image map[string][]byte
-		if err := json.Unmarshal(payload, &image); err != nil {
-			n.incomingSnapshot = nil
+		if err := validateImage(install.pending); err != nil {
+			n.logger.Error("Refused a damaged snapshot", "error", err)
+			n.dropIncomingLocked()
 			return &core.InstallSnapshotResponse{Term: term, Success: false}
 		}
 	}
 	// Persist the replacement before changing application state. If writing
 	// its chunks/manifest fails, the current state must remain usable.
-	if n.snapshot != nil {
-		sink, err := n.snapshot.Create(1, install.index, install.term, nil)
-		if err != nil {
-			n.incomingSnapshot = nil
-			return &core.InstallSnapshotResponse{Term: term, Success: false}
-		}
-		if _, err = sink.Write(payload); err != nil {
-			_ = sink.Cancel()
-			n.incomingSnapshot = nil
-			return &core.InstallSnapshotResponse{Term: term, Success: false}
-		}
-		if err = sink.Close(); err != nil {
-			n.incomingSnapshot = nil
-			return &core.InstallSnapshotResponse{Term: term, Success: false}
-		}
+	open, err := install.publish(n.snapshot)
+	if err != nil {
+		n.logger.Error("Failed to store the received snapshot", "error", err)
+		n.dropIncomingLocked()
+		return &core.InstallSnapshotResponse{Term: term, Success: false}
 	}
 	// Publication can block on storage while another RPC advances the term.
 	// Recheck at the destructive transition before touching the FSM.
@@ -1715,7 +1706,7 @@ func (n *Node) handleInstallSnapshot(req *core.InstallSnapshotRequest) *core.Ins
 	if req.Term != n.currentTerm || install.index <= n.commitIndex || install.index <= n.lastApplied {
 		response := &core.InstallSnapshotResponse{Term: n.currentTerm, Success: req.Term == n.currentTerm}
 		n.mu.Unlock()
-		n.incomingSnapshot = nil
+		n.dropIncomingLocked()
 		return response
 	}
 	// The restore replaces the whole keyspace and can take a long time. It
@@ -1731,19 +1722,22 @@ func (n *Node) handleInstallSnapshot(req *core.InstallSnapshotRequest) *core.Ins
 	var restoreErr error
 	if fsm, ok := n.fsm.(*StorageFSM); ok {
 		// Observers may read the node. Delay notification until mu is released.
-		restoreErr = fsm.restore(payload)
+		restoreErr = fsm.restoreFrom(open)
 		if restoreErr == nil {
 			defer fsm.notifyRestored()
 		}
 	} else {
-		restoreErr = n.fsm.Restore(payload)
+		var payload []byte
+		if payload, restoreErr = readAllFrom(open); restoreErr == nil {
+			restoreErr = n.fsm.Restore(payload)
+		}
 	}
 
 	n.mu.Lock()
 	n.restoring = false
 	if restoreErr != nil {
 		n.mu.Unlock()
-		n.incomingSnapshot = nil
+		n.dropIncomingLocked()
 		return &core.InstallSnapshotResponse{Term: n.currentTerm, Success: false}
 	}
 	if fsm, ok := n.fsm.(interface{ SetLastApplied(uint64) }); ok {
@@ -1787,7 +1781,7 @@ func (n *Node) handleInstallSnapshot(req *core.InstallSnapshotRequest) *core.Ins
 		// replaced. Rolling only indexes back would mismatch the live state.
 		// Recovery can rebuild this same boundary from the snapshot metadata.
 		n.mu.Unlock()
-		n.incomingSnapshot = nil
+		n.dropIncomingLocked()
 		return &core.InstallSnapshotResponse{Term: n.currentTerm, Success: false}
 	}
 	// The request may belong to a term this node has already left. The state
@@ -1810,7 +1804,7 @@ func (n *Node) handleInstallSnapshot(req *core.InstallSnapshotRequest) *core.Ins
 			_ = n.storage.DeleteRange(first, install.index)
 		}
 	}
-	n.incomingSnapshot = nil
+	n.dropIncomingLocked()
 	return &core.InstallSnapshotResponse{Term: term, Success: accepted}
 }
 
@@ -1875,24 +1869,30 @@ func (n *Node) sendSnapshot(peer *Peer) {
 	if err != nil {
 		return
 	}
-	data, err := io.ReadAll(source)
-	_ = source.Close()
-	if err != nil {
-		return
-	}
+	defer source.Close()
+	reader := bufio.NewReaderSize(source, 64<<10)
 	n.mu.RLock()
 	term, leaderID := n.currentTerm, n.nodeID
 	n.mu.RUnlock()
 	// The membership entries the snapshot covers are not in the log any more:
 	// send the committed configuration along with it.
 	configuration := n.membershipBase()
-	for offset := 0; offset <= len(data); offset += snapshotChunkSize {
-		end := offset + snapshotChunkSize
-		if end > len(data) {
-			end = len(data)
+	for offset := uint64(0); ; {
+		data := make([]byte, snapshotChunkSize)
+		size, err := io.ReadFull(reader, data)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			n.logger.Error("Failed to read snapshot", "error", err)
+			return
 		}
-		done := end == len(data)
-		req := &core.InstallSnapshotRequest{Term: term, LeaderID: leaderID, LastIncludedIndex: meta.Index, LastIncludedTerm: meta.Term, Offset: uint64(offset), Data: data[offset:end], Done: done}
+		// A read error past this chunk is not the end of the snapshot.
+		_, err = reader.Peek(1)
+		done := errors.Is(err, io.EOF)
+		if err != nil && !done {
+			n.logger.Error("Failed to read snapshot", "error", err)
+			return
+		}
+		req := &core.InstallSnapshotRequest{Term: term, LeaderID: leaderID, LastIncludedIndex: meta.Index, LastIncludedTerm: meta.Term, Offset: offset, Data: data[:size], Done: done}
+		offset += uint64(size) // #nosec G115 -- at most snapshotChunkSize
 		if done {
 			req.Configuration = configuration
 		}
@@ -2480,17 +2480,23 @@ func (n *Node) restoreLatestSnapshot() error {
 		}
 		return nil
 	}
-	source, err := n.snapshot.Open(meta.ID)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	payload, err := io.ReadAll(source)
-	if err != nil {
-		return err
-	}
-	if err := n.fsm.Restore(payload); err != nil {
-		return err
+	open := func() (io.ReadCloser, error) { return n.snapshot.Open(meta.ID) }
+	if fsm, ok := n.fsm.(*StorageFSM); ok {
+		if err := validateImage(open); err != nil {
+			return err
+		}
+		if err := fsm.restoreFrom(open); err != nil {
+			return err
+		}
+		fsm.notifyRestored()
+	} else {
+		payload, err := readAllFrom(open)
+		if err != nil {
+			return err
+		}
+		if err := n.fsm.Restore(payload); err != nil {
+			return err
+		}
 	}
 	n.logBase, n.logBaseTerm = meta.Index, meta.Term
 	n.lastSnapshotIndex = meta.Index
@@ -2529,20 +2535,8 @@ func (n *Node) adoptExistingState() error {
 	if peers > 0 {
 		return nil
 	}
-	command, err := n.fsm.Snapshot()
-	if err != nil {
-		return err
-	}
 	const index, term = 1, 1
-	sink, err := n.snapshot.Create(1, index, term, nil)
-	if err != nil {
-		return err
-	}
-	if _, err := sink.Write(command.Value); err != nil {
-		_ = sink.Cancel()
-		return err
-	}
-	if err := sink.Close(); err != nil {
+	if _, err := n.saveSnapshot(index, term); err != nil {
 		return err
 	}
 	// A crash before the hard state is written leaves only the snapshot, which
@@ -2640,29 +2634,15 @@ func (n *Node) maybeTakeSnapshot() {
 		return
 	}
 	defer n.snapshotInProgress.Store(false)
-	command, err := n.fsm.Snapshot()
+	size, err := n.saveSnapshot(snapIndex, snapTerm)
 	if err != nil {
-		n.logger.Error("Failed to snapshot FSM", "error", err)
-		return
-	}
-	sink, err := n.snapshot.Create(1, snapIndex, snapTerm, nil)
-	if err != nil {
-		n.logger.Error("Failed to create snapshot sink", "error", err)
-		return
-	}
-	if _, err := sink.Write(command.Value); err != nil {
-		_ = sink.Cancel()
-		n.logger.Error("Failed to write snapshot", "error", err)
-		return
-	}
-	if err := sink.Close(); err != nil {
-		n.logger.Error("Failed to close snapshot", "error", err)
+		n.logger.Error("Failed to take a snapshot", "error", err)
 		return
 	}
 	n.mu.Lock()
 	n.lastSnapshotIndex = snapIndex
 	n.mu.Unlock()
-	n.snapshotBytes = len(command.Value)
+	n.snapshotBytes = size
 	n.compactLog(snapIndex)
 }
 

@@ -35,6 +35,10 @@ type FileSnapshotStore struct {
 	dir    string
 	legacy *CobaltDBSnapshotStore
 	mu     sync.Mutex
+	// writing holds the temporary files of open sinks. A snapshot of this node
+	// can complete while one from the leader is still arriving, and its
+	// cleanup must leave that file alone.
+	writing map[string]struct{}
 }
 
 const (
@@ -60,7 +64,7 @@ func NewFileSnapshotStore(db *CobaltDB) (*FileSnapshotStore, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create snapshot directory: %w", err)
 	}
-	return &FileSnapshotStore{db: db, dir: dir, legacy: NewCobaltDBSnapshotStore(db)}, nil
+	return &FileSnapshotStore{db: db, dir: dir, legacy: NewCobaltDBSnapshotStore(db), writing: make(map[string]struct{})}, nil
 }
 
 func (s *FileSnapshotStore) readMeta() (*fileSnapshotMeta, error) {
@@ -122,6 +126,9 @@ func (s *FileSnapshotStore) Create(version, index, term uint64, configuration []
 	if err != nil {
 		return nil, fmt.Errorf("create snapshot file: %w", err)
 	}
+	s.mu.Lock()
+	s.writing[filepath.Base(tmp.Name())] = struct{}{}
+	s.mu.Unlock()
 	return &fileSnapshotSink{
 		store: s, file: tmp, w: bufio.NewWriterSize(tmp, 1<<20),
 		meta: fileSnapshotMeta{SnapshotMeta: raft.SnapshotMeta{
@@ -151,6 +158,7 @@ type fileSnapshotSink struct {
 	w      *bufio.Writer
 	meta   fileSnapshotMeta
 	buf    []byte
+	sealed bool // the final frame is written and the file synced
 	closed bool
 	err    error
 }
@@ -160,6 +168,9 @@ func (k *fileSnapshotSink) ID() string { return k.meta.ID }
 func (k *fileSnapshotSink) Write(p []byte) (int, error) {
 	if k.closed {
 		return 0, errors.New("sink is closed")
+	}
+	if k.sealed {
+		return 0, errors.New("sink is complete")
 	}
 	if k.err != nil {
 		return 0, k.err
@@ -212,7 +223,47 @@ func (k *fileSnapshotSink) abort(err error) error {
 	k.err = err
 	_ = k.file.Close()
 	_ = os.Remove(k.file.Name())
+	k.release()
 	return err
+}
+
+// release lets cleanups remove the sink's temporary file.
+func (k *fileSnapshotSink) release() {
+	k.store.mu.Lock()
+	delete(k.store.writing, filepath.Base(k.file.Name()))
+	k.store.mu.Unlock()
+}
+
+// complete writes the last frame and syncs the file.
+func (k *fileSnapshotSink) complete() error {
+	if k.err != nil || k.sealed {
+		return k.err
+	}
+	k.err = k.flush(true)
+	if k.err == nil {
+		k.err = k.w.Flush()
+	}
+	if k.err == nil {
+		k.err = k.file.Sync()
+	}
+	k.sealed = k.err == nil
+	return k.err
+}
+
+// Pending ends writing and opens the snapshot before Close publishes it.
+func (k *fileSnapshotSink) Pending() (raft.SnapshotSource, error) {
+	if k.closed {
+		return nil, errors.New("sink is closed")
+	}
+	if err := k.complete(); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(k.file.Name())
+	if err != nil {
+		return nil, fmt.Errorf("open pending snapshot: %w", err)
+	}
+	meta := k.meta
+	return &fileSnapshotSource{store: k.store, file: f, r: bufio.NewReader(f), meta: &meta}, nil
 }
 
 // Close completes the snapshot: the file is synced and renamed, then
@@ -222,16 +273,7 @@ func (k *fileSnapshotSink) Close() error {
 		return k.err
 	}
 	k.closed = true
-	if k.err != nil {
-		return k.abort(k.err)
-	}
-	if err := k.flush(true); err != nil {
-		return k.abort(err)
-	}
-	if err := k.w.Flush(); err != nil {
-		return k.abort(err)
-	}
-	if err := k.file.Sync(); err != nil {
+	if err := k.complete(); err != nil {
 		return k.abort(err)
 	}
 	if err := k.file.Close(); err != nil {
@@ -241,6 +283,7 @@ func (k *fileSnapshotSink) Close() error {
 	s := k.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.writing, filepath.Base(k.file.Name()))
 	k.meta.File = k.meta.ID + snapshotFileSuffix
 	final := filepath.Join(s.dir, k.meta.File)
 	if err := os.Rename(k.file.Name(), final); err != nil {
@@ -262,6 +305,9 @@ func (k *fileSnapshotSink) Close() error {
 	if entries, err := os.ReadDir(s.dir); err == nil {
 		for _, e := range entries {
 			name := e.Name()
+			if _, open := s.writing[name]; open {
+				continue
+			}
 			if name != k.meta.File && name != snapshotMetaFile &&
 				(strings.HasSuffix(name, snapshotFileSuffix) || strings.HasSuffix(name, ".tmp")) {
 				_ = os.Remove(filepath.Join(s.dir, name))
@@ -278,7 +324,9 @@ func (k *fileSnapshotSink) Cancel() error {
 	}
 	k.closed = true
 	_ = k.file.Close()
-	return os.Remove(k.file.Name())
+	err := os.Remove(k.file.Name())
+	k.release()
+	return err
 }
 
 // dropLegacy removes a snapshot stored inside CobaltDB by an older version.

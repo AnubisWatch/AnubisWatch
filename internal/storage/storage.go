@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1650,35 +1652,41 @@ func (db *CobaltDB) ApplyFSMCommand(cmd *core.FSMCommand) error {
 // DurableState reports that CobaltDB's contents survive a restart (WAL).
 func (db *CobaltDB) DurableState() bool { return true }
 
-// ReplaceApplicationState replaces every key outside "raft/" with data, in
-// batched WAL frames. Like the per-key restore it replaces, it is not atomic:
-// a crash midway leaves a mix, which the node repairs by restoring again.
+// ReplaceApplicationState replaces every key outside "raft/" with data.
 func (db *CobaltDB) ReplaceApplicationState(data map[string][]byte) error {
-	keys, err := db.List("")
+	return db.ReplaceApplicationStateFrom(func(fn func(string, []byte) error) error {
+		for key, value := range data {
+			if err := fn(key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ReplaceApplicationStateFrom replaces every key outside "raft/" with those
+// that each passes to its callback, in batched WAL frames. It holds one batch
+// at a time and writes only values that differ: a node that lagged behind has
+// most of them already. It is not atomic: a crash midway leaves a mix, which
+// the node repairs by restoring again.
+func (db *CobaltDB) ReplaceApplicationStateFrom(each func(fn func(key string, value []byte) error) error) error {
+	existing, err := db.List("") // sorted
 	if err != nil {
 		return err
 	}
-	var stale []string
-	for _, key := range keys {
-		if strings.HasPrefix(key, "raft/") {
-			continue
-		}
-		if _, kept := data[key]; !kept {
-			stale = append(stale, key)
-		}
-	}
-	for len(stale) > 0 {
-		n := min(len(stale), 2048)
-		if err := db.deleteMany(stale[:n]); err != nil {
-			return err
-		}
-		stale = stale[n:]
-	}
+	kept := make([]bool, len(existing))
 	values := make(map[string][]byte)
 	size := 0
-	for key, value := range data {
+	err = each(func(key string, value []byte) error {
 		if strings.HasPrefix(key, "raft/") {
-			continue
+			return nil
+		}
+		if i, found := slices.BinarySearch(existing, key); found {
+			kept[i] = true
+			// A value that cannot be read is replaced.
+			if old, err := db.Get(key); err == nil && value != nil && bytes.Equal(old, value) {
+				return nil
+			}
 		}
 		cost := walBatchCost(key, value)
 		if size > 0 && size+cost > walBatchBudget {
@@ -1689,9 +1697,26 @@ func (db *CobaltDB) ReplaceApplicationState(data map[string][]byte) error {
 		}
 		values[key] = value
 		size += cost
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	if len(values) > 0 {
-		return db.putMany(values)
+	if err := db.putMany(values); err != nil {
+		return err
+	}
+	var stale []string
+	for i, key := range existing {
+		if !kept[i] && !strings.HasPrefix(key, "raft/") {
+			stale = append(stale, key)
+		}
+	}
+	for len(stale) > 0 {
+		n := min(len(stale), 2048)
+		if err := db.deleteMany(stale[:n]); err != nil {
+			return err
+		}
+		stale = stale[n:]
 	}
 	return nil
 }
