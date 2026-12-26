@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.17] - 2026-12-26
+
 ### Fixed
 
 - Deleting a monitor or a journey closes its open incidents and drops the
