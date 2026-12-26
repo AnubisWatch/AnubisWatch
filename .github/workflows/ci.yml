@@ -655,12 +655,20 @@ jobs:
 
       - name: Validate rendered Kubernetes manifests
         run: |
-          docker run --rm -v "$PWD":/work ghcr.io/yannh/kubeconform:v0.6.7 \
-            -strict \
-            -summary \
-            /work/helm-deploy.yaml \
-            /work/helm-deploy-production-example.yaml \
-            /work/helm-deploy-ha.yaml
+          # kubeconform downloads the schemas from GitHub, which fails at times.
+          # The cache keeps those that arrived; an invalid manifest fails every try.
+          mkdir -p "$RUNNER_TEMP/schemas" && chmod 777 "$RUNNER_TEMP/schemas"
+          for attempt in 1 2 3; do
+            docker run --rm -v "$PWD":/work -v "$RUNNER_TEMP/schemas":/schemas ghcr.io/yannh/kubeconform:v0.6.7 \
+              -strict \
+              -summary \
+              -cache /schemas \
+              /work/helm-deploy.yaml \
+              /work/helm-deploy-production-example.yaml \
+              /work/helm-deploy-ha.yaml && exit 0
+            sleep $((attempt * 20))
+          done
+          exit 1
 
       - name: Verify Helm secret guardrails
         run: |

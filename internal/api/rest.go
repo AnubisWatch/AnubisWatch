@@ -1778,7 +1778,7 @@ func (s *RESTServer) handleGetJudgment(ctx *Context) error {
 
 func (s *RESTServer) handleListAllJudgments(ctx *Context) error {
 	// Get all souls in the user's workspace
-	souls, err := s.store.ListSoulsNoCtx(ctx.Workspace, 0, 1000)
+	souls, err := s.store.ListSoulsNoCtx(ctx.Workspace, 0, 0)
 	if err != nil {
 		return s.internalError(ctx, err, "failed to list souls")
 	}
@@ -2349,7 +2349,7 @@ func (s *RESTServer) handleStatsOverview(ctx *Context) error {
 	start := time.Now().Add(-24 * time.Hour)
 	end := time.Now()
 
-	souls, err := s.store.ListSoulsNoCtx(workspace, 0, 1000)
+	souls, err := s.store.ListSoulsNoCtx(workspace, 0, 0)
 	if err != nil {
 		return s.internalError(ctx, err, "failed to list souls for stats")
 	}
@@ -2359,16 +2359,14 @@ func (s *RESTServer) handleStatsOverview(ctx *Context) error {
 	dead := 0
 	unknown := 0
 	embalmed := 0
-	today := 0
-	failures := 0
-	var totalLatency time.Duration
+	var today uptimeTally
 	windows := s.activeMaintenanceWindows(end)
 
 	for _, soul := range souls {
 		if soul == nil {
 			continue
 		}
-		judgments, err := s.store.ListJudgmentsNoCtx(soul.ID, start, end, 1000)
+		judgments, err := s.store.ListJudgmentsNoCtx(soul.ID, start, end, 1)
 		if err != nil {
 			judgments = nil
 		}
@@ -2388,21 +2386,21 @@ func (s *RESTServer) handleStatsOverview(ctx *Context) error {
 		default:
 			unknown++
 		}
-		for _, judgment := range judgments {
-			if judgment == nil {
-				continue
-			}
-			today++
-			totalLatency += judgment.Duration
-			if judgment.Status != core.SoulAlive {
-				failures++
-			}
+		if len(judgments) == 0 {
+			continue // nothing in the window to count
 		}
+		tallies, err := s.tallyChecks(soul.ID, []core.TimeRange{{Start: start, End: end}})
+		if err != nil {
+			return s.internalError(ctx, err, "failed to count judgments for stats")
+		}
+		today.checks += tallies[0].checks
+		today.up += tallies[0].up
+		today.latencySumMs += tallies[0].latencySumMs
 	}
 
 	avgLatencyMs := 0.0
-	if today > 0 {
-		avgLatencyMs = float64(totalLatency) / float64(today) / float64(time.Millisecond)
+	if today.checks > 0 {
+		avgLatencyMs = today.latencySumMs / float64(today.checks)
 	}
 
 	overview := map[string]interface{}{
@@ -2415,8 +2413,8 @@ func (s *RESTServer) handleStatsOverview(ctx *Context) error {
 			"embalmed": embalmed,
 		},
 		"judgments": map[string]interface{}{
-			"today":          today,
-			"failures":       failures,
+			"today":          today.checks,
+			"failures":       today.checks - today.up,
 			"avg_latency_ms": avgLatencyMs,
 		},
 		"alerts": s.alert.GetStats(),

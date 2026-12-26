@@ -196,7 +196,7 @@ func (s *RESTServer) handleStatsActivity(ctx *Context) error {
 		start := first.Add(time.Duration(i) * step)
 		ranges[i] = core.TimeRange{Start: start, End: start.Add(step)}
 	}
-	souls, err := s.store.ListSoulsNoCtx(contextWorkspace(ctx), 0, 1000)
+	souls, err := s.store.ListSoulsNoCtx(contextWorkspace(ctx), 0, 0)
 	if err != nil {
 		return s.internalError(ctx, err, "failed to list souls")
 	}
