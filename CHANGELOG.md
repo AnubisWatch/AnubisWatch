@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Cluster nodes with a memory limit are no longer killed when they take, send or
+  receive a snapshot. A snapshot was held in memory several times over, and a
+  killed node tried again after every restart. A cluster of three with 768 MB
+  each and 135 MB of data stopped accepting changes that way.
+- AnubisWatch respects the memory limit of its container or systemd service.
+  `GOMEMLIMIT` still overrides it.
+- A node that receives a snapshot writes only what differs from its own data.
+
 ## [0.5.18] - 2026-12-26
 
 ### Security
