@@ -2809,24 +2809,16 @@ func TestHandleDashboardTemplates(t *testing.T) {
 // parseTimeRange tests
 
 func TestParseTimeRange(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected time.Duration
-	}{
-		{"24h", 24 * time.Hour},
-		{"7d", 7 * 24 * time.Hour},
-		{"1w", 7 * 24 * time.Hour},
-		{"2w", 14 * 24 * time.Hour},
-		{"", 24 * time.Hour},
-		{"x", 24 * time.Hour},
-		{"100", 24 * time.Hour},
-		{"h", 24 * time.Hour},
+	for input, want := range map[string]time.Duration{
+		"": 24 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "2w": 14 * 24 * time.Hour, "1y": 365 * 24 * time.Hour,
+	} {
+		if got, err := parseTimeRange(input); err != nil || got != want {
+			t.Errorf("parseTimeRange(%q) = %v, %v; want %v", input, got, err, want)
+		}
 	}
-
-	for _, tt := range tests {
-		result := parseTimeRange(tt.input)
-		if result != tt.expected {
-			t.Errorf("parseTimeRange(%q) = %v, expected %v", tt.input, result, tt.expected)
+	for _, input := range []string{"x", "100", "h", "0h", "-1d", "bogus", "400d", "99999h", "2y"} {
+		if got, err := parseTimeRange(input); err == nil {
+			t.Errorf("parseTimeRange(%q) = %v, want an error", input, got)
 		}
 	}
 }
@@ -2862,9 +2854,9 @@ func TestQuerySouls_List(t *testing.T) {
 		t.Fatalf("querySouls failed: %v", err)
 	}
 
-	souls, ok := result.([]*core.Soul)
+	souls, ok := result.([]dashboardMonitor)
 	if !ok {
-		t.Fatalf("expected []*core.Soul, got %T", result)
+		t.Fatalf("expected []dashboardMonitor, got %T", result)
 	}
 	if len(souls) != 1 {
 		t.Errorf("Expected 1 soul, got %d", len(souls))
@@ -2882,30 +2874,11 @@ func TestQuerySouls_Error(t *testing.T) {
 	}
 }
 
-func TestQuerySouls_DefaultMetric(t *testing.T) {
-	store := newMockStorage()
-	store.SaveSoul(nil, &core.Soul{ID: "soul-1", Name: "Test Soul"})
-	server := newTestServerWithJourney(store, nil)
-
-	result, err := server.querySouls(core.WidgetQuery{Metric: "uptime"}, "default")
-	if err != nil {
-		t.Fatalf("querySouls failed: %v", err)
-	}
-
-	m, ok := result.(map[string]int)
-	if !ok {
-		t.Fatalf("expected map[string]int, got %T", result)
-	}
-	if m["count"] != 1 {
-		t.Errorf("Expected count 1, got %d", m["count"])
-	}
-}
-
 func TestQueryJudgments(t *testing.T) {
 	store := newMockStorage()
 	server := newTestServerWithJourney(store, nil)
 
-	result, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h"}, "default")
+	result, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h"}, "default", time.UTC)
 	if err != nil {
 		t.Fatalf("queryJudgments failed: %v", err)
 	}
@@ -2935,14 +2908,14 @@ func TestQueryAlerts(t *testing.T) {
 	store := newMockStorage()
 	server := newTestServerWithJourney(store, nil)
 
-	result, err := server.queryAlerts(core.WidgetQuery{}, "default")
+	result, err := server.queryAlerts("default")
 	if err != nil {
 		t.Fatalf("queryAlerts failed: %v", err)
 	}
 
-	m, ok := result.(map[string]interface{})
+	m, ok := result.(map[string]int)
 	if !ok {
-		t.Fatalf("expected map[string]interface{}, got %T", result)
+		t.Fatalf("expected map[string]int, got %T", result)
 	}
 	if _, exists := m["channels"]; !exists {
 		t.Error("Expected 'channels' key in alerts result")
@@ -2967,7 +2940,7 @@ func TestQueryAlertsFiltersWorkspace(t *testing.T) {
 	}
 	server := NewRESTServer(core.ServerConfig{Port: 8080}, core.AuthConfig{Enabled: core.BoolPtr(true)}, store, &mockProbeEngine{}, alerts, &mockAuthenticator{}, &mockClusterManager{}, nil, nil, nil, nil, newTestLogger())
 
-	countResult, err := server.queryAlerts(core.WidgetQuery{Metric: "count"}, "default")
+	countResult, err := server.queryAlerts("default")
 	if err != nil {
 		t.Fatalf("queryAlerts count failed: %v", err)
 	}
@@ -2979,13 +2952,13 @@ func TestQueryAlertsFiltersWorkspace(t *testing.T) {
 		t.Fatalf("expected 1 default incident, got %d", countMap["count"])
 	}
 
-	summaryResult, err := server.queryAlerts(core.WidgetQuery{}, "default")
+	summaryResult, err := server.queryAlerts("default")
 	if err != nil {
 		t.Fatalf("queryAlerts summary failed: %v", err)
 	}
-	summaryMap, ok := summaryResult.(map[string]interface{})
+	summaryMap, ok := summaryResult.(map[string]int)
 	if !ok {
-		t.Fatalf("expected map[string]interface{}, got %T", summaryResult)
+		t.Fatalf("expected map[string]int, got %T", summaryResult)
 	}
 	if summaryMap["channels"] != 1 {
 		t.Fatalf("expected 1 default channel, got %v", summaryMap["channels"])
@@ -3005,7 +2978,7 @@ func TestQueryJudgments_WithSoulID(t *testing.T) {
 	store.SaveJudgment(context.Background(), &core.Judgment{ID: "j3", SoulID: "soul-1", Status: core.SoulAlive, Duration: 300 * time.Millisecond, Timestamp: now.Add(-1 * time.Minute)})
 	server := newTestServerWithJourney(store, nil)
 
-	result, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h", Filters: map[string]string{"soul_id": "soul-1"}}, "default")
+	result, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h", Filters: map[string]string{"soul_id": "soul-1"}}, "default", time.UTC)
 	if err != nil {
 		t.Fatalf("queryJudgments failed: %v", err)
 	}
@@ -3015,8 +2988,8 @@ func TestQueryJudgments_WithSoulID(t *testing.T) {
 	if err := json.Unmarshal(data, &buckets); err != nil {
 		t.Fatalf("failed to unmarshal result: %v", err)
 	}
-	if len(buckets) != 1 {
-		t.Errorf("Expected 1 time bucket, got %d", len(buckets))
+	if len(buckets) != 24 {
+		t.Errorf("Expected 24 hourly buckets, got %d", len(buckets))
 	}
 	totalCount := 0
 	totalPassed := 0
@@ -3046,7 +3019,7 @@ func TestQueryJudgments_WithoutSoulID(t *testing.T) {
 	store.SaveJudgment(context.Background(), &core.Judgment{ID: "j2", SoulID: "soul-2", Status: core.SoulDead, Duration: 200 * time.Millisecond, Timestamp: now.Add(-3 * time.Minute)})
 	server := newTestServerWithJourney(store, nil)
 
-	result, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h"}, "default")
+	result, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h"}, "default", time.UTC)
 	if err != nil {
 		t.Fatalf("queryJudgments failed: %v", err)
 	}
@@ -3068,7 +3041,7 @@ func TestQueryJudgments_WithoutSoulID(t *testing.T) {
 func TestQueryJudgments_ListSoulsError(t *testing.T) {
 	server := newTestServerWithJourney(&failingMockStorage{}, nil)
 
-	_, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h"}, "default")
+	_, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h"}, "default", time.UTC)
 	if err == nil {
 		t.Fatal("Expected error from failing storage")
 	}
@@ -3077,7 +3050,7 @@ func TestQueryJudgments_ListSoulsError(t *testing.T) {
 func TestQueryJudgments_ListJudgmentsError(t *testing.T) {
 	server := newTestServerWithJourney(&failingMockStorage{}, nil)
 
-	_, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h", Filters: map[string]string{"soul_id": "soul-1"}}, "default")
+	_, err := server.queryJudgments(core.WidgetQuery{TimeRange: "24h", Filters: map[string]string{"soul_id": "soul-1"}}, "default", time.UTC)
 	if err == nil {
 		t.Fatal("Expected error from failing storage")
 	}
@@ -3105,16 +3078,16 @@ func TestQueryStats_WithJudgments(t *testing.T) {
 		t.Errorf("Expected total 1, got %v", m["total"])
 	}
 	if m["alive"] != 1 {
-		t.Errorf("Expected alive 1, got %v", m["alive"])
+		t.Errorf("Expected 1 monitor up, got %v", m["alive"])
 	}
-	if m["dead"] != 1 {
-		t.Errorf("Expected dead 1, got %v", m["dead"])
+	if m["dead"] != 0 || m["degraded"] != 0 {
+		t.Errorf("monitors down or degraded = %v, %v; its newest check passed", m["dead"], m["degraded"])
 	}
-	if m["degraded"] != 1 {
-		t.Errorf("Expected degraded 1, got %v", m["degraded"])
+	if m["checks"] != 3 || m["failures"] != 2 {
+		t.Errorf("checks = %v, failures = %v; want 3 and 2", m["checks"], m["failures"])
 	}
-	if m["uptime"] != 33.33333333333333 {
-		t.Errorf("Expected uptime 33.33, got %v", m["uptime"])
+	if up, ok := m["uptime"].(*float64); !ok || up == nil || *up != 33.33 {
+		t.Errorf("uptime = %v, want 33.33", m["uptime"])
 	}
 }
 
