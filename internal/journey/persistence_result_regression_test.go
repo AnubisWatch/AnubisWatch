@@ -53,12 +53,6 @@ func TestRunOnceReturnsPersistenceOutcome(t *testing.T) {
 				if !errors.Is(err, tc.wantErr) || calls != tc.wantCalls {
 					t.Fatalf("err=%v calls=%d; want %v/%d", err, calls, tc.wantErr, tc.wantCalls)
 				}
-				e.mu.RLock()
-				hash := e.lastHash[j.ID]
-				e.mu.RUnlock()
-				if (hash != "") != (err == nil) {
-					t.Fatalf("dedup published without successful save: hash=%q err=%v", hash, err)
-				}
 			})
 		})
 	}
@@ -92,17 +86,17 @@ func TestScheduledPersistenceFailureRemainsRetryable(t *testing.T) {
 			return nil
 		})
 		e.executeJourney(context.Background(), j)
-		if calls != 3 || e.lastHash[j.ID] != "" {
-			t.Fatal("failed scheduled save consumed dedup")
+		if calls != 3 {
+			t.Fatal("a failed scheduled save was not tried three times")
 		}
 		fail = false
 		e.executeJourney(context.Background(), j)
-		if calls != 4 || e.lastHash[j.ID] == "" {
+		if calls != 4 {
 			t.Fatal("subsequent scheduled run did not persist")
 		}
 		e.executeJourney(context.Background(), j)
-		if calls != 4 {
-			t.Fatal("successful scheduled run stopped deduplicating")
+		if calls != 5 {
+			t.Fatal("a scheduled run with the same result as the last was not saved")
 		}
 	})
 }

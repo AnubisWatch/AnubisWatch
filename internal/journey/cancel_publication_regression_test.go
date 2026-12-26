@@ -105,9 +105,6 @@ func TestScheduledJourneyCancellationDoesNotPublish(t *testing.T) {
 			if len(records) != wantCount {
 				t.Errorf("FAIL: %s persisted %d runs, want %d; cancellation is not target downtime", mode, len(records), wantCount)
 			}
-			if wantCount == 0 && e.lastHash[j.ID] != "" {
-				t.Error("FAIL: cancelled scheduled run advanced dedup state")
-			}
 		})
 	}
 }

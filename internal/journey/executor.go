@@ -34,13 +34,12 @@ type journeyRun struct {
 }
 
 type Executor struct {
-	db       *storage.CobaltDB
-	logger   *slog.Logger
-	mu       sync.RWMutex
-	running  map[string]*journeyRun // journey ID -> current run token
-	nodeID   string                 // identifier of this jackal node
-	region   string                 // region of this jackal node
-	lastHash map[string]string      // journey ID -> last dedup hash
+	db      *storage.CobaltDB
+	logger  *slog.Logger
+	mu      sync.RWMutex
+	running map[string]*journeyRun // journey ID -> current run token
+	nodeID  string                 // identifier of this jackal node
+	region  string                 // region of this jackal node
 	// lastStatus is the status last reported to alerter. Starting a journey
 	// clears it: the stored runs then say what the status was, also when
 	// another node ran the journey or this one restarted.
@@ -99,7 +98,6 @@ func NewExecutorWithNodeID(db *storage.CobaltDB, logger *slog.Logger, nodeID, re
 		db:         db,
 		logger:     logger.With("component", "duat"),
 		running:    make(map[string]*journeyRun),
-		lastHash:   make(map[string]string),
 		lastStatus: make(map[string]core.SoulStatus),
 		nodeID:     nodeID,
 		region:     region,
@@ -279,15 +277,15 @@ func (e *Executor) executeJourney(ctx context.Context, journey *core.JourneyConf
 	e.executeJourneyRun(ctx, journey, true)
 }
 
-func (e *Executor) executeJourneyRun(ctx context.Context, journey *core.JourneyConfig, allowDedupSkip bool) *core.JourneyRun {
-	run, _ := e.executeJourneyRunResult(ctx, journey, allowDedupSkip)
+func (e *Executor) executeJourneyRun(ctx context.Context, journey *core.JourneyConfig, scheduled bool) *core.JourneyRun {
+	run, _ := e.executeJourneyRunResult(ctx, journey, scheduled)
 	return run
 }
 
 // executeJourneyRunResult keeps the completed check separate from its storage
 // outcome. Manual callers need both; scheduled failures are logged and retried
-// by later executions without advancing dedup state.
-func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.JourneyConfig, allowDedupSkip bool) (*core.JourneyRun, error) {
+// by later executions.
+func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.JourneyConfig, scheduled bool) (*core.JourneyRun, error) {
 	startTime := time.Now()
 
 	e.logger.Debug("executing journey", "journey_id", journey.ID, "name", journey.Name)
@@ -339,7 +337,7 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 		// Scheduled work loses ownership when stopped or reassigned. Do not
 		// publish its interrupted check as downtime. A journey-budget timeout
 		// cancels executionCtx only and must still be recorded.
-		if allowDedupSkip && ctx.Err() != nil {
+		if scheduled && ctx.Err() != nil {
 			return nil, nil
 		}
 		run.Steps = append(run.Steps, stepResult)
@@ -391,28 +389,15 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 		run.Status = core.SoulAlive
 	}
 
-	// Before deduplication: every scheduled run counts, also an unchanged one
-	// that is not stored. Manual runs do not alert; any node may take them.
-	if allowDedupSkip {
+	// Manual runs do not alert; any node may take them.
+	if scheduled {
 		e.reportStatus(ctx, journey, run)
-	}
-
-	// Deduplicate before saving; the hash represents the last persisted run.
-	hash := e.computeDedupHashFromRun(journey, run)
-	if allowDedupSkip && hash != "" {
-		e.mu.RLock()
-		lastHash := e.lastHash[journey.ID]
-		e.mu.RUnlock()
-		if lastHash == hash {
-			e.logger.Debug("skipping journey run save - health and extracted values unchanged", "journey_id", journey.ID)
-			return nil, nil
-		}
 	}
 
 	// Save the journey run with retry. Failed saves must remain retryable.
 	e.mu.RLock()
 	save := e.saveRun
-	if !allowDedupSkip && e.saveRunOnce != nil {
+	if !scheduled && e.saveRunOnce != nil {
 		save = e.saveRunOnce
 	}
 	e.mu.RUnlock()
@@ -424,15 +409,6 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 	}); err != nil {
 		e.logger.Error("failed to save journey run after retries", "journey_id", journey.ID, "err", err)
 		return run, fmt.Errorf("save journey run: %w", err)
-	} else if hash != "" {
-		e.mu.Lock()
-		// Assign/Stop cancel a retired scheduled generation under this lock.
-		// Its already in-flight saver may finish after the successor saved;
-		// that late completion must not replace the successor's dedup hash.
-		if !allowDedupSkip || ctx.Err() == nil {
-			e.lastHash[journey.ID] = hash
-		}
-		e.mu.Unlock()
 	}
 
 	e.logger.Debug("completed journey execution",
@@ -826,45 +802,6 @@ func (e *Executor) lookupJSONPath(body, path string) (string, bool) {
 		b, _ := json.Marshal(v)
 		return string(b), true
 	}
-}
-
-// computeDedupHashFromRun hashes the health outcomes and extracted variable
-// values in a completed journey run. Returns empty string
-// if no JSONPath extraction rules are configured (dedup disabled).
-func (e *Executor) computeDedupHashFromRun(journey *core.JourneyConfig, run *core.JourneyRun) string {
-	// Check if any step has JSONPath extraction rules
-	hasJSONPath := false
-	for _, step := range journey.Steps {
-		for _, rule := range step.Extract {
-			if rule.From == "body" && rule.Path != "" {
-				hasJSONPath = true
-				break
-			}
-		}
-	}
-	if !hasJSONPath {
-		return ""
-	}
-
-	// Unchanged variables alone do not imply unchanged health: a response can
-	// keep its JSON values while failing a status or assertion check.
-	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%d\n", run.Status, len(run.Steps))
-	for _, step := range run.Steps {
-		fmt.Fprintf(h, "%d:%s\n", step.StepIndex, step.Status)
-	}
-	// Sort variable keys for deterministic hashing
-	keys := make([]string, 0, len(run.Variables))
-	for k := range run.Variables {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		// Frame both fields: extracted strings may contain '=' and newlines.
-		v := run.Variables[k]
-		fmt.Fprintf(h, "%d:%s%d:%s", len(k), k, len(v), v)
-	}
-	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
 // extractRegex extracts a value using regex

@@ -20,9 +20,6 @@ func TestManualSaverDoesNotChangeScheduledBatchPath(t *testing.T) {
 		if run == nil || !errors.Is(err, failure) || manual != 3 || scheduled != 0 {
 			t.Fatalf("manual fell back to queue: manual=%d scheduled=%d err=%v", manual, scheduled, err)
 		}
-		if e.lastHash[run.JourneyID] != "" {
-			t.Fatal("uncommitted manual run deduplicated")
-		}
 		e.executeJourney(context.Background(), persistenceJourneyFixture("scheduled"))
 		if scheduled != 1 || manual != 3 {
 			t.Fatal("scheduled path waited on manual saver")

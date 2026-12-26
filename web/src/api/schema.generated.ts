@@ -6730,10 +6730,10 @@ export interface components {
              * @description Latest run (alive is passed, dead is failed); unknown before the first run.
              * @enum {string}
              */
-            last_status: "passed" | "failed" | "pending" | "unknown";
-            /** @description Mean duration of the recent runs, in milliseconds. */
+            last_status: "passed" | "degraded" | "failed" | "pending" | "unknown";
+            /** @description Mean duration of the last 100 runs, in milliseconds. */
             avg_duration: number;
-            /** @description Percentage of the recent runs that passed. */
+            /** @description Percentage of the last 100 runs that did not fail; degraded runs count as good. 0 before the first run. */
             success_rate: number;
         };
         JourneyRun: {

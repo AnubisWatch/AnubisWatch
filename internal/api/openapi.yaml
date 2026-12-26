@@ -4841,14 +4841,14 @@ components:
             description: Start of the latest run; absent before the first run.
           last_status:
             type: string
-            enum: [passed, failed, pending, unknown]
+            enum: [passed, degraded, failed, pending, unknown]
             description: Latest run (alive is passed, dead is failed); unknown before the first run.
           avg_duration:
             type: number
-            description: Mean duration of the recent runs, in milliseconds.
+            description: Mean duration of the last 100 runs, in milliseconds.
           success_rate:
             type: number
-            description: Percentage of the recent runs that passed.
+            description: Percentage of the last 100 runs that did not fail; degraded runs count as good. 0 before the first run.
     JourneyRun:
       type: object
       required: [id, journey_id, workspace_id, jackal_id, region, started_at, completed_at, duration, status, steps, variables]
