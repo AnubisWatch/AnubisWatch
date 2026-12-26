@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.18] - 2026-12-26
+
+### Security
+
+- Theme values of a status page cannot leave the page's style block any more. A
+  workspace admin could put a script tag into the public page with them.
+- OIDC login refuses ID tokens without an expiry or a signing algorithm, and
+  tokens whose algorithm is not the one of the provider's key.
+- An email channel with an unknown `tls` value is refused. It was sent without
+  encryption. Valid are `auto`, `implicit`, `starttls` and `none`.
+- Pinging `0.0.0.0` counts as a private target.
+
+### Fixed
+
+- Status page badges and widgets show active incidents and maintenance, like the
+  page does.
+- `consecutive_failures` works inside a `compound` alert condition. It never
+  matched there.
+- WebSocket monitors on an IPv6 address without a port are checked.
+- A monitor with the ID of one deleted in another workspace is found again after
+  a restart.
+- Stopping a cluster node no longer hangs when a change is being applied, and
+  waiting writes end at once.
+- LDAP and OIDC users see their role in the new workspace right after switching.
+- `anubis verdict test`, `judge`, `verdict ack` and `banish` work with names and
+  IDs that contain quotes or slashes.
+- gRPC treats a user without a workspace as a member of the default one.
+
 ## [0.5.17] - 2026-12-26
 
 ### Fixed

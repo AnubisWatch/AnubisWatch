@@ -365,6 +365,7 @@ func (h *Handler) showPasswordForm(w http.ResponseWriter, r *http.Request, page 
 	if theme.PrimaryColor == "" {
 		theme = h.defaultTheme
 	}
+	theme = sanitizeTheme(theme, h.defaultTheme)
 
 	// Only a submitted password reaches this form with POST.
 	message := ""
@@ -648,6 +649,7 @@ func (h *Handler) serveHTML(w http.ResponseWriter, r *http.Request, page *core.S
 	if theme.PrimaryColor == "" {
 		theme = h.defaultTheme
 	}
+	theme = sanitizeTheme(theme, h.defaultTheme)
 
 	// Generate HTML
 	html := h.renderStatusPage(page, data, theme)
@@ -1192,8 +1194,11 @@ func (h *Handler) BadgeHandler(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	announcements := core.PublicAnnouncements(h.announcementsWithWindows(page), now)
+	applyIncidentImpact(souls, page.Incidents, announcements, now)
+
 	// Calculate overall status
-	overallStatus := core.CalculateOverallStatus(souls)
+	overallStatus := overallWithIncidents(core.CalculateOverallStatus(souls), page.Incidents)
 
 	// Determine badge color
 	color := statusColorFromStatus(overallStatus.Status)
@@ -1298,7 +1303,10 @@ func (h *Handler) WidgetHandler(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	overallStatus := core.CalculateOverallStatus(souls)
+	announcements := core.PublicAnnouncements(h.announcementsWithWindows(page), now)
+	applyIncidentImpact(souls, page.Incidents, announcements, now)
+
+	overallStatus := overallWithIncidents(core.CalculateOverallStatus(souls), page.Incidents)
 
 	statusColor := "#" + statusColorFromStatus(overallStatus.Status)
 
@@ -1505,6 +1513,33 @@ func statusColorFromStatus(status string) string {
 	default:
 		return "6b7280"
 	}
+}
+
+// sanitizeTheme strips unsafe CSS/HTML breakouts from individual theme property
+// values interpolated into <style> blocks, falling back to defaults when unsafe.
+func sanitizeTheme(theme, fallback core.StatusPageTheme) core.StatusPageTheme {
+	theme.PrimaryColor = sanitizeThemeValue(theme.PrimaryColor, fallback.PrimaryColor)
+	theme.BackgroundColor = sanitizeThemeValue(theme.BackgroundColor, fallback.BackgroundColor)
+	theme.TextColor = sanitizeThemeValue(theme.TextColor, fallback.TextColor)
+	theme.AccentColor = sanitizeThemeValue(theme.AccentColor, fallback.AccentColor)
+	theme.FontFamily = sanitizeThemeValue(theme.FontFamily, fallback.FontFamily)
+	return theme
+}
+
+func sanitizeThemeValue(value, fallback string) string {
+	if value == "" {
+		return ""
+	}
+	if strings.ContainsAny(value, "<>;{}\r\n\\") {
+		return fallback
+	}
+	lower := strings.ToLower(value)
+	for _, pat := range []string{"expression(", "behavior(", "-moz-binding", "javascript:", "data:", "vbscript:", "url(", "@import"} {
+		if strings.Contains(lower, pat) {
+			return fallback
+		}
+	}
+	return value
 }
 
 // sanitizeCSS removes dangerous patterns from user-supplied CSS that could be

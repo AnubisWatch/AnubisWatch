@@ -313,6 +313,9 @@ func (s *RESTServer) handleListJourneyRuns(ctx *Context) error {
 	if limit != "" {
 		if v, err := strconv.Atoi(limit); err == nil && v > 0 {
 			n = v
+			if n > maxListLimit {
+				n = maxListLimit
+			}
 		}
 	}
 

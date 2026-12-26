@@ -770,7 +770,10 @@ func (db *CobaltDB) rebuildIndexes() {
 		node = node.children[0]
 	}
 	for node != nil {
-		for _, key := range node.keys {
+		for i, key := range node.keys {
+			if node.values[i] == nil {
+				continue
+			}
 			parts := strings.SplitN(key, "/", 3)
 			if len(parts) < 2 {
 				continue

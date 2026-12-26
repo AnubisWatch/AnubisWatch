@@ -54,7 +54,7 @@ func (c *ICMPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	}
 
 	count := cfg.Count
-	if count == 0 {
+	if count <= 0 {
 		count = 3
 	}
 	interval := cfg.Interval.Duration
@@ -72,10 +72,8 @@ func (c *ICMPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	if err != nil {
 		return failJudgment(soul, fmt.Errorf("DNS resolution failed: %w", err)), nil
 	}
-	if !addr.IP.IsUnspecified() {
-		if err := DefaultValidator.Load().ValidateAddress(net.JoinHostPort(addr.IP.String(), "0")); err != nil {
-			return failJudgment(soul, fmt.Errorf("ICMP SSRF validation failed: %w", err)), nil
-		}
+	if err := DefaultValidator.Load().ValidateAddress(net.JoinHostPort(addr.IP.String(), "0")); err != nil {
+		return failJudgment(soul, fmt.Errorf("ICMP SSRF validation failed: %w", err)), nil
 	}
 
 	isIPv6 := addr.IP.To4() == nil
@@ -203,7 +201,12 @@ func (c *ICMPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	}
 
 	// Calculate statistics
-	packetLoss := float64(sent-received) / float64(sent) * 100
+	var packetLoss float64
+	if sent > 0 {
+		packetLoss = float64(sent-received) / float64(sent) * 100
+	} else {
+		packetLoss = 100
+	}
 
 	var minLat, maxLat, avgLat, jitter float64
 	if len(latencies) > 0 {

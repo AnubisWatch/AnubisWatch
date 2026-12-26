@@ -291,9 +291,19 @@ func verdictTest() {
 	}
 
 	// Make API request to send test notification
-	reqBody := fmt.Sprintf(`{"message": "Test notification from AnubisWatch CLI", "channel": "%s"}`, channelName)
+	reqBody, err := json.Marshal(struct {
+		Message string `json:"message"`
+		Channel string `json:"channel"`
+	}{
+		Message: "Test notification from AnubisWatch CLI",
+		Channel: channelName,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 
-	resp, err := httpPost(apiURL+"/api/v1/channels/"+url.PathEscape(channelIDByName(apiURL, token, channelName))+"/test", "application/json", []byte(reqBody), token)
+	resp, err := httpPost(apiURL+"/api/v1/channels/"+url.PathEscape(channelIDByName(apiURL, token, channelName))+"/test", "application/json", reqBody, token)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -387,7 +397,7 @@ func verdictAck() {
 		return
 	}
 
-	resp, err := httpPost(apiURL+"/api/v1/incidents/"+incidentID+"/acknowledge", "application/json", []byte("{}"), token)
+	resp, err := httpPost(apiURL+"/api/v1/incidents/"+url.PathEscape(incidentID)+"/acknowledge", "application/json", []byte("{}"), token)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -482,7 +492,7 @@ func judgeSingle(nameOrID string) {
 	}
 
 	// Trigger force check
-	resp, err := httpPost(apiURL+"/api/v1/souls/"+targetSoul.ID+"/check", "application/json", []byte("{}"), token)
+	resp, err := httpPost(apiURL+"/api/v1/souls/"+url.PathEscape(targetSoul.ID)+"/check", "application/json", []byte("{}"), token)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error triggering check: %v\n", err)
 		os.Exit(1)
@@ -549,7 +559,7 @@ func judgeAll() {
 	failCount := 0
 
 	for _, soul := range souls {
-		resp, err := httpPost(apiURL+"/api/v1/souls/"+soul.ID+"/check", "application/json", []byte("{}"), token)
+		resp, err := httpPost(apiURL+"/api/v1/souls/"+url.PathEscape(soul.ID)+"/check", "application/json", []byte("{}"), token)
 		if err != nil || resp.StatusCode != http.StatusOK {
 			failCount++
 			if resp != nil {

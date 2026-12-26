@@ -3,7 +3,9 @@ package api
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -295,8 +297,12 @@ func (al *AuditLogger) Query(filter AuditFilter) ([]*AuditEvent, error) {
 
 // generateRequestID creates a unique request identifier
 func generateRequestID() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return fmt.Sprintf("%d-%s", time.Now().UnixNano(), hex.EncodeToString(b[:]))
+	}
 	nano := time.Now().UnixNano()
-	return fmt.Sprintf("%d-%x", nano, nano)[:20]
+	return fmt.Sprintf("%d-%x", nano, nano)
 }
 
 // contextKey is used for type-safe context keys

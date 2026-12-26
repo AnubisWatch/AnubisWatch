@@ -3571,7 +3571,7 @@ func TestManager_EvaluateCondition_Threshold(t *testing.T) {
 		Duration: 1500 * time.Millisecond,
 		Status:   core.SoulDead,
 	}
-	if !manager.evaluateCondition(cond, core.SoulAlive, judgment) {
+	if !manager.evaluateCondition("", cond, core.SoulAlive, judgment) {
 		t.Error("Expected threshold condition to be triggered")
 	}
 
@@ -3580,7 +3580,7 @@ func TestManager_EvaluateCondition_Threshold(t *testing.T) {
 		Duration: 500 * time.Millisecond,
 		Status:   core.SoulAlive,
 	}
-	if manager.evaluateCondition(cond, core.SoulAlive, judgment) {
+	if manager.evaluateCondition("", cond, core.SoulAlive, judgment) {
 		t.Error("Expected threshold condition to NOT be triggered")
 	}
 
@@ -3595,7 +3595,7 @@ func TestManager_EvaluateCondition_Threshold(t *testing.T) {
 		StatusCode: 503,
 		Duration:   100 * time.Millisecond,
 	}
-	if !manager.evaluateCondition(cond2, core.SoulAlive, judgment) {
+	if !manager.evaluateCondition("", cond2, core.SoulAlive, judgment) {
 		t.Error("Expected status code threshold to be triggered")
 	}
 
@@ -3609,7 +3609,7 @@ func TestManager_EvaluateCondition_Threshold(t *testing.T) {
 	judgment = &core.Judgment{
 		Duration: 100 * time.Millisecond,
 	}
-	if manager.evaluateCondition(cond3, core.SoulAlive, judgment) {
+	if manager.evaluateCondition("", cond3, core.SoulAlive, judgment) {
 		t.Error("Expected unknown metric with high threshold to NOT be triggered")
 	}
 }
@@ -3624,7 +3624,7 @@ func TestManager_EvaluateCondition_DefaultType(t *testing.T) {
 	// Unknown condition type returns false
 	cond := core.AlertCondition{Type: "unknown_type"}
 	judgment := &core.Judgment{Status: core.SoulDead}
-	if manager.evaluateCondition(cond, core.SoulAlive, judgment) {
+	if manager.evaluateCondition("", cond, core.SoulAlive, judgment) {
 		t.Error("Expected unknown condition type to return false")
 	}
 }
@@ -3648,7 +3648,7 @@ func TestCheckCompound_Majority(t *testing.T) {
 	judgment := &core.Judgment{Status: core.SoulDead}
 
 	// Should trigger when majority (2/3) matches
-	triggered := manager.checkCompound(cond, core.SoulAlive, judgment)
+	triggered := manager.checkCompound("", cond, core.SoulAlive, judgment)
 	if !triggered {
 		t.Error("Expected majority to trigger (2/3 match)")
 	}
@@ -3662,7 +3662,7 @@ func TestCheckCompound_Majority(t *testing.T) {
 			{Type: "status_for", Status: "alive"},
 		},
 	}
-	triggered = manager.checkCompound(cond2, core.SoulAlive, judgment)
+	triggered = manager.checkCompound("", cond2, core.SoulAlive, judgment)
 	if triggered {
 		t.Error("Expected majority to NOT trigger (1/3 match)")
 	}
@@ -3685,7 +3685,7 @@ func TestCheckCompound_AND(t *testing.T) {
 	}
 	judgment := &core.Judgment{Status: core.SoulDead}
 
-	triggered := manager.checkCompound(cond, core.SoulAlive, judgment)
+	triggered := manager.checkCompound("", cond, core.SoulAlive, judgment)
 	if triggered {
 		t.Error("Expected AND to NOT trigger (not all match)")
 	}
@@ -3698,7 +3698,7 @@ func TestCheckCompound_AND(t *testing.T) {
 			{Type: "failure_rate"}, // dead triggers failure_rate
 		},
 	}
-	triggered = manager.checkCompound(cond2, core.SoulAlive, judgment)
+	triggered = manager.checkCompound("", cond2, core.SoulAlive, judgment)
 	if !triggered {
 		t.Error("Expected AND to trigger (all match)")
 	}
@@ -3720,7 +3720,7 @@ func TestCheckCompound_OR(t *testing.T) {
 	}
 	judgment := &core.Judgment{Status: core.SoulDead}
 
-	triggered := manager.checkCompound(cond, core.SoulAlive, judgment)
+	triggered := manager.checkCompound("", cond, core.SoulAlive, judgment)
 	if !triggered {
 		t.Error("Expected OR to trigger (at least one matches)")
 	}
@@ -3736,7 +3736,7 @@ func TestCheckCompound_NoSubConditions(t *testing.T) {
 	cond := core.AlertCondition{Logic: "and", SubConditions: []core.AlertCondition{}}
 	judgment := &core.Judgment{Status: core.SoulDead}
 
-	triggered := manager.checkCompound(cond, core.SoulAlive, judgment)
+	triggered := manager.checkCompound("", cond, core.SoulAlive, judgment)
 	if triggered {
 		t.Error("Expected empty sub-conditions to return false")
 	}
@@ -3759,7 +3759,7 @@ func TestCheckCompound_DefaultLogic(t *testing.T) {
 	}
 	judgment := &core.Judgment{Status: core.SoulDead}
 
-	triggered := manager.checkCompound(cond, core.SoulAlive, judgment)
+	triggered := manager.checkCompound("", cond, core.SoulAlive, judgment)
 	if !triggered {
 		t.Error("Expected default logic (AND) to trigger when all match")
 	}

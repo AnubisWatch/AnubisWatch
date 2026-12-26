@@ -1422,11 +1422,11 @@ func (m *Manager) checkConditions(rule *core.AlertRule, prevStatus core.SoulStat
 				return true
 			}
 		case "threshold":
-			if m.evaluateCondition(cond, prevStatus, judgment) {
+			if m.evaluateCondition(rule.ID, cond, prevStatus, judgment) {
 				return true
 			}
 		case "compound":
-			if m.checkCompound(cond, prevStatus, judgment) {
+			if m.checkCompound(rule.ID, cond, prevStatus, judgment) {
 				return true
 			}
 		}
@@ -1685,7 +1685,7 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 }
 
 // checkCompound evaluates compound conditions (AND/OR of sub-conditions).
-func (m *Manager) checkCompound(cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
+func (m *Manager) checkCompound(ruleID string, cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
 	if len(cond.SubConditions) == 0 {
 		return false
 	}
@@ -1697,7 +1697,7 @@ func (m *Manager) checkCompound(cond core.AlertCondition, prevStatus core.SoulSt
 
 	matchedCount := 0
 	for _, subCond := range cond.SubConditions {
-		if m.evaluateCondition(subCond, prevStatus, judgment) {
+		if m.evaluateCondition(ruleID, subCond, prevStatus, judgment) {
 			matchedCount++
 		}
 	}
@@ -1721,10 +1721,12 @@ func (m *Manager) checkCompound(cond core.AlertCondition, prevStatus core.SoulSt
 }
 
 // evaluateCondition evaluates a single condition (used by compound).
-func (m *Manager) evaluateCondition(cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
+func (m *Manager) evaluateCondition(ruleID string, cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
 	switch cond.Type {
 	case "compound":
-		return m.checkCompound(cond, prevStatus, judgment)
+		return m.checkCompound(ruleID, cond, prevStatus, judgment)
+	case "consecutive_failures":
+		return m.failureStreakCount(ruleID, judgment.SoulID) >= cond.Threshold
 	case "status_change":
 		return string(prevStatus) == cond.From && string(judgment.Status) == cond.To
 	case "status_for":

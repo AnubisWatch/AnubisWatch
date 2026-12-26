@@ -1044,20 +1044,10 @@ func (m *Manager) ImportFromTar(storage RestoreStorage, r io.Reader, opts Restor
 			return err
 		}
 
-		// Create temp file for restore. G306: backups carry the
-		// entire config (secrets included); 0600 keeps multi-user
-		// hosts from leaking them via /tmp races.
-		tempFile := filepath.Join(m.backupsDir, "temp_restore.json")
-		if err := os.WriteFile(tempFile, data, 0600); err != nil {
+		// Create a unique private temp file (0600, O_EXCL) so a planted symlink
+		// or leftover temp_restore.json is never followed, overwritten, or removed.
+		if err := m.restoreTarEntry(storage, data, opts); err != nil {
 			return err
-		}
-
-		// Restore — clean up temp file immediately (not deferred, since we're in a loop)
-		ctx := context.Background()
-		restoreErr := m.Restore(ctx, storage, tempFile, opts)
-		os.Remove(tempFile)
-		if restoreErr != nil {
-			return restoreErr
 		}
 		restored = true
 	}
@@ -1067,6 +1057,24 @@ func (m *Manager) ImportFromTar(storage RestoreStorage, r io.Reader, opts Restor
 	}
 
 	return nil
+}
+
+func (m *Manager) restoreTarEntry(storage RestoreStorage, data []byte, opts RestoreOptions) error {
+	tmp, err := os.CreateTemp(m.backupsDir, "temp_restore-*.json")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return m.Restore(context.Background(), storage, tmpPath, opts)
 }
 
 // Encryption key file suffix (stored alongside backup)

@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -48,7 +49,7 @@ func (c AgentConfig) Validate(prefix string) error {
 		t    AgentThreshold
 	}{{"cpu_percent", c.CPU}, {"memory_percent", c.Memory}, {"disk_percent", c.Disk}} {
 		field := prefix + "agent." + m.name
-		if m.t.Warn < 0 || m.t.Warn > 100 || m.t.Crit < 0 || m.t.Crit > 100 {
+		if math.IsNaN(m.t.Warn) || m.t.Warn < 0 || m.t.Warn > 100 || math.IsNaN(m.t.Crit) || m.t.Crit < 0 || m.t.Crit > 100 {
 			return &ConfigError{Field: field, Message: "warn and crit must be between 0 and 100"}
 		}
 		if m.t.Warn > 0 && m.t.Crit > 0 && m.t.Crit < m.t.Warn {
@@ -93,7 +94,7 @@ func (s AgentSample) MemoryPercent() float64 { return percent(s.MemoryUsed, s.Me
 // Validate rejects samples that are malformed or implausible, so a
 // misbehaving agent cannot store junk or unbounded data.
 func (s AgentSample) Validate() error {
-	if s.CPUPercent < 0 || s.CPUPercent > 100 {
+	if math.IsNaN(s.CPUPercent) || s.CPUPercent < 0 || s.CPUPercent > 100 {
 		return fmt.Errorf("cpu_percent must be between 0 and 100")
 	}
 	for _, v := range []float64{s.Load1, s.Load5, s.Load15} {
