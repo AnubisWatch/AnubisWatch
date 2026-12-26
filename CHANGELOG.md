@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.20] - 2026-12-27
+
+### Fixed
+
+- One large record, such as a dashboard of 400 kB, no longer stops a cluster
+  from accepting changes. The leader could store it and the other nodes could
+  not. Updating also frees a cluster that is stuck this way.
+- Saving something too large is answered with "too large to save" (413) instead
+  of "internal server error".
+
 ## [0.5.19] - 2026-12-27
 
 ### Fixed
