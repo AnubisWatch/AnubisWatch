@@ -52,6 +52,13 @@ retention and check cadence together: 1,000 monitors at 60 seconds generate
 approximately 1.44 million results a day. The retained dataset must fit the
 instance's tested memory and recovery budget.
 
+AnubisWatch keeps all its data in memory, so the memory it needs grows with the
+number of monitors and the history kept. It reads the memory limit of its
+container or systemd service at startup and aims to stay below 90% of it; the
+log line `memory limit found` shows both numbers. Set `GOMEMLIMIT` (for example
+`600MiB`) to choose the target yourself. As a reference, cluster nodes with
+9,184 monitors and 135 MB of stored state ran within 768 MB.
+
 ## Docker installation
 
 Set `ANUBIS_IMAGE` to the release's immutable image reference, preferably

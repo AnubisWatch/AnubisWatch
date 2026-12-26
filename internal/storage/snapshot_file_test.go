@@ -190,7 +190,10 @@ func TestFileSnapshotStoreInterruptedWriterKeepsPrevious(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = abandoned.Write(bytes.Repeat([]byte("x"), snapshotFrameData+1))
-	// No Close: as if the process died here.
+	// No Close: as if the process died here and a new one opened the directory.
+	if s, err = NewFileSnapshotStore(db); err != nil {
+		t.Fatal(err)
+	}
 	if metas, _ := s.List(); len(metas) != 1 || metas[0].ID != id {
 		t.Fatalf("an unfinished snapshot replaced the live one: %+v", metas)
 	}

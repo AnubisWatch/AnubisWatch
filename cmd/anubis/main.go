@@ -314,6 +314,8 @@ func serve() {
 		"config", configPath,
 	)
 
+	applyMemoryLimit(logger)
+
 	// Use the refactored server initialization
 	opts := ServerOptions{
 		ConfigPath:         configPath,
