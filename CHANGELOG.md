@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.19] - 2026-12-27
+
 ### Fixed
 
 - Cluster nodes with a memory limit are no longer killed when they take, send or
