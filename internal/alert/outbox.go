@@ -483,6 +483,9 @@ func (m *Manager) undeliverable(item *core.PendingAlertDelivery) string {
 	if ts := item.Event.Timestamp; !ts.IsZero() && time.Since(ts) > maxPendingAge {
 		return "older than 24 hours"
 	}
+	if m.monitorGone(item.Event.WorkspaceID, item.Event.SoulID) {
+		return "monitor deleted"
+	}
 	if reason := m.escalationSettled(item); reason != "" {
 		return reason
 	}

@@ -1632,8 +1632,18 @@ func (s *RESTServer) handleDeleteSoul(ctx *Context) error {
 	if s.probe != nil {
 		s.probe.RemoveSoul(id)
 	}
+	s.closeIncidentsOf(id)
 
 	return ctx.JSON(http.StatusNoContent, nil)
+}
+
+// closeIncidentsOf closes what a deleted monitor or journey left open, so it
+// is gone from the incident list with the monitor. The alert manager also
+// finds deletions on its own, within a minute.
+func (s *RESTServer) closeIncidentsOf(id string) {
+	if closer, ok := s.alert.(interface{ MonitorDeleted(id string) }); ok {
+		closer.MonitorDeleted(id)
+	}
 }
 
 func (s *RESTServer) syncProbeSoul(soul *core.Soul) {

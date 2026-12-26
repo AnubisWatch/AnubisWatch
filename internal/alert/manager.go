@@ -89,6 +89,8 @@ type Manager struct {
 	// Dependencies
 	logger  *slog.Logger
 	storage AlertStorage
+	// monitorExists looks up a monitor or journey; nil: never known to be gone.
+	monitorExists func(workspace, id string) (bool, error)
 
 	// Lifecycle hooks (see SetIncidentHook / SetAlertHook). Guarded by hookMu,
 	// not mu, so a hook can call back into the manager without deadlocking.
@@ -2051,6 +2053,7 @@ func (m *Manager) escalationChecker() {
 		case <-m.stopCh:
 			return
 		case <-ticker.C:
+			m.closeDeletedMonitors()
 			m.checkEscalations()
 		}
 	}
