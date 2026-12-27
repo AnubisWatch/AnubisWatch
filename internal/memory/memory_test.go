@@ -116,18 +116,18 @@ func TestWatchLogsEachChangeOnce(t *testing.T) {
 	defer cancel()
 	readings := []uint64{10, 69, 70, 95, 65, 80, 40, 69, 30}
 	i := 0
-	Watch(ctx, slog.New(slog.NewTextHandler(&out, nil)), time.Millisecond, func() core.NodeMemory {
+	Watch(ctx, slog.New(slog.NewTextHandler(&out, nil)), time.Millisecond, func() core.NodeReport {
 		used := readings[i]
 		if i++; i == len(readings) {
 			cancel()
 			i--
 		}
-		return core.NodeMemory{UsedBytes: used * 100, LimitBytes: 100 * 100}
+		return core.NodeReport{UsedBytes: used * 100, LimitBytes: 100 * 100}
 	})
 	if got := out.String(); strings.Count(got, "running low") != 1 || strings.Count(got, "no longer low") != 1 || !strings.Contains(got, "needed_bytes=7000") {
 		t.Fatalf("log:\n%s", got)
 	}
-	if (core.NodeMemory{UsedBytes: 1 << 40}).Low() {
+	if (core.NodeReport{UsedBytes: 1 << 40}).Low() {
 		t.Fatal("low without a known limit")
 	}
 }

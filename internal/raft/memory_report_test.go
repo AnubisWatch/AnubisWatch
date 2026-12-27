@@ -14,7 +14,7 @@ func TestEveryNodeKnowsTheMemoryOfAll(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for _, n := range nodes {
 		for {
-			all := n.node.MemoryByNode()
+			all := n.node.ReportByNode()
 			known := 0
 			for _, m := range all {
 				if m.UsedBytes > 0 {
@@ -37,22 +37,22 @@ func TestEveryNodeKnowsTheMemoryOfAll(t *testing.T) {
 	if peer == leader.node {
 		peer = nodes[1].node
 	}
-	n := &Node{nodeID: "self", memoryUsage: func() core.NodeMemory { return core.NodeMemory{UsedBytes: 5, LimitBytes: 10} },
+	n := &Node{nodeID: "self", version: "v1.2.3", memoryUsage: func() core.NodeReport { return core.NodeReport{UsedBytes: 5, LimitBytes: 10} },
 		peers: map[string]*Peer{peer.nodeID: {ID: peer.nodeID}}}
 	n.state.Store(core.StateLeader)
-	n.notePeerMemory(peer.nodeID, &core.AppendEntriesResponse{Memory: &core.NodeMemory{UsedBytes: 7}})
-	if got := n.MemoryByNode(); len(got) != 2 || got[peer.nodeID].UsedBytes != 7 || got["self"].UsedBytes != 5 {
+	n.notePeerReport(peer.nodeID, &core.AppendEntriesResponse{Memory: &core.NodeReport{UsedBytes: 7, Version: "v1.2.2"}})
+	if got := n.ReportByNode(); len(got) != 2 || got[peer.nodeID].UsedBytes != 7 || got[peer.nodeID].Version != "v1.2.2" || got["self"].UsedBytes != 5 || got["self"].Version != "v1.2.3" {
 		t.Fatalf("leader knows %v", got)
 	}
-	n.notePeerMemory(peer.nodeID, nil)
-	n.notePeerMemory(peer.nodeID, &core.AppendEntriesResponse{})
-	if got := n.MemoryByNode(); len(got) != 1 {
+	n.notePeerReport(peer.nodeID, nil)
+	n.notePeerReport(peer.nodeID, &core.AppendEntriesResponse{})
+	if got := n.ReportByNode(); len(got) != 1 {
 		t.Fatalf("leader knows %v after an answer without memory", got)
 	}
 	n.state.Store(core.StateFollower)
-	n.noteClusterMemory(map[string]core.NodeMemory{"other": {UsedBytes: 1}})
-	n.noteClusterMemory(nil)
-	if got := n.MemoryByNode(); len(got) != 1 || got["self"].LimitBytes != 10 {
+	n.noteClusterReport(map[string]core.NodeReport{"other": {UsedBytes: 1}})
+	n.noteClusterReport(nil)
+	if got := n.ReportByNode(); len(got) != 1 || got["self"].LimitBytes != 10 {
 		t.Fatalf("follower of an older leader knows %v", got)
 	}
 }

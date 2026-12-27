@@ -663,6 +663,9 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		logger.Warn("failed to initialize standalone cluster manager", "err", err)
 		clusterMgr = nil
 	}
+	if clusterMgr != nil {
+		clusterMgr.SetVersion(Version)
+	}
 
 	// Cluster auth is one replicated authority. Pod-local sessions or credential
 	// mutations cannot safely back a load-balanced management Service.
@@ -1660,6 +1663,7 @@ func (a *clusterAdapter) ClusterPeers() []api.ClusterPeer {
 			IsLeader:    member.IsLeader,
 			Region:      member.Region,
 			Memory:      api.NewClusterPeerMemory(member.Memory),
+			Version:     member.Version,
 		})
 	}
 	return peers

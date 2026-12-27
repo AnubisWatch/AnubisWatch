@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  ArrowUpCircle,
   Network,
   Crown,
   Server,
@@ -20,6 +21,7 @@ import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { PageHeader } from '../components/PageHeader'
 import { MemoryUse, MemoryWarning } from '../components/ServerMemory'
 import { formatBytes } from '../utils/bytes'
+import { pendingUpdate } from '../utils/versions'
 
 // The commands of docs/deployment/guide.md, "Multi-Node Cluster".
 const setupCommands = [
@@ -90,6 +92,7 @@ export function Cluster() {
   const healthyNodes = nodes.filter((node) => healthyState(node.state)).length
   const leader = nodes.find((node) => node.state === 'leader')
   const ownMemory = nodes[0].memory
+  const update = isClustered ? pendingUpdate(nodes) : null
   const summary = isClustered
     ? [
         { label: 'Healthy servers', value: `${healthyNodes} of ${nodes.length}`, icon: Server, color: healthyNodes === nodes.length ? 'text-emerald-400' : 'text-amber-400' },
@@ -141,6 +144,19 @@ export function Cluster() {
         <>
       <MemoryWarning peers={nodes} />
 
+      {update && (
+        <section role="status" className="flex items-start gap-3 rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5">
+          <ArrowUpCircle className="mt-0.5 h-5 w-5 shrink-0 text-sky-400" />
+          <div className="min-w-0 text-sm text-gray-300 [overflow-wrap:anywhere]">
+            <h2 className="text-base font-semibold text-white">The update to {update.newest} is not finished</h2>
+            <p className="mt-1">
+              Still on an older version: <span className="font-medium text-white">{update.behind.map((node) => node.name || node.id).join(', ')}</span>.
+              Run <code className="text-sky-300">sudo anubis upgrade</code> there, one server at a time.
+            </p>
+          </div>
+        </section>
+      )}
+
       {/* Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {summary.map(({ label, value, icon: Icon, color }) => (
@@ -188,7 +204,7 @@ export function Cluster() {
                         {node.id}
                         {node.id === nodeId && <span className="px-2 py-0.5 bg-amber-500/10 text-amber-400 text-xs rounded font-medium">This server</span>}
                       </p>
-                      {node.region && <p className="text-xs text-gray-500 mt-0.5">{node.region}</p>}
+                      {(node.version || node.region) && <p className="text-xs text-gray-500 mt-0.5">{[node.version, node.region].filter(Boolean).join(' · ')}</p>}
                     </div>
                   </div>
                 </td>
@@ -218,7 +234,7 @@ export function Cluster() {
                   </div>
                 </td>
                 <td className="px-6 py-4">
-                  <span className="text-sm text-gray-400 font-mono">{lastContact(node.last_contact)}</span>
+                  <span className="text-sm text-gray-400 whitespace-nowrap">{lastContact(node.last_contact)}</span>
                 </td>
               </tr>
             ))}

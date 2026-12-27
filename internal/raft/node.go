@@ -164,10 +164,11 @@ type Node struct {
 	applyRetryMu      sync.Mutex
 	applyRetryBackoff time.Duration
 
-	// memoryUsage reads this node's memory. clusterMemory is what the leader
+	// memoryUsage reads this node's memory. clusterReport is what the leader
 	// last sent about every node; both guarded by peerMu.
-	memoryUsage   func() core.NodeMemory
-	clusterMemory map[string]core.NodeMemory
+	memoryUsage   func() core.NodeReport
+	version       string // set before Start
+	clusterReport map[string]core.NodeReport
 
 	// Leader tracking
 	leaderID    string
@@ -218,7 +219,7 @@ type Peer struct {
 	ackTerm   uint64
 	ackSentAt time.Time
 	// memory is what the peer reported with its last answer. Guarded by peerMu.
-	memory *core.NodeMemory
+	memory *core.NodeReport
 }
 
 // applyFuture represents a future result of applying a command
@@ -1200,7 +1201,7 @@ func (n *Node) sendHeartbeats(commitIndex uint64) {
 	for _, p := range n.peers {
 		peers = append(peers, p)
 	}
-	memoryByNode := n.memoryByNodeLocked()
+	reportByNode := n.reportByNodeLocked()
 	n.peerMu.RUnlock()
 
 	// Build every request under the read lock before spawning senders:
@@ -1239,7 +1240,7 @@ func (n *Node) sendHeartbeats(commitIndex uint64) {
 			Entries:      n.getEntriesAfter(p.nextIndex, n.config.MaxAppendEntries),
 			LeaderCommit: commitIndex,
 			LeaderAddr:   n.advertiseAddr,
-			Memory:       memoryByNode,
+			Memory:       reportByNode,
 		}
 	}
 	n.mu.RUnlock()
@@ -1261,7 +1262,7 @@ func (n *Node) sendHeartbeats(commitIndex uint64) {
 				return
 			}
 			n.markPeerContacted(p.ID)
-			n.notePeerMemory(p.ID, resp)
+			n.notePeerReport(p.ID, resp)
 			if resp != nil && resp.Term == req.Term {
 				n.markPeerAck(p.ID, req.Term, sentAt)
 			}
@@ -1296,9 +1297,9 @@ func (n *Node) handleRPC(rpc *rpcWrapper) {
 	case *core.AppendEntriesRequest:
 		resp := n.handleAppendEntries(cmd)
 		if resp.Term == cmd.Term {
-			n.noteClusterMemory(cmd.Memory)
+			n.noteClusterReport(cmd.Memory)
 		}
-		resp.Memory = n.ownMemory()
+		resp.Memory = n.ownReport()
 		rpc.respCh <- resp
 
 	case *core.RequestVoteRequest:
@@ -1843,16 +1844,23 @@ func (n *Node) markPeerContacted(peerID string) {
 	}
 }
 
-func (n *Node) ownMemory() *core.NodeMemory {
+func (n *Node) ownReport() *core.NodeReport {
 	own := n.memoryUsage()
+	own.Version = n.version
 	return &own
 }
 
-// memoryByNodeLocked is the leader's view: its own memory and what every peer
+// SetVersion sets the version this node reports to the others. Call it before
+// Start.
+func (n *Node) SetVersion(version string) {
+	n.version = version
+}
+
+// reportByNodeLocked is the leader's view: its own report and what every peer
 // last answered. The caller holds peerMu.
-func (n *Node) memoryByNodeLocked() map[string]core.NodeMemory {
-	all := make(map[string]core.NodeMemory, len(n.peers)+1)
-	all[n.nodeID] = n.memoryUsage()
+func (n *Node) reportByNodeLocked() map[string]core.NodeReport {
+	all := make(map[string]core.NodeReport, len(n.peers)+1)
+	all[n.nodeID] = *n.ownReport()
 	for id, peer := range n.peers {
 		if peer.memory != nil {
 			all[id] = *peer.memory
@@ -1861,7 +1869,7 @@ func (n *Node) memoryByNodeLocked() map[string]core.NodeMemory {
 	return all
 }
 
-func (n *Node) notePeerMemory(peerID string, resp *core.AppendEntriesResponse) {
+func (n *Node) notePeerReport(peerID string, resp *core.AppendEntriesResponse) {
 	if resp == nil {
 		return
 	}
@@ -1872,27 +1880,27 @@ func (n *Node) notePeerMemory(peerID string, resp *core.AppendEntriesResponse) {
 	}
 }
 
-// noteClusterMemory keeps what the leader sent; nil when the leader is older.
-func (n *Node) noteClusterMemory(all map[string]core.NodeMemory) {
+// noteClusterReport keeps what the leader sent; nil when the leader is older.
+func (n *Node) noteClusterReport(all map[string]core.NodeReport) {
 	n.peerMu.Lock()
 	defer n.peerMu.Unlock()
-	n.clusterMemory = all
+	n.clusterReport = all
 }
 
-// MemoryByNode returns the memory of every node that reported it, by node ID.
+// ReportByNode returns what every node reported about itself, by node ID.
 // The leader answers from its peers' replies, a follower with what the leader
 // last sent.
-func (n *Node) MemoryByNode() map[string]core.NodeMemory {
+func (n *Node) ReportByNode() map[string]core.NodeReport {
 	n.peerMu.RLock()
 	defer n.peerMu.RUnlock()
 	if n.state.Load().(core.RaftState) == core.StateLeader {
-		return n.memoryByNodeLocked()
+		return n.reportByNodeLocked()
 	}
-	all := make(map[string]core.NodeMemory, len(n.clusterMemory)+1)
-	for id, m := range n.clusterMemory {
+	all := make(map[string]core.NodeReport, len(n.clusterReport)+1)
+	for id, m := range n.clusterReport {
 		all[id] = m
 	}
-	all[n.nodeID] = n.memoryUsage()
+	all[n.nodeID] = *n.ownReport()
 	return all
 }
 

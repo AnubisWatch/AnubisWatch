@@ -57,7 +57,11 @@ func TestClusterAdapter_ClusterPeersStandalone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mgr.SetVersion("v1.2.3")
 	peers := (&clusterAdapter{mgr: mgr}).ClusterPeers()
+	if len(peers) != 1 || peers[0].Version != "v1.2.3" || peers[0].Memory == nil {
+		t.Fatalf("own version or memory missing: %+v", peers)
+	}
 	if len(peers) != 1 {
 		t.Fatalf("expected one peer, got %+v", peers)
 	}
