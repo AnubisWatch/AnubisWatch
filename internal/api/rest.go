@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/memory"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -2486,6 +2487,24 @@ type ClusterPeer struct {
 	LastContact string `json:"last_contact"`
 	IsLeader    bool   `json:"is_leader"`
 	Region      string `json:"region"`
+	// Memory is nil when the node did not report it.
+	Memory *ClusterPeerMemory `json:"memory,omitempty"`
+}
+
+// ClusterPeerMemory is the memory a node's data needs, the most the node may
+// use (0 when unknown) and whether the two are close.
+type ClusterPeerMemory struct {
+	UsedBytes  uint64 `json:"used_bytes"`
+	LimitBytes uint64 `json:"limit_bytes"`
+	Low        bool   `json:"low"`
+}
+
+// NewClusterPeerMemory converts what a node reported; nil stays nil.
+func NewClusterPeerMemory(m *core.NodeMemory) *ClusterPeerMemory {
+	if m == nil {
+		return nil
+	}
+	return &ClusterPeerMemory{UsedBytes: m.UsedBytes, LimitBytes: m.LimitBytes, Low: m.Low()}
 }
 
 // clusterPeerLister is implemented by cluster managers that can enumerate
@@ -2503,7 +2522,9 @@ func (s *RESTServer) handleClusterPeers(ctx *Context) error {
 		}
 	}
 
+	own := memory.Usage()
 	self := ClusterPeer{
+		Memory:      NewClusterPeerMemory(&own),
 		ID:          "standalone",
 		State:       "leader",
 		LastContact: time.Now().UTC().Format(time.RFC3339),

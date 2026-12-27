@@ -7,16 +7,19 @@ import {
   XCircle,
   Activity,
   Database,
+  MemoryStick,
   RefreshCw,
   Globe,
   Terminal,
   AlertCircle
 } from 'lucide-react'
-import { useClusterStatus, useClusterPeers, useStats } from '../api/hooks'
+import { useClusterStatus, useClusterPeers, useStats, type ClusterPeer } from '../api/hooks'
 import { formatDistanceToNow } from '../utils/date'
 import { getClusterStatusColor, getClusterStatusTextColor } from '../utils/statusUtils'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { PageHeader } from '../components/PageHeader'
+import { MemoryUse, MemoryWarning } from '../components/ServerMemory'
+import { formatBytes } from '../utils/bytes'
 
 // The commands of docs/deployment/guide.md, "Multi-Node Cluster".
 const setupCommands = [
@@ -60,13 +63,14 @@ export function Cluster() {
   const state = clusterData?.state || 'solo'
   const term = clusterData?.term || 0
 
-  const nodes = peersData && peersData.length > 0 ? peersData : [
+  const nodes: ClusterPeer[] = peersData && peersData.length > 0 ? peersData : [
     {
       id: nodeId,
       name: nodeId,
       address: 'localhost',
       state: state,
       last_contact: 'now',
+      is_leader: true,
       region: '',
     }
   ]
@@ -85,6 +89,7 @@ export function Cluster() {
 
   const healthyNodes = nodes.filter((node) => healthyState(node.state)).length
   const leader = nodes.find((node) => node.state === 'leader')
+  const ownMemory = nodes[0].memory
   const summary = isClustered
     ? [
         { label: 'Healthy servers', value: `${healthyNodes} of ${nodes.length}`, icon: Server, color: healthyNodes === nodes.length ? 'text-emerald-400' : 'text-amber-400' },
@@ -96,6 +101,12 @@ export function Cluster() {
         { label: 'Mode', value: 'Standalone', icon: Server, color: 'text-white' },
         { label: 'Monitors', value: stats.active_souls.toLocaleString(), icon: Database, color: 'text-white' },
         { label: "Today's Checks", value: stats.total_checks.toLocaleString(), icon: Activity, color: 'text-white' },
+        ...(ownMemory ? [{
+          label: 'Memory needed',
+          value: ownMemory.limit_bytes ? `${formatBytes(ownMemory.used_bytes)} of ${formatBytes(ownMemory.limit_bytes)}` : formatBytes(ownMemory.used_bytes),
+          icon: MemoryStick,
+          color: ownMemory.low ? 'text-amber-400' : 'text-white',
+        }] : []),
       ]
 
   return (
@@ -128,6 +139,8 @@ export function Cluster() {
         </div>
       ) : (
         <>
+      <MemoryWarning peers={nodes} />
+
       {/* Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {summary.map(({ label, value, icon: Icon, color }) => (
@@ -159,6 +172,7 @@ export function Cluster() {
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Node</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Status</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Role</th>
+              <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Memory</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Address</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Last Contact</th>
             </tr>
@@ -170,7 +184,7 @@ export function Cluster() {
                   <div className="flex items-center gap-3">
                     <div className={`w-2 h-2 rounded-full ${getClusterStatusColor(healthyState(node.state) ? 'healthy' : 'unhealthy')}`} />
                     <div>
-                      <p className="font-semibold text-white flex items-center gap-2">
+                      <p className="font-semibold text-white flex items-center gap-2 whitespace-nowrap">
                         {node.id}
                         {node.id === nodeId && <span className="px-2 py-0.5 bg-amber-500/10 text-amber-400 text-xs rounded font-medium">This server</span>}
                       </p>
@@ -193,6 +207,9 @@ export function Cluster() {
                     {node.state === 'leader' && <Crown className="w-3.5 h-3.5" />}
                     <span className="capitalize">{node.state}</span>
                   </span>
+                </td>
+                <td className="px-6 py-4">
+                  <MemoryUse memory={node.memory} />
                 </td>
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-2 text-gray-400">

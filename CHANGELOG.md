@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Cluster page shows how much memory each server's data needs and how much
+  it may use. The Overview and Cluster pages and the log warn when a server
+  comes close to its limit, before it is killed. Prometheus gets
+  `anubis_memory_needed_bytes` and `anubis_memory_limit_bytes`. During an update
+  servers on an older version show "Unknown".
+
+### Changed
+
+- Without a container or service limit, AnubisWatch now respects the memory of
+  the machine.
+
+### Fixed
+
+- The Overview page no longer says "0 monitors" and "Nothing is down" while the
+  monitors are still loading or could not be loaded.
+
 ## [0.5.20] - 2026-12-27
 
 ### Fixed

@@ -54,6 +54,26 @@ type AppendEntriesRequest struct {
 	// not yet know where its leader lives (a peer configured under a different
 	// ID, or one added at runtime) learns it here, so it can forward writes.
 	LeaderAddr string `json:"leader_addr,omitempty"`
+	// Memory is what every node last reported, by node ID, so each node can
+	// show the whole cluster. Older nodes neither send nor read it.
+	Memory map[string]NodeMemory `json:"memory,omitempty"`
+}
+
+// NodeMemory is the memory a node needs for its data and the most it may use.
+// LimitBytes is 0 when the node cannot tell.
+type NodeMemory struct {
+	UsedBytes  uint64 `json:"used_bytes"`
+	LimitBytes uint64 `json:"limit_bytes"`
+}
+
+// memoryLowPercent is the share of its limit a node's data may take before the
+// node counts as short of memory. The rest is room for a snapshot, for changes
+// in flight and for garbage not collected yet.
+const memoryLowPercent = 70
+
+// Low reports whether the node is close to running out of memory.
+func (m NodeMemory) Low() bool {
+	return m.LimitBytes > 0 && m.UsedBytes >= m.LimitBytes/100*memoryLowPercent
 }
 
 // AppendEntriesResponse is the response to an AppendEntries RPC
@@ -64,6 +84,8 @@ type AppendEntriesResponse struct {
 	// Used for log inconsistency optimization
 	ConflictTerm  uint64 `json:"conflict_term,omitempty"`
 	ConflictIndex uint64 `json:"conflict_index,omitempty"`
+	// Memory is the answering node's own; nil from older nodes.
+	Memory *NodeMemory `json:"memory,omitempty"`
 }
 
 // Forward kinds: the leader-only operations a follower can ask the leader to

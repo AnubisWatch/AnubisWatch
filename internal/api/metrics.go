@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/memory"
 )
 
 // handleMetrics returns Prometheus-compatible metrics
@@ -156,6 +157,16 @@ func (s *RESTServer) buildSystemMetrics() string {
 	out += "# HELP anubis_memory_sys_bytes System memory in bytes\n"
 	out += "# TYPE anubis_memory_sys_bytes gauge\n"
 	out += fmt.Sprintf("anubis_memory_sys_bytes %d\n", m.Sys)
+
+	used := memory.Usage()
+	out += "# HELP anubis_memory_needed_bytes Memory the data needs: what survived the last garbage collection and the runtime's own\n"
+	out += "# TYPE anubis_memory_needed_bytes gauge\n"
+	out += fmt.Sprintf("anubis_memory_needed_bytes %d\n", used.UsedBytes)
+	if used.LimitBytes > 0 {
+		out += "# HELP anubis_memory_limit_bytes Memory limit of the container or service, or the memory of the machine\n"
+		out += "# TYPE anubis_memory_limit_bytes gauge\n"
+		out += fmt.Sprintf("anubis_memory_limit_bytes %d\n", used.LimitBytes)
+	}
 
 	out += "# HELP anubis_goroutines Number of goroutines\n"
 	out += "# TYPE anubis_goroutines gauge\n"

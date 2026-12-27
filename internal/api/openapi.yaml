@@ -4751,6 +4751,24 @@ components:
           type: boolean
         region:
           type: string
+        memory:
+          $ref: '#/components/schemas/PeerMemory'
+    PeerMemory:
+      type: object
+      description: >-
+        Memory of one server. Absent when the server did not report it: it runs
+        an older version or cannot be reached.
+      required: [used_bytes, limit_bytes, low]
+      properties:
+        used_bytes:
+          type: integer
+          description: Memory the server's data needs, without garbage not collected yet
+        limit_bytes:
+          type: integer
+          description: The most the server may use (container or service limit, or the machine's memory); 0 when unknown
+        low:
+          type: boolean
+          description: Whether the server is close to running out of memory
     UIConfig:
       type: object
       properties:

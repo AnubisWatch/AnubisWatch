@@ -15,7 +15,7 @@ import {
   Clock,
   Download
 } from 'lucide-react'
-import { useChannels, useRules, useSouls, useStats, useClusterStatus, useActivity } from '../api/hooks'
+import { useChannels, useRules, useSouls, useStats, useClusterStatus, useClusterPeers, useActivity } from '../api/hooks'
 import { Link } from 'react-router-dom'
 import {
   AreaChart,
@@ -31,6 +31,7 @@ import {
 import { EventsFeed } from '../components/EventsFeed'
 import { GettingStarted } from '../components/GettingStarted'
 import { PageHeader } from '../components/PageHeader'
+import { MemoryWarning } from '../components/ServerMemory'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { useCan } from '../utils/permissions'
 import { getStatusColor, getStatusLabel, getStatusText } from '../utils/statusUtils'
@@ -83,6 +84,7 @@ export function Dashboard() {
   const { souls, loading: soulsLoading, error: soulsError, refetch: refetchSouls } = useSouls()
   const { data: statsData, error: statsError, refetch: refetchStats } = useStats()
   const { data: clusterData, error: clusterError } = useClusterStatus()
+  const { data: peers, refetch: refetchPeers } = useClusterPeers()
   const { data: activity, refetch: refetchActivity } = useActivity('24h')
   const { rules, loading: rulesLoading } = useRules()
   const { channels, loading: channelsLoading } = useChannels()
@@ -91,7 +93,7 @@ export function Dashboard() {
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([refetchSouls(), refetchStats(), refetchActivity()])
+    await Promise.all([refetchSouls(), refetchStats(), refetchActivity(), refetchPeers()])
     later(() => setRefreshing(false), 500)
   }
 
@@ -169,6 +171,9 @@ export function Dashboard() {
   // Problems first, then in the order of the Monitors page.
   const urgency = (soul: (typeof souls)[number]) => !soul.enabled ? 3 : soul.status === 'unhealthy' ? 0 : soul.status === 'degraded' ? 1 : 2
   const recentSouls = [...soulList].sort((a, b) => urgency(a) - urgency(b)).slice(0, 5)
+  // Until the monitors are here, "0" and "Nothing is down" would be untrue.
+  const soulsUnknown = soulList.length === 0 && (soulsLoading || Boolean(soulsError))
+  const unknownText = soulsError ? 'Could not be loaded' : 'Loading…'
   const setupLoading = soulsLoading || rulesLoading || channelsLoading
 
   return (
@@ -204,6 +209,8 @@ export function Dashboard() {
           </Link>
       </PageHeader>
 
+      <MemoryWarning peers={peers} />
+
       {!setupLoading && !soulsError && (
         <GettingStarted
           hasMonitor={soulList.length > 0}
@@ -216,22 +223,22 @@ export function Dashboard() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Monitors"
-          value={stats.total}
-          subtext={stats.total === stats.enabled ? 'All being checked' : `${stats.total - stats.enabled} paused`}
+          value={soulsUnknown ? '—' : stats.total}
+          subtext={soulsUnknown ? unknownText : stats.total === stats.enabled ? 'All being checked' : `${stats.total - stats.enabled} paused`}
           icon={Target}
               color="gold"
         />
         <StatCard
           title="Healthy"
-          value={stats.healthy}
-          subtext="Responding normally"
+          value={soulsUnknown ? '—' : stats.healthy}
+          subtext={soulsUnknown ? unknownText : 'Responding normally'}
           icon={CheckCircle2}
           color="turquoise"
         />
         <StatCard
           title="Down"
-          value={stats.failed}
-          subtext={stats.failed > 0 ? 'Need attention' : 'Nothing is down'}
+          value={soulsUnknown ? '—' : stats.failed}
+          subtext={soulsUnknown ? unknownText : stats.failed > 0 ? 'Need attention' : 'Nothing is down'}
           icon={AlertTriangle}
           color={stats.failed > 0 ? 'rose' : 'emerald'}
         />
@@ -419,7 +426,7 @@ export function Dashboard() {
             </div>
             <div className="space-y-2">
               {recentSouls.length === 0 ? (
-                <p className="text-sm text-gray-500 text-center py-4">No monitors yet</p>
+                <p className="text-sm text-gray-500 text-center py-4">{soulsUnknown ? unknownText : 'No monitors yet'}</p>
               ) : (
                 recentSouls.map((soul) => (
                   <Link
