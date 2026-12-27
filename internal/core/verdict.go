@@ -118,18 +118,20 @@ type AlertCondition struct {
 
 // ChannelConfig defines an alert notification channel
 type ChannelConfig struct {
-	Name      string           `json:"name" yaml:"name"`
-	Type      string           `json:"type" yaml:"type"`                           // webhook, slack, discord, telegram, email, pagerduty, opsgenie, sms, ntfy
-	Enabled   *bool            `json:"enabled,omitempty" yaml:"enabled,omitempty"` // nil means enabled
-	Webhook   *WebhookConfig   `json:"webhook,omitempty" yaml:"webhook,omitempty"`
-	Slack     *SlackConfig     `json:"slack,omitempty" yaml:"slack,omitempty"`
-	Discord   *DiscordConfig   `json:"discord,omitempty" yaml:"discord,omitempty"`
-	Telegram  *TelegramConfig  `json:"telegram,omitempty" yaml:"telegram,omitempty"`
-	Email     *EmailConfig     `json:"email,omitempty" yaml:"email,omitempty"`
-	PagerDuty *PagerDutyConfig `json:"pagerduty,omitempty" yaml:"pagerduty,omitempty"`
-	OpsGenie  *OpsGenieConfig  `json:"opsgenie,omitempty" yaml:"opsgenie,omitempty"`
-	SMS       *SMSConfig       `json:"sms,omitempty" yaml:"sms,omitempty"`
-	Ntfy      *NtfyConfig      `json:"ntfy,omitempty" yaml:"ntfy,omitempty"`
+	Name    string `json:"name" yaml:"name"`
+	Type    string `json:"type" yaml:"type"`                           // webhook, slack, discord, telegram, email, pagerduty, opsgenie, sms, ntfy
+	Enabled *bool  `json:"enabled,omitempty" yaml:"enabled,omitempty"` // nil means enabled
+	// ServerAlerts: also report problems of the AnubisWatch servers themselves.
+	ServerAlerts bool             `json:"server_alerts,omitempty" yaml:"server_alerts,omitempty"`
+	Webhook      *WebhookConfig   `json:"webhook,omitempty" yaml:"webhook,omitempty"`
+	Slack        *SlackConfig     `json:"slack,omitempty" yaml:"slack,omitempty"`
+	Discord      *DiscordConfig   `json:"discord,omitempty" yaml:"discord,omitempty"`
+	Telegram     *TelegramConfig  `json:"telegram,omitempty" yaml:"telegram,omitempty"`
+	Email        *EmailConfig     `json:"email,omitempty" yaml:"email,omitempty"`
+	PagerDuty    *PagerDutyConfig `json:"pagerduty,omitempty" yaml:"pagerduty,omitempty"`
+	OpsGenie     *OpsGenieConfig  `json:"opsgenie,omitempty" yaml:"opsgenie,omitempty"`
+	SMS          *SMSConfig       `json:"sms,omitempty" yaml:"sms,omitempty"`
+	Ntfy         *NtfyConfig      `json:"ntfy,omitempty" yaml:"ntfy,omitempty"`
 }
 
 // WebhookConfig for generic webhook notifications
@@ -214,17 +216,19 @@ type NtfyConfig struct {
 
 // AlertChannel represents a notification destination
 type AlertChannel struct {
-	ID          string                 `json:"id" yaml:"id"`
-	Name        string                 `json:"name" yaml:"name"`
-	Type        AlertChannelType       `json:"type" yaml:"type"`
-	Enabled     bool                   `json:"enabled" yaml:"enabled"`
-	WorkspaceID string                 `json:"workspace_id,omitempty" yaml:"workspace_id,omitempty"`
-	Config      map[string]interface{} `json:"config" yaml:"config"`
-	Filters     []AlertFilter          `json:"filters" yaml:"filters"`
-	RateLimit   RateLimitConfig        `json:"rate_limit" yaml:"rate_limit"`
-	RetryPolicy RetryPolicyConfig      `json:"retry_policy" yaml:"retry_policy"`
-	CreatedAt   time.Time              `json:"created_at" yaml:"-"`
-	UpdatedAt   time.Time              `json:"updated_at" yaml:"-"`
+	ID      string           `json:"id" yaml:"id"`
+	Name    string           `json:"name" yaml:"name"`
+	Type    AlertChannelType `json:"type" yaml:"type"`
+	Enabled bool             `json:"enabled" yaml:"enabled"`
+	// ServerAlerts: also report problems of the AnubisWatch servers themselves.
+	ServerAlerts bool                   `json:"server_alerts,omitempty" yaml:"server_alerts,omitempty"`
+	WorkspaceID  string                 `json:"workspace_id,omitempty" yaml:"workspace_id,omitempty"`
+	Config       map[string]interface{} `json:"config" yaml:"config"`
+	Filters      []AlertFilter          `json:"filters" yaml:"filters"`
+	RateLimit    RateLimitConfig        `json:"rate_limit" yaml:"rate_limit"`
+	RetryPolicy  RetryPolicyConfig      `json:"retry_policy" yaml:"retry_policy"`
+	CreatedAt    time.Time              `json:"created_at" yaml:"-"`
+	UpdatedAt    time.Time              `json:"updated_at" yaml:"-"`
 }
 
 // AlertChannelType identifies the notification mechanism
@@ -442,6 +446,10 @@ func (c *AlertChannel) Validate() error {
 	}
 	if c.Type == "" {
 		return &ValidationError{Field: "type", Message: "channel type is required"}
+	}
+	// The servers belong to whoever runs them, not to every workspace on them.
+	if c.ServerAlerts && c.WorkspaceID != "" && c.WorkspaceID != "default" {
+		return &ValidationError{Field: "server_alerts", Message: "only a channel of the default workspace can report server problems"}
 	}
 	return nil
 }

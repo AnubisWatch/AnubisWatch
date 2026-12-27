@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { Cluster } from "./Cluster";
 
 const clusterMocks = vi.hoisted(() => ({
@@ -18,6 +19,8 @@ vi.mock("../api/hooks", () => ({
   useClusterStatus: clusterMocks.useClusterStatus,
   useClusterPeers: clusterMocks.useClusterPeers,
   useStats: clusterMocks.useStats,
+  useChannels: () => ({ channels: [], loading: false, error: null }),
+  useAuth: () => ({ user: { id: "u", workspace: "default" } }),
 }));
 
 describe("Cluster", () => {
@@ -73,10 +76,11 @@ describe("Cluster", () => {
       { id: "c", name: "c", state: "follower", last_contact: "now" },
     ] });
     mockStats();
-    render(<Cluster />);
+    render(<MemoryRouter><Cluster /></MemoryRouter>);
     expect(screen.getByText("200 MB of 768 MB")).toBeInTheDocument();
     expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("b: the data needs 600 MB of 768 MB");
+    expect(screen.getByRole("alert")).toHaveTextContent("No channel is told about this");
   });
 
   it("shows the memory of a standalone server", () => {

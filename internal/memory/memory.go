@@ -78,13 +78,20 @@ func Usage() core.NodeReport {
 	return core.NodeReport{UsedBytes: used, LimitBytes: uint64(max(Limit(), 0))}
 }
 
+// clearReadings in a row must be well below the limit before a shortage is over.
+// The number is as of the last garbage collection: just after a start it may
+// not include all the data yet.
+const clearReadings = 3
+
 // Watch writes a warning to the log when the process comes close to its memory
 // limit, and a note when it is well clear of it again: the need rises and falls
-// with every snapshot, and each crossing would be another line.
-func Watch(ctx context.Context, logger *slog.Logger, every time.Duration, usage func() core.NodeReport) {
+// with every snapshot, and each crossing would be another line. low is whether
+// it was short of memory when it last ran. Every reading goes to report.
+func Watch(ctx context.Context, logger *slog.Logger, every time.Duration, usage func() core.NodeReport, low bool, report func(low bool, now core.NodeReport)) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
-	low := false
+	logged := false
+	readings := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -92,16 +99,25 @@ func Watch(ctx context.Context, logger *slog.Logger, every time.Duration, usage 
 		case <-ticker.C:
 		}
 		now := usage()
-		if now.Low() == low || (low && now.UsedBytes > now.LimitBytes/10*6) {
-			continue
+		switch {
+		case now.Low():
+			low, readings = true, 0
+		case low && now.UsedBytes <= now.LimitBytes/10*6:
+			if readings++; readings >= clearReadings {
+				low = false
+			}
+		default:
+			readings = 0
 		}
-		low = !low
-		if low {
+		if low && !logged && now.Low() {
+			logged = true
 			logger.Warn("running low on memory: give this server more, or lower storage.timeseries.retention",
 				"needed_bytes", now.UsedBytes, "limit_bytes", now.LimitBytes)
-		} else {
+		} else if !low && logged {
+			logged = false
 			logger.Info("no longer low on memory", "needed_bytes", now.UsedBytes, "limit_bytes", now.LimitBytes)
 		}
+		report(low, now)
 	}
 }
 

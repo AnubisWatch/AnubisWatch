@@ -1,0 +1,1 @@
+function e(e){return!e?.workspace||e.workspace==="default"}function t(t,{channels:n,loading:r,error:i}){return!!t&&e(t)&&!r&&!i&&!n.some(e=>e.enabled&&e.server_alerts)}export{e as n,t};

@@ -6471,6 +6471,8 @@ export interface components {
             name: string;
             type: components["schemas"]["AlertChannelType"];
             enabled: boolean;
+            /** @description Also report problems of the AnubisWatch servers themselves, such as low memory. Only in the default workspace. */
+            server_alerts?: boolean;
             workspace_id?: string;
             /** @description Type-specific settings; secret values are redacted. */
             config: {

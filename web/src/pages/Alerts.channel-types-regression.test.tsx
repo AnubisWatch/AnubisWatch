@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   channels: [] as unknown[],
   rules: [] as unknown[],
 }))
-vi.mock('../api/hooks', () => ({
+vi.mock('../api/hooks', () => ({ useAuth: () => ({ user: null }),
   useChannels: () => ({ channels: mocks.channels, loading: false, createChannel: mocks.createChannel, updateChannel: mocks.updateChannel, refetch: vi.fn() }),
   useRules: () => ({ rules: mocks.rules, loading: false, createRule: mocks.createRule, updateRule: mocks.updateRule, refetch: vi.fn() }),
   useIncidents: () => ({ incidents: [], loading: false, refetch: vi.fn() }),

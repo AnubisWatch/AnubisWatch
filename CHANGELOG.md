@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.23] - 2026-12-27
+
+### Added
+
+- A notification channel can also report problems of the AnubisWatch servers
+  themselves (`server_alerts`, off by default): one message when a server runs
+  low on memory and one when it is over. The memory warning says so when no
+  channel does.
+
 ## [0.5.22] - 2026-12-27
 
 ### Added

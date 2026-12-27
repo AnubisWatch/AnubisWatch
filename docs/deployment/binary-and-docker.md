@@ -61,7 +61,9 @@ to stay below 90% of it; the log line `memory limit found` shows both numbers. S
 
 The Cluster page shows what each server's data needs. From 70% of the limit on,
 the Overview and Cluster pages and the log warn: in tests a server used about
-three times the CPU from there on, and at about 90% it was killed. Give it more
+three times the CPU from there on, and at about 90% it was killed. A channel
+with "Also report server problems" turned on gets one message when a server runs
+low and one when it is over, also when a restart with more memory ended it. Give it more
 memory or shorten `storage.timeseries.retention`. For Prometheus, compare
 `anubis_memory_needed_bytes` with `anubis_memory_limit_bytes`; the size of the
 process says little, because it includes garbage that is collected when needed.

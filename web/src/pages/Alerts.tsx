@@ -26,7 +26,7 @@ import {
   Smartphone,
   X
 } from 'lucide-react'
-import { useChannels, useIncidents, useRules } from '../api/hooks'
+import { useAuth, useChannels, useIncidents, useRules } from '../api/hooks'
 import type { AlertChannel, AlertRule } from '../api/client'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { monitorLink } from '../utils/monitorLink'
@@ -34,6 +34,7 @@ import { useCan } from '../utils/permissions'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { formatDate, formatDateTime, useDisplayTimeZone } from '../utils/date'
 import { describeApiError } from '../utils/quota'
+import { ownsServers } from '../utils/serverAlerts'
 import { PageHeader } from '../components/PageHeader'
 import { conditionDefaults, describeRule, editableConditions, type EditableCondition } from '../utils/alertConditions'
 
@@ -140,6 +141,7 @@ export function Alerts() {
   useDisplayTimeZone()
   const later = useSafeTimeout()
   const can = useCan()
+  const { user } = useAuth()
   // The getting-started steps open the forms with ?new=channel or ?new=rule.
   const [searchParams] = useSearchParams()
   const requestedForm = searchParams.get('new')
@@ -170,6 +172,7 @@ export function Alerts() {
   const [channelSmtpPort, setChannelSmtpPort] = useState('587')
   const [channelSmtpFrom, setChannelSmtpFrom] = useState('')
   const [channelEnabled, setChannelEnabled] = useState(true)
+  const [channelServerAlerts, setChannelServerAlerts] = useState(false)
   const [channelExtra, setChannelExtra] = useState<Record<string, string>>({})
 
   // Rule form state
@@ -196,6 +199,7 @@ export function Alerts() {
     setChannelSmtpPort('587')
     setChannelSmtpFrom('')
     setChannelEnabled(true)
+    setChannelServerAlerts(false)
     setChannelExtra({})
     setChannelFormError(null)
     setEditingChannel(null)
@@ -240,6 +244,7 @@ export function Alerts() {
     setChannelSmtpPort(typeof config.smtp_port === 'number' ? String(config.smtp_port) : typeof config.smtp_port === 'string' ? config.smtp_port : '587')
     setChannelSmtpFrom(typeof config.from === 'string' ? config.from : '')
     setChannelEnabled(channel.enabled)
+    setChannelServerAlerts(channel.server_alerts ?? false)
     const extra: Record<string, string> = {}
     for (const field of generatedChannelFields[channel.type as ChannelType] ?? []) {
       const value = config[field.key]
@@ -424,7 +429,8 @@ export function Alerts() {
         name: channelName,
         type: channelType,
         config: sameType ? { ...editingChannel.config, ...config } : config,
-        enabled: channelEnabled
+        enabled: channelEnabled,
+        ...(channelServerAlerts || editingChannel?.server_alerts ? { server_alerts: channelServerAlerts } : {})
       } as Omit<AlertChannel, 'id'>
       if (editingChannel) {
         await updateChannel(editingChannel.id, payload)
@@ -861,6 +867,7 @@ export function Alerts() {
                       <p className="text-xs text-gray-400 mt-1">
                         {channelSummary(channel.config)}
                       </p>
+                      {channel.server_alerts && <p className="text-xs text-gray-500 mt-1">Also reports server problems</p>}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1234,6 +1241,21 @@ export function Alerts() {
                 />
                 <span className="text-sm text-gray-300">Enabled</span>
               </label>
+
+              {ownsServers(user) && (
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={channelServerAlerts}
+                    onChange={(e) => setChannelServerAlerts(e.target.checked)}
+                    className="mt-0.5 w-5 h-5 shrink-0 rounded border-gray-600 bg-gray-800 text-emerald-500 focus:ring-emerald-500"
+                  />
+                  <span className="text-sm text-gray-300">
+                    Also report server problems
+                    <span className="block text-xs text-gray-500">When an AnubisWatch server itself runs low on memory. Needs no alert rule.</span>
+                  </span>
+                </label>
+              )}
 
               {channelFormError && (
                 <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">

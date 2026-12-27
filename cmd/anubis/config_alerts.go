@@ -66,14 +66,15 @@ func channelFromConfig(cc core.ChannelConfig, now time.Time) (*core.AlertChannel
 
 	enabled := cc.Enabled == nil || *cc.Enabled
 	return &core.AlertChannel{
-		ID:          configEntityID(configChannelIDPrefix, cc.Name),
-		Name:        cc.Name,
-		Type:        core.AlertChannelType(cc.Type),
-		Enabled:     enabled,
-		WorkspaceID: "default",
-		Config:      config,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:           configEntityID(configChannelIDPrefix, cc.Name),
+		Name:         cc.Name,
+		Type:         core.AlertChannelType(cc.Type),
+		Enabled:      enabled,
+		ServerAlerts: cc.ServerAlerts,
+		WorkspaceID:  "default",
+		Config:       config,
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}, nil
 }
 

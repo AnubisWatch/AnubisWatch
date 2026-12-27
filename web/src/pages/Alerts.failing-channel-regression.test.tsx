@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Alerts } from './Alerts'
 
 const state = vi.hoisted(() => ({ channels: [] as unknown[], refetch: vi.fn() }))
-vi.mock('../api/hooks', () => ({
+vi.mock('../api/hooks', () => ({ useAuth: () => ({ user: null }),
   useChannels: () => ({ channels: state.channels, loading: false, error: null, refetch: state.refetch }),
   useRules: () => ({ rules: [], loading: false, error: null, refetch: vi.fn() }),
   useIncidents: () => ({ incidents: [], loading: false, error: null, refetch: vi.fn() }),
