@@ -4751,6 +4751,9 @@ components:
           type: boolean
         region:
           type: string
+        version:
+          type: string
+          description: Version the server runs; absent when it did not report it (v0.5.21 and older, or unreachable)
         memory:
           $ref: '#/components/schemas/PeerMemory'
     PeerMemory:

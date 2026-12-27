@@ -55,7 +55,7 @@ func smallest(a, b int64) int64 {
 // survived the last garbage collection and what the runtime itself holds. The
 // resident size would say little: with a limit the heap may fill up to it with
 // garbage before it is collected, however little of it is needed.
-func Usage() core.NodeMemory {
+func Usage() core.NodeReport {
 	samples := []metrics.Sample{
 		{Name: "/gc/heap/live:bytes"},
 		{Name: "/memory/classes/total:bytes"},
@@ -75,13 +75,13 @@ func Usage() core.NodeMemory {
 	if total, heap := value(1), value(2)+value(3)+value(4)+value(5); total > heap {
 		used += total - heap
 	}
-	return core.NodeMemory{UsedBytes: used, LimitBytes: uint64(max(Limit(), 0))}
+	return core.NodeReport{UsedBytes: used, LimitBytes: uint64(max(Limit(), 0))}
 }
 
 // Watch writes a warning to the log when the process comes close to its memory
 // limit, and a note when it is well clear of it again: the need rises and falls
 // with every snapshot, and each crossing would be another line.
-func Watch(ctx context.Context, logger *slog.Logger, every time.Duration, usage func() core.NodeMemory) {
+func Watch(ctx context.Context, logger *slog.Logger, every time.Duration, usage func() core.NodeReport) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	low := false

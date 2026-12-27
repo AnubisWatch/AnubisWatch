@@ -55,15 +55,17 @@ type AppendEntriesRequest struct {
 	// ID, or one added at runtime) learns it here, so it can forward writes.
 	LeaderAddr string `json:"leader_addr,omitempty"`
 	// Memory is what every node last reported, by node ID, so each node can
-	// show the whole cluster. Older nodes neither send nor read it.
-	Memory map[string]NodeMemory `json:"memory,omitempty"`
+	// show the whole cluster. The field is named for its first use. Older nodes neither send nor read it.
+	Memory map[string]NodeReport `json:"memory,omitempty"`
 }
 
-// NodeMemory is the memory a node needs for its data and the most it may use.
+// NodeReport is what a node tells about itself: the memory its data needs, the
+// most it may use and the version it runs, "" from v0.5.21 and older.
 // LimitBytes is 0 when the node cannot tell.
-type NodeMemory struct {
+type NodeReport struct {
 	UsedBytes  uint64 `json:"used_bytes"`
 	LimitBytes uint64 `json:"limit_bytes"`
+	Version    string `json:"version,omitempty"`
 }
 
 // memoryLowPercent is the share of its limit a node's data may take before the
@@ -72,7 +74,7 @@ type NodeMemory struct {
 const memoryLowPercent = 70
 
 // Low reports whether the node is close to running out of memory.
-func (m NodeMemory) Low() bool {
+func (m NodeReport) Low() bool {
 	return m.LimitBytes > 0 && m.UsedBytes >= m.LimitBytes/100*memoryLowPercent
 }
 
@@ -85,7 +87,7 @@ type AppendEntriesResponse struct {
 	ConflictTerm  uint64 `json:"conflict_term,omitempty"`
 	ConflictIndex uint64 `json:"conflict_index,omitempty"`
 	// Memory is the answering node's own; nil from older nodes.
-	Memory *NodeMemory `json:"memory,omitempty"`
+	Memory *NodeReport `json:"memory,omitempty"`
 }
 
 // Forward kinds: the leader-only operations a follower can ask the leader to

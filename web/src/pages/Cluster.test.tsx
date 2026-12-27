@@ -89,6 +89,23 @@ describe("Cluster", () => {
     expect(screen.getByText("100 MB of 2 GB")).toBeInTheDocument();
   });
 
+  it("says which servers an update has not reached", () => {
+    const peers = (last: string) => ({ data: [
+      { id: "a", name: "a", state: "leader", last_contact: "now", region: "eu", version: "v0.5.22" },
+      { id: "b", name: "b", state: "follower", last_contact: "now", region: "eu", version: last },
+    ] });
+    mockCluster({ data: { is_clustered: true, node_id: "a", state: "leader", term: 1, peer_count: 1 } });
+    mockStats();
+    mockPeers(peers("v0.5.21"));
+    const { rerender } = render(<Cluster />);
+    expect(screen.getByText("v0.5.21 · eu")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("The update to v0.5.22 is not finished");
+    expect(screen.getByRole("status")).toHaveTextContent("Still on an older version: b.");
+    mockPeers(peers("v0.5.22"));
+    rerender(<Cluster />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("shows loading spinner", () => {
     mockCluster({ loading: true });
     mockPeers({ loading: true });

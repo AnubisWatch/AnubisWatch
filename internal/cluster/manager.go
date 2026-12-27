@@ -71,6 +71,7 @@ func buildTLSPeerConfig(cfg *core.TLSPeerConfig) (*tls.Config, error) {
 
 // Manager handles cluster coordination
 type Manager struct {
+	version          string // what SetVersion was given
 	readinessMu      sync.Mutex
 	readinessAt      time.Time
 	readinessProblem string
@@ -389,6 +390,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 
 	// Set the transport on the node
+	node.SetVersion(m.version)
 	node.SetTransport(transport)
 
 	// Start Raft node (this also starts the transport)
@@ -1072,7 +1074,15 @@ type Member struct {
 	LastContact time.Time // zero when this node has never heard from it
 	// Memory is nil when the node did not report it: it runs an older version
 	// or cannot be reached.
-	Memory *core.NodeMemory
+	Memory *core.NodeReport
+	// Version is "" when the node did not report it.
+	Version string
+}
+
+// SetVersion sets the version this node reports to the others. Call it before
+// Start.
+func (m *Manager) SetVersion(version string) {
+	m.version = version
 }
 
 // Members returns this node followed by every Raft peer it knows about.
@@ -1098,6 +1108,7 @@ func (m *Manager) Members() []Member {
 	}
 	own := memory.Usage()
 	self.Memory = &own
+	self.Version = m.version
 
 	if node == nil {
 		if m.isClustered {
@@ -1130,7 +1141,7 @@ func (m *Manager) Members() []Member {
 		m.liveMu.RUnlock()
 	}
 
-	memoryByNode := node.MemoryByNode()
+	reportByNode := node.ReportByNode()
 	members := make([]Member, 0, len(state.Peers)+1)
 	members = append(members, self)
 	peers := append([]core.RaftPeerInfo(nil), state.Peers...)
@@ -1163,8 +1174,9 @@ func (m *Manager) Members() []Member {
 			member.State = "unreachable"
 		}
 		// The last number of a node that is gone says nothing about it now.
-		if used, ok := memoryByNode[peer.ID]; ok && member.State != "unreachable" {
-			member.Memory = &used
+		if report, ok := reportByNode[peer.ID]; ok && member.State != "unreachable" {
+			member.Memory = &report
+			member.Version = report.Version
 		}
 		members = append(members, member)
 	}

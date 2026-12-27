@@ -2487,6 +2487,8 @@ type ClusterPeer struct {
 	LastContact string `json:"last_contact"`
 	IsLeader    bool   `json:"is_leader"`
 	Region      string `json:"region"`
+	// Version is "" when the node did not report it.
+	Version string `json:"version,omitempty"`
 	// Memory is nil when the node did not report it.
 	Memory *ClusterPeerMemory `json:"memory,omitempty"`
 }
@@ -2500,7 +2502,7 @@ type ClusterPeerMemory struct {
 }
 
 // NewClusterPeerMemory converts what a node reported; nil stays nil.
-func NewClusterPeerMemory(m *core.NodeMemory) *ClusterPeerMemory {
+func NewClusterPeerMemory(m *core.NodeReport) *ClusterPeerMemory {
 	if m == nil {
 		return nil
 	}
@@ -2523,8 +2525,12 @@ func (s *RESTServer) handleClusterPeers(ctx *Context) error {
 	}
 
 	own := memory.Usage()
+	s.metricsMu.RLock()
+	version := s.buildVersion
+	s.metricsMu.RUnlock()
 	self := ClusterPeer{
 		Memory:      NewClusterPeerMemory(&own),
+		Version:     version,
 		ID:          "standalone",
 		State:       "leader",
 		LastContact: time.Now().UTC().Format(time.RFC3339),

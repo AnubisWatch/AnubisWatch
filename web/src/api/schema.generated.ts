@@ -6690,6 +6690,8 @@ export interface components {
             last_contact: string;
             is_leader: boolean;
             region: string;
+            /** @description Version the server runs; absent when it did not report it (v0.5.21 and older, or unreachable) */
+            version?: string;
             memory?: components["schemas"]["PeerMemory"];
         };
         /** @description Memory of one server. Absent when the server did not report it: it runs an older version or cannot be reached. */
