@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Cluster page shows the version each server runs, and names the servers
   that still need the update when the versions differ.
 
+### Fixed
+
+- Closing a dashboard tab no longer writes an error to the log.
+
 ## [0.5.21] - 2026-12-27
 
 ### Added

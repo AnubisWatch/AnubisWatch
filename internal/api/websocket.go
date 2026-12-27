@@ -419,6 +419,16 @@ func (c *WSClient) LeaveRoom(room string) {
 	c.server.logger.Debug("Client left room", "client_id", c.ID, "room", room)
 }
 
+// ordinaryClose reports whether a read ended because the client left. A page
+// that closes its socket without a reason sends no status.
+func ordinaryClose(err error) bool {
+	switch websocket.CloseStatus(err) {
+	case websocket.StatusNormalClosure, websocket.StatusGoingAway, websocket.StatusNoStatusRcvd, -1:
+		return true
+	}
+	return false
+}
+
 // readPump reads messages from the WebSocket connection
 func (c *WSClient) readPump(ctx context.Context) {
 	defer func() {
@@ -433,10 +443,7 @@ func (c *WSClient) readPump(ctx context.Context) {
 		msgType, data, err := c.Conn.Read(readCtx)
 		cancel()
 		if err != nil {
-			closeStatus := websocket.CloseStatus(err)
-			if closeStatus != websocket.StatusNormalClosure &&
-				closeStatus != websocket.StatusGoingAway &&
-				closeStatus != -1 {
+			if !ordinaryClose(err) {
 				c.server.logger.Error("WebSocket error", "client_id", c.ID, "error", err)
 			}
 			break

@@ -234,7 +234,7 @@ export function Cluster() {
                   </div>
                 </td>
                 <td className="px-6 py-4">
-                  <span className="text-sm text-gray-400 font-mono">{lastContact(node.last_contact)}</span>
+                  <span className="text-sm text-gray-400 whitespace-nowrap">{lastContact(node.last_contact)}</span>
                 </td>
               </tr>
             ))}
