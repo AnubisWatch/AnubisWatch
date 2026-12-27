@@ -7,6 +7,7 @@ const dashboardMocks = vi.hoisted(() => ({
 	useSouls: vi.fn(),
 	useStats: vi.fn(),
 	useClusterStatus: vi.fn(),
+	useClusterPeers: vi.fn(),
 	useActivity: vi.fn(),
 	useRules: vi.fn(),
 	useChannels: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("../api/hooks", async () => {
 		useSouls: dashboardMocks.useSouls,
 		useStats: dashboardMocks.useStats,
 		useClusterStatus: dashboardMocks.useClusterStatus,
+		useClusterPeers: dashboardMocks.useClusterPeers,
 		useActivity: dashboardMocks.useActivity,
 		useRules: dashboardMocks.useRules,
 		useChannels: dashboardMocks.useChannels,
@@ -68,6 +70,7 @@ describe("Dashboard", () => {
 		dashboardMocks.useClusterStatus.mockReturnValue({
 			data: { is_clustered: true, peer_count: 3 },
 		});
+		dashboardMocks.useClusterPeers.mockReturnValue({ data: null, refetch: vi.fn().mockResolvedValue(undefined) });
 		dashboardMocks.useActivity.mockReturnValue({
 			data: { range: "24h", step_seconds: 3600, points: [
 				{ start: "2026-07-06T09:00:00Z", checks: 0, up: 0, failures: 0, uptime_percent: null, avg_latency_ms: 0 },
@@ -81,6 +84,18 @@ describe("Dashboard", () => {
 
 	afterEach(() => {
 		vi.useRealTimers();
+	});
+
+	it("does not claim that nothing is down before the monitors are loaded", () => {
+		dashboardMocks.useSouls.mockReturnValue({ souls: [], loading: true, error: null, refetch: vi.fn() });
+		const { rerender } = render(<MemoryRouter><Dashboard /></MemoryRouter>);
+		expect(screen.queryByText("Nothing is down")).not.toBeInTheDocument();
+		expect(screen.queryByText("No monitors yet")).not.toBeInTheDocument();
+		expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0);
+		dashboardMocks.useSouls.mockReturnValue({ souls: [], loading: false, error: "boom", refetch: vi.fn() });
+		rerender(<MemoryRouter><Dashboard /></MemoryRouter>);
+		expect(screen.queryByText("Nothing is down")).not.toBeInTheDocument();
+		expect(screen.getAllByText("Could not be loaded").length).toBeGreaterThan(0);
 	});
 
 	it("renders stats, charts, system status, recent souls, and quick actions", () => {

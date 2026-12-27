@@ -64,6 +64,31 @@ describe("Cluster", () => {
     });
   };
 
+  it("shows the memory of each server and warns when one runs low", () => {
+    const memory = (used: number) => ({ used_bytes: used * 1024 ** 2, limit_bytes: 768 * 1024 ** 2, low: used > 537 });
+    mockCluster({ data: { is_clustered: true, node_id: "a", state: "leader", term: 1, peer_count: 2 } });
+    mockPeers({ data: [
+      { id: "a", name: "a", state: "leader", last_contact: "now", memory: memory(200) },
+      { id: "b", name: "b", state: "follower", last_contact: "now", memory: memory(600) },
+      { id: "c", name: "c", state: "follower", last_contact: "now" },
+    ] });
+    mockStats();
+    render(<Cluster />);
+    expect(screen.getByText("200 MB of 768 MB")).toBeInTheDocument();
+    expect(screen.getByText("Unknown")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("b: the data needs 600 MB of 768 MB");
+  });
+
+  it("shows the memory of a standalone server", () => {
+    mockCluster({ data: { is_clustered: false, node_id: "standalone", state: "standalone" } });
+    mockPeers({ data: [{ id: "standalone", name: "standalone", state: "leader", last_contact: "now",
+      memory: { used_bytes: 100 * 1024 ** 2, limit_bytes: 2 * 1024 ** 3, low: false } }] });
+    mockStats();
+    render(<Cluster />);
+    expect(screen.getByText("Memory needed")).toBeInTheDocument();
+    expect(screen.getByText("100 MB of 2 GB")).toBeInTheDocument();
+  });
+
   it("shows loading spinner", () => {
     mockCluster({ loading: true });
     mockPeers({ loading: true });

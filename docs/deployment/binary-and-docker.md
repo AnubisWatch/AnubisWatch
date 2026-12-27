@@ -54,10 +54,17 @@ instance's tested memory and recovery budget.
 
 AnubisWatch keeps all its data in memory, so the memory it needs grows with the
 number of monitors and the history kept. It reads the memory limit of its
-container or systemd service at startup and aims to stay below 90% of it; the
-log line `memory limit found` shows both numbers. Set `GOMEMLIMIT` (for example
+container or systemd service at startup, or the memory of the machine, and aims
+to stay below 90% of it; the log line `memory limit found` shows both numbers. Set `GOMEMLIMIT` (for example
 `600MiB`) to choose the target yourself. As a reference, cluster nodes with
 9,184 monitors and 135 MB of stored state ran within 768 MB.
+
+The Cluster page shows what each server's data needs. From 70% of the limit on,
+the Overview and Cluster pages and the log warn: in tests a server used about
+three times the CPU from there on, and at about 90% it was killed. Give it more
+memory or shorten `storage.timeseries.retention`. For Prometheus, compare
+`anubis_memory_needed_bytes` with `anubis_memory_limit_bytes`; the size of the
+process says little, because it includes garbage that is collected when needed.
 
 ## Docker installation
 

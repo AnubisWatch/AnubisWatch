@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/memory"
 )
 
 const (
@@ -163,6 +164,11 @@ type Node struct {
 	applyRetryMu      sync.Mutex
 	applyRetryBackoff time.Duration
 
+	// memoryUsage reads this node's memory. clusterMemory is what the leader
+	// last sent about every node; both guarded by peerMu.
+	memoryUsage   func() core.NodeMemory
+	clusterMemory map[string]core.NodeMemory
+
 	// Leader tracking
 	leaderID    string
 	lastContact time.Time
@@ -211,6 +217,8 @@ type Peer struct {
 	// accepted (see markPeerAck). Guarded by peerMu.
 	ackTerm   uint64
 	ackSentAt time.Time
+	// memory is what the peer reported with its last answer. Guarded by peerMu.
+	memory *core.NodeMemory
 }
 
 // applyFuture represents a future result of applying a command
@@ -346,6 +354,7 @@ func NewNodeWithStableStore(config core.RaftConfig, storage LogStore, stable Sta
 		heartbeatTimeout:  config.HeartbeatTimeout.Duration,
 		commitTimeout:     config.CommitTimeout.Duration,
 		applyRetryBackoff: applyRetryInitialBackoff,
+		memoryUsage:       memory.Usage,
 		leaderID:          "",
 		lastContact:       time.Now(),
 		logger:            logger.With("component", "raft", "node_id", config.NodeID),
@@ -1191,6 +1200,7 @@ func (n *Node) sendHeartbeats(commitIndex uint64) {
 	for _, p := range n.peers {
 		peers = append(peers, p)
 	}
+	memoryByNode := n.memoryByNodeLocked()
 	n.peerMu.RUnlock()
 
 	// Build every request under the read lock before spawning senders:
@@ -1229,6 +1239,7 @@ func (n *Node) sendHeartbeats(commitIndex uint64) {
 			Entries:      n.getEntriesAfter(p.nextIndex, n.config.MaxAppendEntries),
 			LeaderCommit: commitIndex,
 			LeaderAddr:   n.advertiseAddr,
+			Memory:       memoryByNode,
 		}
 	}
 	n.mu.RUnlock()
@@ -1250,6 +1261,7 @@ func (n *Node) sendHeartbeats(commitIndex uint64) {
 				return
 			}
 			n.markPeerContacted(p.ID)
+			n.notePeerMemory(p.ID, resp)
 			if resp != nil && resp.Term == req.Term {
 				n.markPeerAck(p.ID, req.Term, sentAt)
 			}
@@ -1283,6 +1295,10 @@ func (n *Node) handleRPC(rpc *rpcWrapper) {
 	switch cmd := rpc.cmd.(type) {
 	case *core.AppendEntriesRequest:
 		resp := n.handleAppendEntries(cmd)
+		if resp.Term == cmd.Term {
+			n.noteClusterMemory(cmd.Memory)
+		}
+		resp.Memory = n.ownMemory()
 		rpc.respCh <- resp
 
 	case *core.RequestVoteRequest:
@@ -1825,6 +1841,59 @@ func (n *Node) markPeerContacted(peerID string) {
 	if peer, ok := n.peers[peerID]; ok {
 		peer.lastContact = time.Now()
 	}
+}
+
+func (n *Node) ownMemory() *core.NodeMemory {
+	own := n.memoryUsage()
+	return &own
+}
+
+// memoryByNodeLocked is the leader's view: its own memory and what every peer
+// last answered. The caller holds peerMu.
+func (n *Node) memoryByNodeLocked() map[string]core.NodeMemory {
+	all := make(map[string]core.NodeMemory, len(n.peers)+1)
+	all[n.nodeID] = n.memoryUsage()
+	for id, peer := range n.peers {
+		if peer.memory != nil {
+			all[id] = *peer.memory
+		}
+	}
+	return all
+}
+
+func (n *Node) notePeerMemory(peerID string, resp *core.AppendEntriesResponse) {
+	if resp == nil {
+		return
+	}
+	n.peerMu.Lock()
+	defer n.peerMu.Unlock()
+	if peer, ok := n.peers[peerID]; ok {
+		peer.memory = resp.Memory
+	}
+}
+
+// noteClusterMemory keeps what the leader sent; nil when the leader is older.
+func (n *Node) noteClusterMemory(all map[string]core.NodeMemory) {
+	n.peerMu.Lock()
+	defer n.peerMu.Unlock()
+	n.clusterMemory = all
+}
+
+// MemoryByNode returns the memory of every node that reported it, by node ID.
+// The leader answers from its peers' replies, a follower with what the leader
+// last sent.
+func (n *Node) MemoryByNode() map[string]core.NodeMemory {
+	n.peerMu.RLock()
+	defer n.peerMu.RUnlock()
+	if n.state.Load().(core.RaftState) == core.StateLeader {
+		return n.memoryByNodeLocked()
+	}
+	all := make(map[string]core.NodeMemory, len(n.clusterMemory)+1)
+	for id, m := range n.clusterMemory {
+		all[id] = m
+	}
+	all[n.nodeID] = n.memoryUsage()
+	return all
 }
 
 // handleHeartbeat processes heartbeat RPC

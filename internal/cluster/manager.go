@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/memory"
 	"github.com/AnubisWatch/anubiswatch/internal/raft"
 	"github.com/AnubisWatch/anubiswatch/internal/storage"
 )
@@ -1069,6 +1070,9 @@ type Member struct {
 	IsLeader    bool
 	IsSelf      bool
 	LastContact time.Time // zero when this node has never heard from it
+	// Memory is nil when the node did not report it: it runs an older version
+	// or cannot be reached.
+	Memory *core.NodeMemory
 }
 
 // Members returns this node followed by every Raft peer it knows about.
@@ -1092,6 +1096,8 @@ func (m *Manager) Members() []Member {
 	if self.Name == "" {
 		self.Name = self.ID
 	}
+	own := memory.Usage()
+	self.Memory = &own
 
 	if node == nil {
 		if m.isClustered {
@@ -1124,6 +1130,7 @@ func (m *Manager) Members() []Member {
 		m.liveMu.RUnlock()
 	}
 
+	memoryByNode := node.MemoryByNode()
 	members := make([]Member, 0, len(state.Peers)+1)
 	members = append(members, self)
 	peers := append([]core.RaftPeerInfo(nil), state.Peers...)
@@ -1154,6 +1161,10 @@ func (m *Manager) Members() []Member {
 			member.State = "unknown"
 		default:
 			member.State = "unreachable"
+		}
+		// The last number of a node that is gone says nothing about it now.
+		if used, ok := memoryByNode[peer.ID]; ok && member.State != "unreachable" {
+			member.Memory = &used
 		}
 		members = append(members, member)
 	}

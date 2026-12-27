@@ -385,6 +385,7 @@ func TestBuildSystemMetrics(t *testing.T) {
 		"anubis_build_info",
 		"anubis_memory_alloc_bytes",
 		"anubis_memory_sys_bytes",
+		"anubis_memory_needed_bytes",
 		"anubis_goroutines",
 		"anubis_judgments_total",
 		"anubis_verdicts_fired_total",

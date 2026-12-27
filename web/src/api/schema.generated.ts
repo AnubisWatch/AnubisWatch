@@ -6690,6 +6690,16 @@ export interface components {
             last_contact: string;
             is_leader: boolean;
             region: string;
+            memory?: components["schemas"]["PeerMemory"];
+        };
+        /** @description Memory of one server. Absent when the server did not report it: it runs an older version or cannot be reached. */
+        PeerMemory: {
+            /** @description Memory the server's data needs, without garbage not collected yet */
+            used_bytes: number;
+            /** @description The most the server may use (container or service limit, or the machine's memory); 0 when unknown */
+            limit_bytes: number;
+            /** @description Whether the server is close to running out of memory */
+            low: boolean;
         };
         UIConfig: {
             instance_name?: string;

@@ -13,6 +13,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/memory"
 )
 
 var (
@@ -314,7 +315,7 @@ func serve() {
 		"config", configPath,
 	)
 
-	applyMemoryLimit(logger)
+	memory.ApplyLimit(logger)
 
 	// Use the refactored server initialization
 	opts := ServerOptions{
@@ -355,6 +356,8 @@ func serve() {
 		logger.Error("failed to start server", "err", err)
 		os.Exit(1)
 	}
+
+	go memory.Watch(ctx, logger, time.Minute, memory.Usage)
 
 	// Wait for shutdown signal
 	server.WaitForShutdown()

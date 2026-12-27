@@ -1659,6 +1659,7 @@ func (a *clusterAdapter) ClusterPeers() []api.ClusterPeer {
 			LastContact: lastContact,
 			IsLeader:    member.IsLeader,
 			Region:      member.Region,
+			Memory:      api.NewClusterPeerMemory(member.Memory),
 		})
 	}
 	return peers
