@@ -76,18 +76,19 @@ type redactedSoulDTO struct {
 }
 
 type redactedChannelDTO struct {
-	ID          string                 `json:"id"`
-	Name        string                 `json:"name"`
-	Type        core.AlertChannelType  `json:"type"`
-	Enabled     bool                   `json:"enabled"`
-	WorkspaceID string                 `json:"workspace_id,omitempty"`
-	Config      map[string]any         `json:"config"`
-	Filters     []core.AlertFilter     `json:"filters,omitempty"`
-	RateLimit   core.RateLimitConfig   `json:"rate_limit"`
-	RetryPolicy core.RetryPolicyConfig `json:"retry_policy"`
-	CreatedAt   interface{}            `json:"created_at,omitempty"`
-	UpdatedAt   interface{}            `json:"updated_at,omitempty"`
-	HasSecrets  map[string]bool        `json:"has_secrets,omitempty"`
+	ID           string                 `json:"id"`
+	Name         string                 `json:"name"`
+	Type         core.AlertChannelType  `json:"type"`
+	Enabled      bool                   `json:"enabled"`
+	ServerAlerts bool                   `json:"server_alerts,omitempty"`
+	WorkspaceID  string                 `json:"workspace_id,omitempty"`
+	Config       map[string]any         `json:"config"`
+	Filters      []core.AlertFilter     `json:"filters,omitempty"`
+	RateLimit    core.RateLimitConfig   `json:"rate_limit"`
+	RetryPolicy  core.RetryPolicyConfig `json:"retry_policy"`
+	CreatedAt    interface{}            `json:"created_at,omitempty"`
+	UpdatedAt    interface{}            `json:"updated_at,omitempty"`
+	HasSecrets   map[string]bool        `json:"has_secrets,omitempty"`
 	// Delivery is set while notifications wait for this channel.
 	Delivery *core.AlertChannelDelivery `json:"delivery,omitempty"`
 }
@@ -563,18 +564,19 @@ func redactedChannelDTOFromCore(ch *core.AlertChannel) *redactedChannelDTO {
 		flags = map[string]bool{"config": true}
 	}
 	return &redactedChannelDTO{
-		ID:          ch.ID,
-		Name:        ch.Name,
-		Type:        ch.Type,
-		Enabled:     ch.Enabled,
-		WorkspaceID: ch.WorkspaceID,
-		Config:      config,
-		Filters:     slices.Clone(ch.Filters),
-		RateLimit:   ch.RateLimit,
-		RetryPolicy: ch.RetryPolicy,
-		CreatedAt:   ch.CreatedAt,
-		UpdatedAt:   ch.UpdatedAt,
-		HasSecrets:  flags,
+		ID:           ch.ID,
+		Name:         ch.Name,
+		Type:         ch.Type,
+		Enabled:      ch.Enabled,
+		ServerAlerts: ch.ServerAlerts,
+		WorkspaceID:  ch.WorkspaceID,
+		Config:       config,
+		Filters:      slices.Clone(ch.Filters),
+		RateLimit:    ch.RateLimit,
+		RetryPolicy:  ch.RetryPolicy,
+		CreatedAt:    ch.CreatedAt,
+		UpdatedAt:    ch.UpdatedAt,
+		HasSecrets:   flags,
 	}
 }
 

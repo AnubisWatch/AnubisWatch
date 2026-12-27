@@ -357,7 +357,7 @@ func serve() {
 		os.Exit(1)
 	}
 
-	go memory.Watch(ctx, logger, time.Minute, memory.Usage)
+	go watchMemory(ctx, logger, deps, time.Minute, memory.Usage)
 
 	// Wait for shutdown signal
 	server.WaitForShutdown()

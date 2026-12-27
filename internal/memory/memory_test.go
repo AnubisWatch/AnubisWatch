@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,8 +115,9 @@ func TestWatchLogsEachChangeOnce(t *testing.T) {
 	var out bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	readings := []uint64{10, 69, 70, 95, 65, 80, 40, 69, 30}
+	readings := []uint64{10, 69, 70, 95, 65, 80, 40, 69, 40, 30, 72, 30, 30, 30, 30}
 	i := 0
+	var reported []bool
 	Watch(ctx, slog.New(slog.NewTextHandler(&out, nil)), time.Millisecond, func() core.NodeReport {
 		used := readings[i]
 		if i++; i == len(readings) {
@@ -123,7 +125,10 @@ func TestWatchLogsEachChangeOnce(t *testing.T) {
 			i--
 		}
 		return core.NodeReport{UsedBytes: used * 100, LimitBytes: 100 * 100}
-	})
+	}, false, func(low bool, _ core.NodeReport) { reported = append(reported, low) })
+	if want := []bool{false, false, true, true, true, true, true, true, true, true, true, true, true, false, false}; !slices.Equal(reported, want) {
+		t.Fatalf("reported %v, want %v", reported, want)
+	}
 	if got := out.String(); strings.Count(got, "running low") != 1 || strings.Count(got, "no longer low") != 1 || !strings.Contains(got, "needed_bytes=7000") {
 		t.Fatalf("log:\n%s", got)
 	}

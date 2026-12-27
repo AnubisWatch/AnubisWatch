@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { Alerts } from './Alerts'
 const mocks=vi.hoisted(() => ({ channel:vi.fn(), rule:vi.fn(), channels:[{ id:'one',name:'Existing',type:'webhook',enabled:true,config:{} }] }))
-vi.mock('../api/hooks', () => ({ useChannels: () => ({ channels:mocks.channels,loading:false,createChannel:mocks.channel,refetch:vi.fn() }),useRules: () => ({ rules:[],loading:false,createRule:mocks.rule,refetch:vi.fn() }),useIncidents: () => ({ incidents:[],loading:false,refetch:vi.fn() }) }))
+vi.mock('../api/hooks', () => ({ useAuth: () => ({ user: null }), useChannels: () => ({ channels:mocks.channels,loading:false,createChannel:mocks.channel,refetch:vi.fn() }),useRules: () => ({ rules:[],loading:false,createRule:mocks.rule,refetch:vi.fn() }),useIncidents: () => ({ incidents:[],loading:false,refetch:vi.fn() }) }))
 function deferred() { let resolve!: () => void; let reject!: (e: Error) => void; const promise=new Promise<void>((a,b) => { resolve=a;reject=b }); return { promise,resolve,reject } }
 type Kind='channel'|'rule'
 function input(kind:Kind) { return screen.getByPlaceholderText(kind === 'channel' ? 'e.g., Ops Slack' : 'e.g., Any service down') }

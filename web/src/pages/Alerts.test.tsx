@@ -84,6 +84,36 @@ describe("Alerts", () => {
 		});
 	});
 
+	it("turns server problems on and off for a channel", async () => {
+		const show = (server_alerts?: boolean) => {
+			mockUseChannels.mockReturnValue({
+				channels: [{ id: "c1", name: "Ops", type: "webhook", enabled: true, server_alerts, config: { url: "https://example.com/x" } }],
+				loading: false, error: null, refetch: mockRefetchChannels,
+				createChannel: mockCreateChannel, updateChannel: mockUpdateChannel, deleteChannel: mockDeleteChannel, testChannel: mockTestChannel,
+			});
+			render(<MemoryRouter><Alerts /></MemoryRouter>);
+			fireEvent.click(screen.getByRole("tab", { name: /channels/i }));
+			fireEvent.click(screen.getByRole("button", { name: /Edit.*Ops/ }));
+			return screen.getByRole("checkbox", { name: /Also report server problems/ });
+		};
+		const save = () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Save|Update/ }));
+
+		const off = show();
+		expect(off).not.toBeChecked();
+		fireEvent.click(off);
+		save();
+		await waitFor(() => expect(mockUpdateChannel).toHaveBeenLastCalledWith("c1", expect.objectContaining({ server_alerts: true })));
+		cleanup();
+
+		const on = show(true);
+		expect(on).toBeChecked();
+		expect(screen.getByText("Also reports server problems")).toBeInTheDocument();
+		fireEvent.click(on);
+		save();
+		await waitFor(() => expect(mockUpdateChannel).toHaveBeenLastCalledWith("c1", expect.objectContaining({ server_alerts: false })));
+	});
+
+
 	it("creates a Discord channel with backend dispatcher config", async () => {
 		render(<Alerts />, { wrapper: MemoryRouter });
 

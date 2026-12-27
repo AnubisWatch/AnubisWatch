@@ -158,4 +158,6 @@ const (
 const (
 	AlertKindFlappingStarted = "flapping_started"
 	AlertKindFlappingStopped = "flapping_stopped"
+	// AlertKindServer is about an AnubisWatch server, not a monitor.
+	AlertKindServer = "server"
 )

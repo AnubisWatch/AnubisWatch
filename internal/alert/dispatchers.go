@@ -170,7 +170,7 @@ func (d *SlackDispatcher) Send(ctx context.Context, event *core.AlertEvent, chan
 	title := fmt.Sprintf("%s %s: %s", emoji, statusLabel(event.Status), event.SoulName)
 
 	fields := []slackField{
-		{Title: "Monitor", Value: event.SoulName, Short: true},
+		{Title: subjectLabel(event), Value: event.SoulName, Short: true},
 		{Title: "Status", Value: statusLabel(event.Status), Short: true},
 		{Title: "Time", Value: event.Timestamp.Format(time.RFC3339), Short: true},
 	}
@@ -308,7 +308,7 @@ func (d *DiscordDispatcher) Send(ctx context.Context, event *core.AlertEvent, ch
 	title := fmt.Sprintf("%s: %s", event.SoulName, statusLabel(event.Status))
 
 	fields := []discordField{
-		{Name: "Monitor", Value: event.SoulName, Inline: true},
+		{Name: subjectLabel(event), Value: event.SoulName, Inline: true},
 		{Name: "Status", Value: statusLabel(event.Status), Inline: true},
 	}
 
@@ -422,6 +422,13 @@ type discordFooter struct {
 }
 
 // statusLabel names a status for the person who reads the alert.
+func subjectLabel(event *core.AlertEvent) string {
+	if event.Kind == core.AlertKindServer {
+		return "Server"
+	}
+	return "Monitor"
+}
+
 func statusLabel(status core.SoulStatus) string {
 	switch status {
 	case core.SoulAlive:
@@ -572,12 +579,12 @@ func (d *EmailDispatcher) buildEmailBody(event *core.AlertEvent) string {
 <head><title>AnubisWatch Alert</title></head>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
 <h2 style="color: %s;">%s</h2>
-<p><strong>Monitor:</strong> %s</p>
+<p><strong>%s:</strong> %s</p>
 <p><strong>Status:</strong> %s</p>
 <p><strong>Time:</strong> %s</p>
 <p><strong>Message:</strong> %s</p>
 <h3>Details:</h3>
-<ul>`, statusColor, statusLabel(event.Status), html.EscapeString(event.SoulName), statusLabel(event.Status), event.Timestamp.UTC().Format("2006-01-02 15:04:05 UTC"), html.EscapeString(event.Message))
+<ul>`, statusColor, statusLabel(event.Status), subjectLabel(event), html.EscapeString(event.SoulName), statusLabel(event.Status), event.Timestamp.UTC().Format("2006-01-02 15:04:05 UTC"), html.EscapeString(event.Message))
 
 	for _, key := range slices.Sorted(maps.Keys(event.Details)) {
 		value := event.Details[key]
@@ -905,9 +912,10 @@ func (d *TelegramDispatcher) Send(ctx context.Context, event *core.AlertEvent, c
 
 	// Build message
 	emoji := d.getEmoji(event.Status)
-	message := fmt.Sprintf("%s *%s*\n\n*Monitor:* %s\n*Status:* %s\n*Severity:* %s\n*Time:* %s\n\n*Message:*\n%s",
+	message := fmt.Sprintf("%s *%s*\n\n*%s:* %s\n*Status:* %s\n*Severity:* %s\n*Time:* %s\n\n*Message:*\n%s",
 		emoji,
 		statusLabel(event.Status),
+		subjectLabel(event),
 		escapeTelegramMarkdown(event.SoulName),
 		statusLabel(event.Status),
 		event.Severity,

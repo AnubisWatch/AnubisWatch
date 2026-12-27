@@ -1,4 +1,5 @@
 import { MemoryStick } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import type { ClusterPeer } from '../api/hooks'
 import { formatBytes } from '../utils/bytes'
 
@@ -23,8 +24,14 @@ export function MemoryUse({ memory }: { memory: Memory }) {
   )
 }
 
+interface MemoryWarningProps {
+  peers: ClusterPeer[] | null | undefined
+  /** Whether nobody would hear of it outside the dashboard. */
+  untold?: boolean
+}
+
 /** Names the servers that are close to running out of memory; nothing while there are none. */
-export function MemoryWarning({ peers }: { peers: ClusterPeer[] | null | undefined }) {
+export function MemoryWarning({ peers, untold = false }: MemoryWarningProps) {
   const low = (Array.isArray(peers) ? peers : []).filter((peer) => peer.memory?.low)
   if (low.length === 0) return null
   const alone = peers?.length === 1
@@ -47,6 +54,12 @@ export function MemoryWarning({ peers }: { peers: ClusterPeer[] | null | undefin
           A server that runs out is stopped by the system, and checks stop with it. Give it more memory, or keep less
           history: lower <code className="text-amber-300">storage.timeseries.retention</code> in the config file and restart.
         </p>
+        {untold && (
+          <p className="mt-2 text-gray-400">
+            No channel is told about this. Turn on “Also report server problems” for one under{' '}
+            <Link to="/alerts" className="text-amber-400 hover:text-amber-300">Alerts</Link>.
+          </p>
+        )}
       </div>
     </section>
   )

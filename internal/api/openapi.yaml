@@ -4308,6 +4308,9 @@ components:
           $ref: '#/components/schemas/AlertChannelType'
         enabled:
           type: boolean
+        server_alerts:
+          type: boolean
+          description: Also report problems of the AnubisWatch servers themselves, such as low memory. Only in the default workspace.
         workspace_id:
           type: string
         config:

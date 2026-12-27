@@ -14,10 +14,11 @@ import {
   Terminal,
   AlertCircle
 } from 'lucide-react'
-import { useClusterStatus, useClusterPeers, useStats, type ClusterPeer } from '../api/hooks'
+import { useAuth, useChannels, useClusterStatus, useClusterPeers, useStats, type ClusterPeer } from '../api/hooks'
 import { formatDistanceToNow } from '../utils/date'
 import { getClusterStatusColor, getClusterStatusTextColor } from '../utils/statusUtils'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
+import { nobodyIsTold } from '../utils/serverAlerts'
 import { PageHeader } from '../components/PageHeader'
 import { MemoryUse, MemoryWarning } from '../components/ServerMemory'
 import { formatBytes } from '../utils/bytes'
@@ -78,6 +79,8 @@ export function Cluster() {
   ]
 
   const { data: overview } = useStats()
+  const channels = useChannels()
+  const { user } = useAuth()
   const stats = {
     total_checks: overview?.judgments?.today ?? 0,
     active_souls: overview?.souls?.total ?? 0,
@@ -142,7 +145,7 @@ export function Cluster() {
         </div>
       ) : (
         <>
-      <MemoryWarning peers={nodes} />
+      <MemoryWarning peers={nodes} untold={nobodyIsTold(user, channels)} />
 
       {update && (
         <section role="status" className="flex items-start gap-3 rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5">

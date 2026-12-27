@@ -15,7 +15,7 @@ import {
   Clock,
   Download
 } from 'lucide-react'
-import { useChannels, useRules, useSouls, useStats, useClusterStatus, useClusterPeers, useActivity } from '../api/hooks'
+import { useAuth, useChannels, useRules, useSouls, useStats, useClusterStatus, useClusterPeers, useActivity } from '../api/hooks'
 import { Link } from 'react-router-dom'
 import {
   AreaChart,
@@ -30,6 +30,7 @@ import {
 } from 'recharts'
 import { EventsFeed } from '../components/EventsFeed'
 import { GettingStarted } from '../components/GettingStarted'
+import { nobodyIsTold } from '../utils/serverAlerts'
 import { PageHeader } from '../components/PageHeader'
 import { MemoryWarning } from '../components/ServerMemory'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
@@ -87,7 +88,8 @@ export function Dashboard() {
   const { data: peers, refetch: refetchPeers } = useClusterPeers()
   const { data: activity, refetch: refetchActivity } = useActivity('24h')
   const { rules, loading: rulesLoading } = useRules()
-  const { channels, loading: channelsLoading } = useChannels()
+  const { channels, loading: channelsLoading, error: channelsError } = useChannels()
+  const { user } = useAuth()
   const can = useCan()
   const [refreshing, setRefreshing] = useState(false)
 
@@ -209,7 +211,7 @@ export function Dashboard() {
           </Link>
       </PageHeader>
 
-      <MemoryWarning peers={peers} />
+      <MemoryWarning peers={peers} untold={nobodyIsTold(user, { channels, loading: channelsLoading, error: channelsError })} />
 
       {!setupLoading && !soulsError && (
         <GettingStarted
