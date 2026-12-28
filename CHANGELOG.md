@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.26] - 2026-12-28
+
 Read this before you upgrade:
 
 - Without a config file, `anubis serve` ignored `ANUBIS_ENCRYPTION_KEY` and the
