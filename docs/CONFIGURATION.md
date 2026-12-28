@@ -164,7 +164,7 @@ start.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `raw` | duration | `2160h` | Keep raw check results (judgments) |
+| `raw` | duration | `2160h` | Keep raw check results (judgments) and journey runs |
 | `minute` | duration | `720h` | Keep 1-minute summaries |
 | `five` | duration | `2160h` | Keep 5-minute summaries |
 | `hour` | duration | `8760h` | Keep hourly summaries |
@@ -299,8 +299,8 @@ a different or missing secret cannot talk to the cluster. TLS
 
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
-| `mode` | string | `"gossip"` | No | `mdns`, `gossip`, or `manual` |
-| `seeds` | array | - | Conditional | Seed nodes for gossip/manual |
+| `mode` | string | `"mdns"` | No | `mdns`, `gossip`, or `manual` (off). Do not rely on discovery to form a cluster: list the members in `raft.join` or `raft.peers` |
+| `seeds` | array | - | No | Not used; the server logs a warning when it is set. Use `raft.join` |
 
 ### `necropolis.raft` Block
 
@@ -317,7 +317,9 @@ necropolis:
   enabled: false
 ```
 
-### Example: 3-Node Cluster with Gossip
+### Example: 3-Node Cluster
+
+The first node, once, forms the cluster:
 
 ```yaml
 necropolis:
@@ -328,29 +330,30 @@ necropolis:
   advertise_addr: "203.0.113.10:7946"
   cluster_secret: "${ANUBIS_CLUSTER_SECRET}"
   discovery:
-    mode: "gossip"
-    seeds:
-      - "jackal-us-01.example.com:7946"
-      - "jackal-apac-01.example.com:7946"
+    mode: "manual"
   raft:
-    election_timeout: 1000ms
-    heartbeat_timeout: 300ms
+    bootstrap: true
 ```
 
-### Example: Manual Discovery
+Every other node joins it, with the same secret and its own name and address:
 
 ```yaml
 necropolis:
   enabled: true
   node_name: "jackal-us-01"
   region: "us-east"
+  bind_addr: "0.0.0.0:7946"
+  advertise_addr: "203.0.113.20:7946"
   cluster_secret: "${ANUBIS_CLUSTER_SECRET}"
   discovery:
     mode: "manual"
-    seeds:
-      - "10.0.1.10:7946"
-      - "10.0.1.11:7946"
+  raft:
+    join: ["203.0.113.10:7946"]
 ```
+
+A node with neither `raft.join` nor `raft.peers` forms a cluster of its own:
+it checks every monitor and sends every alert by itself. Once all three run,
+`anubis necropolis` shows `Peer Count: 2` on each of them.
 
 ---
 

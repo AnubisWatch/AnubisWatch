@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
@@ -30,6 +31,7 @@ type TimeSeriesStore struct {
 	stopCh       chan struct{}
 	stopMu       sync.Mutex // protects stopCh and compactionWG lifecycle
 	compactionWG sync.WaitGroup
+	stopping     atomic.Bool // a running pass gives up; the next one resumes
 
 	// liveMarked caches which souls already have a live-since marker, so the
 	// marker costs one lookup per soul rather than one per judgment.
@@ -395,6 +397,7 @@ func (ts *TimeSeriesStore) StartCompaction() {
 		return
 	}
 
+	ts.stopping.Store(false)
 	ts.stopCh = make(chan struct{})
 	ts.compactionWG.Add(1)
 	go ts.compactionLoop(ts.stopCh)
@@ -410,6 +413,7 @@ func (ts *TimeSeriesStore) StopCompaction() {
 		return
 	}
 
+	ts.stopping.Store(true)
 	close(ts.stopCh)
 	ts.compactionWG.Wait()
 	ts.stopCh = nil
@@ -577,6 +581,9 @@ func (ts *TimeSeriesStore) compactToResolution(srcRes, tgtRes TimeResolution, th
 	}
 
 	for tKey, current := range aggregations {
+		if ts.stopping.Load() {
+			return nil
+		}
 		tgtStoreKey := fmt.Sprintf("%s/ts/%s/%s/%d", tKey.workspaceID, tKey.soulID, tgtRes, tKey.bucketTime.Unix())
 		sources, changed := ts.rollupSources(tgtStoreKey, current)
 		if !changed {

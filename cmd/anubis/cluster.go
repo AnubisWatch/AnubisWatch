@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,6 +12,30 @@ import (
 
 	"github.com/AnubisWatch/anubiswatch/internal/api"
 )
+
+// Members live in the Raft log, which only a running node can change; the
+// offline record is only shown by an offline `anubis necropolis`.
+const offlineClusterNote = "\nNote: no server was changed, and a restart will not apply this. To change the cluster,\nrun this command again on a running node, signed in with `anubis login`."
+
+// exitIfRefused ends the command with the server's own reason when it answered
+// with one. The local storage is not an alternative then: the running server
+// has it locked, and the lock error would hide the reason.
+func exitIfRefused(resp *http.Response) {
+	var refusal struct {
+		Error string `json:"error"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&refusal) != nil || refusal.Error == "" {
+		return // not an answer of this server
+	}
+	fmt.Fprintf(os.Stderr, "Error: %s (HTTP %d)\n", refusal.Error, resp.StatusCode)
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		fmt.Fprintln(os.Stderr, "Sign in again with `anubis login`.")
+	case refusal.Error == api.ErrClusterDisabled.Error():
+		fmt.Fprintln(os.Stderr, "Set up a cluster with `anubis cluster init` (experimental).")
+	}
+	os.Exit(1)
+}
 
 func summonNode() {
 	if len(os.Args) < 3 {
@@ -67,6 +92,7 @@ func summonNode() {
 			return
 		}
 		if resp != nil {
+			exitIfRefused(resp)
 			resp.Body.Close()
 		}
 	}
@@ -92,7 +118,7 @@ func summonNode() {
 	}
 
 	fmt.Printf("✓ Node '%s' added to cluster configuration\n", nodeID)
-	fmt.Println("\nNote: Cluster changes require a server restart to take full effect.")
+	fmt.Println(offlineClusterNote)
 }
 
 func banishNode() {
@@ -119,6 +145,7 @@ func banishNode() {
 				return
 			}
 			if resp != nil {
+				exitIfRefused(resp)
 				resp.Body.Close()
 			}
 		}
@@ -140,7 +167,7 @@ func banishNode() {
 	}
 
 	fmt.Printf("✓ Node '%s' removed from cluster configuration\n", nodeID)
-	fmt.Println("\nNote: Cluster changes require a server restart to take full effect.")
+	fmt.Println(offlineClusterNote)
 }
 
 func showCluster() {
