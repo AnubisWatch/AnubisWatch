@@ -16,6 +16,7 @@ import {
   Download
 } from 'lucide-react'
 import { useAuth, useChannels, useRules, useSouls, useStats, useClusterStatus, useClusterPeers, useActivity } from '../api/hooks'
+import { useDisplayTimeZone, zonedParts } from '../utils/date'
 import { Link } from 'react-router-dom'
 import {
   AreaChart,
@@ -81,6 +82,8 @@ const StatCard = ({ title, value, subtext, icon: Icon, color }: StatCardProps) =
 }
 
 export function Dashboard() {
+  // The chart's hours follow Settings → Timezone.
+  useDisplayTimeZone()
   const later = useSafeTimeout()
   const { souls, loading: soulsLoading, error: soulsError, refetch: refetchSouls } = useSouls()
   const { data: statsData, error: statsError, refetch: refetchStats } = useStats()
@@ -123,7 +126,7 @@ export function Dashboard() {
   }, [soulList, statsData])
 
   const chartData = useMemo(() => (activity?.points ?? []).map(point => ({
-    time: `${String(new Date(point.start).getHours()).padStart(2, '0')}:00`,
+    time: `${String(zonedParts(point.start).hour).padStart(2, '0')}:00`,
     // null leaves a gap: an hour without checks is not an hour at 0 ms.
     latency: point.checks > 0 ? Math.round(point.avg_latency_ms) : null,
     passed: point.up,

@@ -22,14 +22,8 @@ import { ConfirmDialog } from '../components/ConfirmDialog'
 import { api, type MaintenanceWindow, type MaintenanceWindowCreate, type MaintenanceWindowUpdate } from '../api/client'
 import { useSouls } from '../api/hooks'
 import { useCan } from '../utils/permissions'
-import { formatDateTime, useDisplayTimeZone } from '../utils/date'
+import { formatDateTime, fromDateTimeInput, toDateTimeInput, useDisplayTimeZone } from '../utils/date'
 import { PageHeader } from '../components/PageHeader'
-
-function toLocalDateTime(value: string) {
-  const date = new Date(value)
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString().slice(0, 16)
-}
 
 type WindowState = 'active' | 'scheduled' | 'ended' | 'disabled'
 
@@ -52,7 +46,7 @@ function defaultTimes(): [string, string] {
   const start = new Date()
   start.setHours(start.getHours() + 1, 0, 0, 0)
   const end = new Date(start.getTime() + 3_600_000)
-  return [toLocalDateTime(start.toISOString()), toLocalDateTime(end.toISOString())]
+  return [toDateTimeInput(start), toDateTimeInput(end)]
 }
 
 function useMaintenance() {
@@ -95,7 +89,7 @@ function useMaintenance() {
 
 export function Maintenance() {
   // Dates follow Settings → Timezone; re-render when it changes.
-  useDisplayTimeZone()
+  const timeZone = useDisplayTimeZone()
   const can = useCan()
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
@@ -151,8 +145,8 @@ export function Maintenance() {
     // The API always sends description ("" when unset); an older server
     // omitted an empty one, so fall back to "" rather than undefined.
     setFormDescription(w.description ?? '')
-    setFormStartTime(toLocalDateTime(w.start_time))
-    setFormEndTime(toLocalDateTime(w.end_time))
+    setFormStartTime(toDateTimeInput(w.start_time))
+    setFormEndTime(toDateTimeInput(w.end_time))
     setFormRecurring(w.recurring || 'none')
     setFormEnabled(w.enabled)
     setFormTags((w.tags || []).join(', '))
@@ -167,7 +161,7 @@ export function Maintenance() {
       setFormError('Name, start time, and end time are required')
       return
     }
-    if (new Date(formEndTime) <= new Date(formStartTime)) {
+    if (fromDateTimeInput(formEndTime) <= fromDateTimeInput(formStartTime)) {
       setFormError('End time must be after start time')
       return
     }
@@ -183,8 +177,8 @@ export function Maintenance() {
       const payload = {
         name: formName,
         description: formDescription,
-        start_time: new Date(formStartTime).toISOString(),
-        end_time: new Date(formEndTime).toISOString(),
+        start_time: fromDateTimeInput(formStartTime).toISOString(),
+        end_time: fromDateTimeInput(formEndTime).toISOString(),
         recurring: (formRecurring === 'none' ? '' : formRecurring) as MaintenanceWindowCreate['recurring'],
         enabled: formEnabled,
         tags: formAllServices ? [] : tags,
@@ -564,6 +558,8 @@ export function Maintenance() {
                   />
                 </div>
               </div>
+
+              {timeZone && <p className="text-xs text-gray-400">Times are in {timeZone}, the timezone chosen in Settings.</p>}
 
               <div>
                 <label htmlFor="maintenance-recurrence" className="block text-sm font-medium text-gray-300 mb-2">Recurrence</label>

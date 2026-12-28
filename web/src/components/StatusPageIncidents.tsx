@@ -11,7 +11,7 @@ import type {
 } from '../api/client'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useCan } from '../utils/permissions'
-import { formatDateTime } from '../utils/date'
+import { formatDateTime, fromDateTimeInput, toDateTimeInput, useDisplayTimeZone } from '../utils/date'
 
 // Operator-posted incidents and scheduled maintenance for one status page,
 // edited through the dedicated /status-pages/:id/incidents and
@@ -53,12 +53,6 @@ const inputClass = 'w-full bg-gray-950 border border-gray-700/50 rounded-xl px-3
 
 function label(v: string) {
   return v.charAt(0).toUpperCase() + v.slice(1).replace('_', ' ')
-}
-
-function toLocalInput(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
 function errorText(err: unknown) {
@@ -133,6 +127,7 @@ interface AnnouncementDraft {
 const emptyDraft: AnnouncementDraft = { title: '', message: '', starts: '', ends: '', souls: [], windowId: '' }
 
 export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage; souls: SoulOption[]; onClose: () => void }) {
+  const timeZone = useDisplayTimeZone()
   const can = useCan()
   const canWrite = can('settings:write')
   const base = `/status-pages/${encodeURIComponent(page.id)}`
@@ -223,13 +218,13 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
   const saveAnnouncement = async () => {
     const body: Record<string, unknown> = { title: draft.title, message: draft.message, affected_souls: draft.souls }
     if (draft.windowId) body.maintenance_window_id = draft.windowId
-    if (draft.starts) body.starts_at = new Date(draft.starts).toISOString()
-    if (draft.ends) body.ends_at = new Date(draft.ends).toISOString()
+    if (draft.starts) body.starts_at = fromDateTimeInput(draft.starts).toISOString()
+    if (draft.ends) body.ends_at = fromDateTimeInput(draft.ends).toISOString()
     if (!draft.windowId && (!draft.starts || !draft.ends)) {
       setError('Start and end times are required.')
       return
     }
-    if (draft.starts && draft.ends && new Date(draft.ends) <= new Date(draft.starts)) {
+    if (draft.starts && draft.ends && fromDateTimeInput(draft.ends) <= fromDateTimeInput(draft.starts)) {
       setError('The end time must be after the start time.')
       return
     }
@@ -409,6 +404,7 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
                         <input id="announcement-ends" type="datetime-local" className={inputClass} value={draft.ends} onChange={(e) => setDraft({ ...draft, ends: e.target.value })} />
                       </div>
                     </div>
+                    {timeZone && <p className="text-xs text-gray-400">Times are in {timeZone}, the timezone chosen in Settings.</p>}
                     <p className="text-xs text-gray-400">Affected services</p>
                     <SoulPicker souls={pageSouls} selected={draft.souls} onChange={(ids) => setDraft({ ...draft, souls: ids })} idPrefix="announcement-soul" />
                     <div className="flex gap-2">
@@ -441,7 +437,7 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
                         {canWrite && (
                           <div className="flex items-center gap-1 shrink-0">
                             <button
-                              onClick={() => setDraft({ id: a.id, title: a.title, message: a.message || '', starts: toLocalInput(a.starts_at), ends: toLocalInput(a.ends_at), souls: a.affected_souls || [], windowId: '' })}
+                              onClick={() => setDraft({ id: a.id, title: a.title, message: a.message || '', starts: toDateTimeInput(a.starts_at), ends: toDateTimeInput(a.ends_at), souls: a.affected_souls || [], windowId: '' })}
                               className="p-1.5 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg"
                               aria-label={`Edit announcement ${a.title}`}
                             >

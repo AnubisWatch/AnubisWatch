@@ -35,7 +35,7 @@ import type { Judgment, UptimeRange } from '../api/client'
 import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import type { LucideIcon } from 'lucide-react'
 import { useCan } from '../utils/permissions'
-import { formatDate, formatInterval, formatTime, useDisplayTimeZone } from '../utils/date'
+import { formatDate, formatInterval, formatTime, useDisplayTimeZone, zonedParts } from '../utils/date'
 import { getStatusColor, getStatusLabel, getStatusText } from '../utils/statusUtils'
 
 interface UptimeData {
@@ -116,7 +116,7 @@ export function SoulDetail() {
     }
   }, [uptime])
 
-  // The selected range, bucketed by the server in this browser's time zone.
+  // The selected range, bucketed by the server in the display time zone.
   const uptimeData: UptimeData[] = useMemo(() => {
     const points = Array.isArray(uptime?.series?.points) ? uptime.series.points : []
     // Label at most about eight buckets so 24 or 30 bars stay readable.
@@ -839,21 +839,21 @@ const RANGE_DESCRIPTIONS: Record<UptimeRange, string> = {
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-/** Axis label for a bucket starting at start (ISO time), in local time. */
+/** Axis label for a bucket starting at start (ISO time), in the display time zone. */
 function bucketLabel(start: string, range: UptimeRange): string {
-  const t = new Date(start)
+  const t = zonedParts(start)
   const pad = (n: number) => String(n).padStart(2, '0')
   switch (range) {
     case '1h':
-      return `${pad(t.getHours())}:${pad(t.getMinutes())}`
+      return `${pad(t.hour)}:${pad(t.minute)}`
     case '24h':
-      return `${pad(t.getHours())}:00`
+      return `${pad(t.hour)}:00`
     case '7d':
-      return WEEKDAYS[t.getDay()]
+      return WEEKDAYS[t.weekday]
     case '30d':
     case '90d':
     case '1y':
-      return `${t.getMonth() + 1}/${t.getDate()}`
+      return `${t.month}/${t.day}`
   }
 }
 

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `anubis restore` says what to do about an archive that another server signed.
   `--allow-unsigned` alone does not help on a server that has made a backup itself.
 - A backup is written through to the disk before it is reported as finished.
+- With a timezone chosen in Settings, the forms for maintenance windows, status
+  page announcements and report periods still took times in the browser's own, and
+  so did the hours and days of the charts. They now follow the setting.
 
 ## [0.5.28] - 2026-12-28
 

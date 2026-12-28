@@ -1,6 +1,6 @@
 import { api, ApiError } from './client'
 import type { components } from './schema.generated'
-import { formatDateTime } from '../utils/date'
+import { formatDateTime, fromDateTimeInput } from '../utils/date'
 
 type SLASchemas = components['schemas']
 
@@ -87,24 +87,24 @@ export function formatDuration(seconds: number | null | undefined): string {
   return negative ? `-${text}` : text
 }
 
-/** Local midnight of a YYYY-MM-DD input value. */
-function parseDateInput(value: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (!m) return null
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-  return Number.isNaN(d.getTime()) ? null : d
+/** Midnight that starts the day `add` days after a YYYY-MM-DD input value. */
+function dayStart(value: string, add = 0): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const day = new Date(`${value}T00:00Z`)
+  if (Number.isNaN(day.getTime())) return null
+  day.setUTCDate(day.getUTCDate() + add)
+  return fromDateTimeInput(day.toISOString().slice(0, 16))
 }
 
 /**
- * Validates a custom range: whole local days from `from` through `to`,
+ * Validates a custom range: whole days (in the display time zone) from `from` through `to`,
  * ending no later than now and starting no earlier than the retention
  * horizon (when known).
  */
 export function customPeriod(fromValue: string, toValue: string, now: Date, horizon: Date | null): ReportPeriod | string {
-  const from = parseDateInput(fromValue)
-  const toDay = parseDateInput(toValue)
-  if (!from || !toDay) return 'Pick a start and an end date.'
-  let to = new Date(toDay.getFullYear(), toDay.getMonth(), toDay.getDate() + 1)
+  const from = dayStart(fromValue)
+  let to = dayStart(toValue, 1)
+  if (!from || !to) return 'Pick a start and an end date.'
   if (to > now) to = now
   if (from >= to) return 'The start must be before the end, and not in the future.'
   if (horizon && to <= horizon) return `Data is only kept from ${formatDateTime(horizon)}.`
