@@ -7,7 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Read this before you upgrade:
+
+- Without a config file, `anubis serve` ignored `ANUBIS_ENCRYPTION_KEY` and the
+  other documented variables and stored the data unencrypted. Such a server now
+  refuses to start on that data while the key is set.
+- A config file that was named but cannot be read now stops the start. Until now
+  an empty server started on the default port.
+- Monitors and journeys in the config file are on unless they say
+  `enabled: false`, as documented. Monitors without an `id` get a fixed one, so
+  their history starts anew. Copies of a journey left by earlier restarts have
+  to be deleted by hand.
+- The alert rules API refuses conditions that could never fire.
+
+### Security
+
+- `anubis upgrade` does not pass the environment of the service on to the
+  programs it starts as root.
+
 ### Fixed
+
+Monitors
+
+- Of the monitors in a config file without an `id`, a standalone server checked
+  only the last. Paused monitors were checked again after a restart.
+- Healthy services were reported down: gRPC checks with a service name, DNSSEC
+  checks, SOA checks, pings with one lost packet, hosts with one dead address,
+  pages over 1 MB, and valid EC certificates with `min_key_bits`.
+- Broken services were reported up: a dead host when another host answered a
+  privileged ping, a removed CNAME, and `expect_contains` on a WebSocket without
+  `send`.
+- In a cluster, a check that ran while the monitors were reloaded lost its
+  result.
+- A `Host` header, array paths such as `$.items[0].id`, JSON schemas with a title
+  and a banner wait longer than 5 seconds work. "Check now" on a target that
+  times out answers with the result.
+
+Alerts
+
+- An alert about a slow service or an expiring certificate was sent as a
+  recovery: PagerDuty and Opsgenie closed it, and chats said "Up".
+- Limits in the config file, such as `value: "500ms"` or 14 days, were read as 0.
+- The recovery also reaches the channels an outage was escalated to.
+- With several SMS recipients only one got the message, and one refused email
+  address stopped the mail for all.
+- A webhook that answers with a redirect no longer counts as delivered, Opsgenie
+  alerts are no longer sent again and again, and long or empty texts are no longer
+  refused by Discord, Telegram, PagerDuty and Opsgenie.
+- An outage that began during maintenance alerts after it. `anomaly` rules
+  compare with the monitor's history instead of alerting on every check.
+- The documented options `mention_on_critical`, `severity_map`, `priority_map`,
+  `subject_template` and `body_template` work. Every rule of the example
+  configuration was off.
+
+Dashboard
+
+- Pause and Resume on a monitor's page always failed.
+- When the server refuses a change, the form stays open and says why.
+- Pages kept saying "Live" but stopped updating on busy servers and after an
+  outage of about a minute. A monitor's page updates by itself.
+- Lists no longer say that there is nothing yet while they load or when they
+  could not be loaded, and paused monitors no longer count as healthy.
+- gRPC monitors have a TLS option and journey steps a "Follow redirects" option.
+- Status codes such as `200-299` are refused instead of being saved as 200.
+
+Operation
+
+- An accounts file that cannot be read stops the start. The next save used to
+  replace it, and with it every account.
+- `anubis upgrade` no longer puts back a healthy version when the port is set
+  only in the environment of the service.
+- A full disk does not keep a server with an intact log from starting, and one
+  failed log rotation does not end logging.
+- A password with a quote or a backslash works in the container's configuration.
+- Misspelled settings are reported at the start and by `anubis config validate`.
+- `<command> --help` shows help instead of running the command. `config set`,
+  `init`, `watch`, `logs`, `restore` and `admin reset-password` refuse what they
+  used to ignore.
+- The settings for LDAP and OIDC, the Docker command and the troubleshooting guide
+  in the documentation work as written.
+
+Assistants and API
 
 - Assistants connected over MCP got wrong answers: `list_incidents` was always
   empty, the status resource always said "operational", and `list_souls` ignored
