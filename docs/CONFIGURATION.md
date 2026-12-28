@@ -353,7 +353,7 @@ necropolis:
 
 A node with neither `raft.join` nor `raft.peers` forms a cluster of its own:
 it checks every monitor and sends every alert by itself. Once all three run,
-`anubis necropolis` shows `Peer Count: 2` on each of them.
+`anubis necropolis` lists all three on each of them.
 
 ---
 

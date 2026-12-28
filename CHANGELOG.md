@@ -48,6 +48,9 @@ Cluster and storage
 - The documented cluster examples gave every server a cluster of its own. They now
   join, and `discovery.seeds`, which was never used, is reported at the start.
 - `anubis summon` and `banish` show the server's reason for a refusal.
+- `anubis necropolis` lists the members with their IDs. Without a running server,
+  it, `summon` and `banish` now fail with the reason. They used to report a
+  success that changed nothing, or an invented standalone server.
 - Stopping a server no longer waits for a long cleanup to finish.
 
 Monitors

@@ -391,25 +391,6 @@ func TestBanishNode_NoArg(t *testing.T) {
 	t.Log("banishNode function exists")
 }
 
-func TestShowCluster(t *testing.T) {
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	showCluster()
-
-	w.Close()
-	os.Stdout = oldStdout
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	if !strings.Contains(output, "Necropolis") {
-		t.Errorf("Expected necropolis output, got: %s", output)
-	}
-}
-
 func TestSelfHealth(t *testing.T) {
 	selfHealth()
 	t.Log("selfHealth function executed without crashing")
@@ -879,52 +860,6 @@ func TestQuickWatch_WithTarget(t *testing.T) {
 	}
 }
 
-func TestSummonNode_WithArg(t *testing.T) {
-	oldArgs := os.Args
-	os.Args = []string{"anubis", "summon", "192.168.1.100:7946"}
-	defer func() { os.Args = oldArgs }()
-
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	summonNode()
-
-	w.Close()
-	os.Stdout = oldStdout
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	if !strings.Contains(output, "Summoning Jackal") {
-		t.Error("Expected summonNode to show 'Summoning Jackal' message")
-	}
-}
-
-func TestBanishNode_WithArg(t *testing.T) {
-	oldArgs := os.Args
-	os.Args = []string{"anubis", "banish", "jackal-2"}
-	defer func() { os.Args = oldArgs }()
-
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	banishNode()
-
-	w.Close()
-	os.Stdout = oldStdout
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	if !strings.Contains(output, "Banishing Jackal") {
-		t.Error("Expected banishNode to show 'Banishing Jackal' message")
-	}
-}
-
 func TestVerdictCommand_NoArgs(t *testing.T) {
 	oldArgs := os.Args
 	os.Args = []string{"anubis", "verdict"}
@@ -1099,27 +1034,6 @@ func TestSelfHealth_Details(t *testing.T) {
 	}
 }
 
-// Test showCluster details
-func TestShowCluster_Details(t *testing.T) {
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	showCluster()
-
-	w.Close()
-	os.Stdout = oldStdout
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	// Should show cluster info or error about no token
-	if !strings.Contains(output, "Cluster") && !strings.Contains(output, "No API token") {
-		t.Error("Expected showCluster to show cluster info or token error")
-	}
-}
-
 // Test showJudgments details
 func TestShowJudgments_Details(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -1250,33 +1164,6 @@ func TestSummonNode_NoArgs(t *testing.T) {
 	}
 }
 
-// Test summonNode with args
-func TestSummonNode_WithArgs(t *testing.T) {
-	oldArgs := os.Args
-	os.Args = []string{"anubis", "summon", "192.168.1.100:7000"}
-	defer func() { os.Args = oldArgs }()
-
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	summonNode()
-
-	w.Close()
-	os.Stdout = oldStdout
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	if !strings.Contains(output, "Summoning Jackal") {
-		t.Errorf("Expected summon output, got: %s", output)
-	}
-	if !strings.Contains(output, "192.168.1.100:7000") {
-		t.Errorf("Expected address in output, got: %s", output)
-	}
-}
-
 // Test banishNode without args
 func TestBanishNode_NoArgs(t *testing.T) {
 	oldArgs := os.Args
@@ -1286,33 +1173,6 @@ func TestBanishNode_NoArgs(t *testing.T) {
 	// Would call os.Exit(1), so we just verify args check
 	if len(os.Args) < 3 {
 		t.Log("banishNode correctly requires node-id argument")
-	}
-}
-
-// Test banishNode with args
-func TestBanishNode_WithArgs(t *testing.T) {
-	oldArgs := os.Args
-	os.Args = []string{"anubis", "banish", "node-123"}
-	defer func() { os.Args = oldArgs }()
-
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	banishNode()
-
-	w.Close()
-	os.Stdout = oldStdout
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	if !strings.Contains(output, "Banishing Jackal") {
-		t.Errorf("Expected banish output, got: %s", output)
-	}
-	if !strings.Contains(output, "node-123") {
-		t.Errorf("Expected node ID in output, got: %s", output)
 	}
 }
 
@@ -1726,30 +1586,6 @@ func TestMainCLI_JudgeCommand(t *testing.T) {
 
 	if !strings.Contains(output, "Judgment") && !strings.Contains(output, "souls") {
 		t.Errorf("Expected judge output, got: %s", output)
-	}
-}
-
-// Test main with 'necropolis' command
-func TestMainCLI_NecropolisCommand(t *testing.T) {
-	oldArgs := os.Args
-	os.Args = []string{"anubis", "necropolis"}
-	defer func() { os.Args = oldArgs }()
-
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	main()
-
-	w.Close()
-	os.Stdout = oldStdout
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	if !strings.Contains(output, "Necropolis") && !strings.Contains(output, "Cluster") {
-		t.Errorf("Expected necropolis output, got: %s", output)
 	}
 }
 
@@ -3830,47 +3666,6 @@ func TestMainCLI_ConfigCommand(t *testing.T) {
 	}
 }
 
-func TestMainCLI_SummonCommand(t *testing.T) {
-	if os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
-		t.Setenv("ANUBIS_DATA_DIR", t.TempDir())
-		store, _ := openLocalStorage()
-		store.Close()
-		os.Args = []string{"anubis", "summon", "10.0.0.2:7946"}
-		main()
-		return
-	}
-
-	cmd := exec.Command(os.Args[0], "-test.run=TestMainCLI_SummonCommand")
-	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
-	output, _ := cmd.CombinedOutput()
-
-	if !strings.Contains(string(output), "Summoning") {
-		t.Errorf("Expected summon output, got: %s", string(output))
-	}
-}
-
-func TestMainCLI_BanishCommand(t *testing.T) {
-	if os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
-		tmpDir := t.TempDir()
-		t.Setenv("ANUBIS_DATA_DIR", tmpDir)
-		store, _ := openLocalStorage()
-		ctx := context.Background()
-		store.SaveJackal(ctx, "jackal-01", "10.0.0.2:7946", "default")
-		store.Close()
-		os.Args = []string{"anubis", "banish", "jackal-01"}
-		main()
-		return
-	}
-
-	cmd := exec.Command(os.Args[0], "-test.run=TestMainCLI_BanishCommand")
-	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
-	output, _ := cmd.CombinedOutput()
-
-	if !strings.Contains(string(output), "Banishing") {
-		t.Errorf("Expected banish output, got: %s", string(output))
-	}
-}
-
 func TestMainCLI_BackupCommand(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
 		t.Setenv("ANUBIS_DATA_DIR", t.TempDir())
@@ -4211,29 +4006,6 @@ func TestMain_StatusDirect(t *testing.T) {
 
 	if !strings.Contains(output, "System Status") && !strings.Contains(output, "AnubisWatch System Status") {
 		t.Errorf("Expected status output, got: %s", output)
-	}
-}
-
-func TestMain_NecropolisDirect(t *testing.T) {
-	oldArgs := os.Args
-	os.Args = []string{"anubis", "necropolis"}
-	defer func() { os.Args = oldArgs }()
-
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
-	main()
-
-	w.Close()
-	os.Stdout = oldStdout
-
-	var buf bytes.Buffer
-	io.Copy(&buf, r)
-	output := buf.String()
-
-	if !strings.Contains(output, "Necropolis") {
-		t.Errorf("Expected necropolis output, got: %s", output)
 	}
 }
 
