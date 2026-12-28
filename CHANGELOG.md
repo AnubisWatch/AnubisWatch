@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.26] - 2026-12-28
+## [0.5.27] - 2026-12-28
 
 Read this before you upgrade:
 
@@ -69,6 +69,8 @@ Dashboard
   period for what they did not know. The checks table no longer disappears at each
   refresh, and its cards follow the chosen period.
 - Long addresses, invitation links and API keys fit on a phone.
+
+## [0.5.26] - 2026-12-28
 
 Read this before you upgrade:
 
