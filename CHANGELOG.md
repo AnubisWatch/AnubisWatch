@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.25] - 2026-12-28
+
 ### Fixed
 
 - `anubis upgrade` works when root's umask is strict, such as 077. The service
