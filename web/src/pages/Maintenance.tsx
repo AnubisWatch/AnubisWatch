@@ -536,25 +536,25 @@ export function Maintenance() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="maintenance-start" className="block text-sm font-medium text-gray-300 mb-2">Start Time</label>
                   <input
                     id="maintenance-start"
-                  type="datetime-local"
+                    type="datetime-local"
                     value={formStartTime}
                     onChange={(e) => setFormStartTime(e.target.value)}
-                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
+                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-3 py-3 text-sm text-white focus:outline-none focus:border-amber-500/50"
                   />
                 </div>
                 <div>
                   <label htmlFor="maintenance-end" className="block text-sm font-medium text-gray-300 mb-2">End Time</label>
                   <input
                     id="maintenance-end"
-                  type="datetime-local"
+                    type="datetime-local"
                     value={formEndTime}
                     onChange={(e) => setFormEndTime(e.target.value)}
-                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
+                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-3 py-3 text-sm text-white focus:outline-none focus:border-amber-500/50"
                   />
                 </div>
               </div>

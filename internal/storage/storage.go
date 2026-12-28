@@ -1346,6 +1346,7 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 	}
 
 	rawDays := make(map[string]bool)
+	var rawStart, rawEnd time.Time // the days from the oldest raw one to the newest
 	for i := 0; i < days; i++ {
 		d := now.AddDate(0, 0, -i)
 		dayStart := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
@@ -1354,6 +1355,10 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 
 		if liveSince.IsZero() || dayStart.Before(liveSince) {
 			rawDays[date] = true // not (fully) covered by live day summaries
+			if rawEnd.IsZero() {
+				rawEnd = dayStart.Add(24 * time.Hour)
+			}
+			rawStart = dayStart
 			continue
 		}
 		key := fmt.Sprintf("%s/ts/%s/%s/%d", workspaceID, soulID, Resolution1Day, dayStart.Unix())
@@ -1377,16 +1382,11 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 	}
 
 	if len(rawDays) > 0 {
-		keyPrefix := fmt.Sprintf("%s/judgments/%s/", workspaceID, soulID)
-		results, err := db.PrefixScan(keyPrefix)
+		judgments, err := db.QueryJudgments(context.Background(), workspaceID, soulID, rawStart, rawEnd, 0)
 		if err != nil {
 			return nil, err
 		}
-		for _, data := range results {
-			var judgment core.Judgment
-			if err := json.Unmarshal(data, &judgment); err != nil {
-				continue
-			}
+		for _, judgment := range judgments {
 			day := judgment.Timestamp.UTC().Format("2006-01-02")
 			if rawDays[day] && !sla.Overlaps(maintenance, judgment.Timestamp, judgment.Timestamp.Add(1)) {
 				stats := dayStats[day]

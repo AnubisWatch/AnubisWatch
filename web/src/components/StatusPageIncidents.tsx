@@ -394,7 +394,7 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
                     <input id="announcement-title" className={inputClass} maxLength={200} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
                     <label className="block text-xs text-gray-400" htmlFor="announcement-message">Message</label>
                     <textarea id="announcement-message" className={inputClass} rows={2} maxLength={5000} value={draft.message} onChange={(e) => setDraft({ ...draft, message: e.target.value })} />
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs text-gray-400" htmlFor="announcement-starts">Starts</label>
                         <input id="announcement-starts" type="datetime-local" className={inputClass} value={draft.starts} onChange={(e) => setDraft({ ...draft, starts: e.target.value })} />

@@ -2194,6 +2194,22 @@ func (db *CobaltDB) GetSoulJudgments(soulID string, limit int) ([]core.Judgment,
 		workspaceID = defaultWorkspace(soul.WorkspaceID)
 	}
 
+	if limit > 0 {
+		// Decoding months of checks to show the last one made every view of a
+		// status page slow.
+		recent, err := db.ListJudgments(core.ContextWithWorkspaceID(context.Background(), workspaceID), soulID, time.Time{}, time.Now().Add(24*time.Hour), limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(recent) == limit {
+			judgments := make([]core.Judgment, limit)
+			for i, j := range recent {
+				judgments[i] = *j
+			}
+			return judgments, nil
+		}
+	}
+
 	keyPrefix := fmt.Sprintf("%s/judgments/%s/", workspaceID, soulID)
 	results, err := db.PrefixScan(keyPrefix)
 	if err != nil {
