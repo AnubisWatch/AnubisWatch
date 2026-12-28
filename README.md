@@ -182,7 +182,7 @@ docker compose --profile monitoring up -d
 ### Docker Image
 
 Images are published only to GitHub Container Registry, tagged with the
-release (`v0.5.27`, `0.5.27`, `0.5`, `0`) and `latest`:
+release (`v0.5.28`, `0.5.28`, `0.5`, `0`) and `latest`:
 
 ```bash
 docker pull ghcr.io/anubiswatch/anubiswatch:latest
@@ -400,7 +400,7 @@ necropolis:
   single_node: true
   node_name: "my-node"
   discovery:
-    mode: "manual"  # No peer discovery needed
+    mode: "manual"
 ```
 
 See [configs/anubis.example.yaml](configs/anubis.example.yaml) and [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the full schema.

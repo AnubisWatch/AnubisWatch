@@ -1913,8 +1913,10 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description active (open and acknowledged), open, acknowledged or resolved; omitted or all lists every incident. */
+                    /** @description active (open and acknowledged), open, acknowledged or resolved; omitted or all lists every incident. Resolved incidents are kept for 366 days. */
                     status?: string;
+                    /** @description Return at most this many resolved incidents, the newest ones. Incidents that are not resolved are always returned. */
+                    resolved_limit?: number;
                 };
                 header?: never;
                 path?: never;
@@ -1922,7 +1924,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description List of incidents */
+                /** @description List of incidents, the newest first */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -6317,7 +6319,7 @@ export interface components {
             availability_percent: number | null;
             /** @description Estimated per bucket as bucket length x failed / checks. */
             downtime_seconds: number;
-            /** @description Alert incidents that started in the period. */
+            /** @description Alert incidents that started in the period. Incidents resolved more than 366 days ago are deleted and not counted. */
             incidents: number;
             /** @description Mean time to resolve over those incidents that are resolved. */
             mttr_seconds: number | null;

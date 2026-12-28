@@ -80,10 +80,10 @@ corresponding encryption key together; neither is useful without the other.
 | 8080 | HTTP | Web UI and API |
 | 7946 | TCP | Raft cluster communication (development cluster profile only) |
 
-### Service Discovery
+### How Nodes Find Each Other
 
 - Docker Compose cluster profile: service names resolve to container IPs.
-- Supported Kubernetes deployment: no peer discovery is required.
+- Supported Kubernetes deployment: the nodes are listed in the configuration.
 
 ## Monitoring
 

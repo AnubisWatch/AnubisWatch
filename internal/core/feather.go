@@ -2,6 +2,7 @@ package core
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -194,18 +195,25 @@ type NecropolisConfig struct {
 	Capabilities  CapabilitiesConfig `json:"capabilities" yaml:"capabilities"`
 }
 
-// DiscoveryConfig defines node discovery settings
+// DiscoveryConfig is what is left of automatic node discovery, which never
+// formed a cluster and was removed. Nodes join through raft.join. Existing
+// config files still name it.
 type DiscoveryConfig struct {
-	Mode  string   `json:"mode" yaml:"mode"` // mdns, gossip, manual
-	Seeds []string `json:"seeds" yaml:"seeds"`
+	// Mode "manual" lets a cluster run without a cluster secret; any other
+	// value has no meaning.
+	Mode  string   `json:"mode" yaml:"mode"`
+	Seeds []string `json:"seeds" yaml:"seeds"` // not used
 }
 
-// gossips reports whether this node runs the UDP gossip/mDNS discovery layer.
-// Mirrors the condition cluster.Manager uses to construct raft.Discovery:
-// mode "manual" (or unset) means peers are configured statically instead.
-func (n NecropolisConfig) gossips() bool {
-	mode := strings.TrimSpace(n.Discovery.Mode)
-	return mode != "" && mode != "manual"
+// CheckSecret refuses a cluster without a cluster secret, whose traffic
+// anyone who reaches the Raft port could forge, unless discovery.mode is
+// "manual". That exception is how such clusters have always been configured.
+func (n NecropolisConfig) CheckSecret() error {
+	clustered := n.Enabled || n.Raft.Bootstrap || len(n.Raft.Peers) > 0 || len(n.Raft.Join) > 0
+	if !clustered || n.SingleNode || strings.TrimSpace(n.ClusterSecret) != "" || strings.TrimSpace(n.Discovery.Mode) == "manual" {
+		return nil
+	}
+	return errors.New("config error: necropolis.cluster_secret must be set for a cluster (set ANUBIS_CLUSTER_SECRET to the same value on every node; necropolis.discovery.mode=\"manual\" allows a cluster without one, on a trusted network only)")
 }
 
 // RaftConfig defines Raft consensus settings
@@ -402,6 +410,9 @@ type LDAPAuth struct {
 	BindPassword string `json:"bind_password" yaml:"bind_password"`
 	BaseDN       string `json:"base_dn" yaml:"base_dn"`
 	UserFilter   string `json:"user_filter" yaml:"user_filter"`
+	// RequiredGroup is the DN of the group whose members may sign in. Empty
+	// admits every directory user.
+	RequiredGroup string `json:"required_group,omitempty" yaml:"required_group,omitempty"`
 }
 
 // Validate validates the Raft configuration

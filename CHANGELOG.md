@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.28] - 2026-12-28
+
+Read this before you upgrade:
+
+- Automatic node discovery is gone. It never formed a cluster; servers join with
+  `raft.join`. A config file that names it still works and logs a warning.
+- Incidents are deleted 366 days after they were resolved.
+
+### Added
+
+- `auth.ldap.required_group` limits LDAP sign-in to the members of one group.
+
+### Fixed
+
+- Resolved incidents disappeared from the incident list and from the SLA reports'
+  incident figures with every restart or upgrade. They are back, those from before
+  this version too.
+- `anubis_active_incidents` counted resolved incidents.
+- The incident list changed its order with every refresh. The newest is now first,
+  and the page shows the last 200 resolved ones.
+- The API and the dashboard refused ordinary text with "Invalid characters in
+  request": an `Accept: */*` header, a comment in the CSS of a status page, `@@` in
+  a password or `select * from` in a request body.
+- `anubis necropolis` lists the members with their IDs. Without a running server,
+  it, `summon` and `banish` now fail with the reason. They used to report a
+  success that changed nothing, or an invented standalone server.
+
 ## [0.5.27] - 2026-12-28
 
 Read this before you upgrade:

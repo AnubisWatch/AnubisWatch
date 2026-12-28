@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -184,6 +185,21 @@ type AlertStorage interface {
 	ListActiveIncidents() ([]*core.Incident, error)
 }
 
+// IncidentHistoryStorage is implemented by storage that can list resolved
+// incidents too. Without it a restarted server knows only the open ones, and
+// the incident list and SLA reports lose the rest.
+type IncidentHistoryStorage interface {
+	ListIncidents() ([]*core.Incident, error)
+}
+
+// storedIncidents returns the incidents to hold in memory.
+func (m *Manager) storedIncidents() ([]*core.Incident, error) {
+	if history, ok := m.storage.(IncidentHistoryStorage); ok {
+		return history.ListIncidents()
+	}
+	return m.storage.ListActiveIncidents()
+}
+
 type maintenanceWindowStorage interface {
 	ListMaintenanceWindows() ([]*core.MaintenanceWindow, error)
 }
@@ -252,9 +268,9 @@ func (m *Manager) Start() error {
 			}
 		}
 
-		incidents, err := m.storage.ListActiveIncidents()
+		incidents, err := m.storedIncidents()
 		if err != nil {
-			m.logger.Warn("Failed to load active incidents", "error", err)
+			m.logger.Warn("Failed to load incidents", "error", err)
 		} else {
 			for _, incident := range incidents {
 				m.incidents[incident.ID] = incident
@@ -850,7 +866,7 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 			if !repeat {
 				inc.Events = appendIncidentEvent(inc.Events, *event)
 			}
-			incToSave := inc
+			incToSave := listedIncident(inc)
 			m.mu.Unlock()
 			if m.storage != nil {
 				err := m.storage.SaveIncident(incToSave)
@@ -878,10 +894,11 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 	}
 	m.incidents[incident.ID] = incident
 	notify := m.incidentNotifier(incident)
+	incToSave := listedIncident(incident)
 	m.mu.Unlock()
 
 	if m.storage != nil {
-		err := m.storage.SaveIncident(incident)
+		err := m.storage.SaveIncident(incToSave)
 		m.markIncidentSaved(incident.ID, err)
 		if err != nil {
 			m.logger.Error("Failed to create incident",
@@ -921,7 +938,7 @@ func (m *Manager) autoResolveOpenIncident(rule *core.AlertRule, soul *core.Soul)
 	target.ResolvedAt = &now
 	target.ResolvedBy = "auto-resolved"
 	m.stats.resolvedAlerts++
-	incToSave := target
+	incToSave := listedIncident(target)
 	notify := m.incidentNotifier(target)
 	m.mu.Unlock()
 
@@ -1948,6 +1965,13 @@ func (m *Manager) GetStats() core.AlertManagerStats {
 		retryCapacity = transitionRetryLimit
 	}
 
+	active := 0
+	for _, incident := range m.incidents {
+		if incident.Status != core.IncidentResolved {
+			active++
+		}
+	}
+
 	return core.AlertManagerStats{
 		TotalAlerts:               m.stats.totalAlerts,
 		SentAlerts:                m.stats.sentAlerts,
@@ -1964,7 +1988,7 @@ func (m *Manager) GetStats() core.AlertManagerStats {
 		TransitionRetriesPending:  len(m.failedTransitions),
 		TransitionRetriesCapacity: retryCapacity,
 		TransitionRetriesDropped:  m.transitionRetryDropped.Load(),
-		ActiveIncidents:           len(m.incidents),
+		ActiveIncidents:           active,
 		LastAlertTime:             m.stats.lastAlertTime,
 		VerdictsBySeverity:        m.copyVerdictsBySeverity(),
 	}
@@ -2066,6 +2090,13 @@ func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core
 	return nil
 }
 
+// listedIncident returns a copy that stays as it is while the manager goes on
+// changing the incident. Its lists are replaced, never written in place.
+func listedIncident(incident *core.Incident) *core.Incident {
+	listed := *incident
+	return &listed
+}
+
 // ListActiveIncidents returns incidents that are still open or acknowledged
 // (i.e. not yet resolved). Used by alerting/dashboarding callers that
 // specifically want the "current incident inbox" view.
@@ -2076,7 +2107,7 @@ func (m *Manager) ListActiveIncidents() []*core.Incident {
 	incidents := make([]*core.Incident, 0)
 	for _, incident := range m.incidents {
 		if incident.Status != core.IncidentResolved {
-			incidents = append(incidents, incident)
+			incidents = append(incidents, listedIncident(incident))
 		}
 	}
 	return incidents
@@ -2092,7 +2123,7 @@ func (m *Manager) ListIncidents() []*core.Incident {
 
 	incidents := make([]*core.Incident, 0, len(m.incidents))
 	for _, incident := range m.incidents {
-		incidents = append(incidents, incident)
+		incidents = append(incidents, listedIncident(incident))
 	}
 	return incidents
 }
@@ -2192,8 +2223,17 @@ func (m *Manager) escalationChecker() {
 		case <-ticker.C:
 			m.closeDeletedMonitors()
 			m.checkEscalations()
+			m.forgetExpiredIncidents(time.Now())
 		}
 	}
+}
+
+// forgetExpiredIncidents drops from memory the incidents retention deletes
+// from storage.
+func (m *Manager) forgetExpiredIncidents(now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.incidents, func(_ string, incident *core.Incident) bool { return incident.Expired(now) })
 }
 
 // checkEscalations checks all active incidents for escalation

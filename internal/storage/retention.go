@@ -103,6 +103,10 @@ func (rm *RetentionManager) runCleanup() {
 		}
 	}
 
+	if err := rm.purgeIncidents(time.Now()); err != nil {
+		rm.logger.Error("failed to purge old incidents", "err", err)
+	}
+
 	// Clean 1-minute summaries
 	if rm.config.Minute.Duration > 0 {
 		cutoff := time.Now().Add(-rm.config.Minute.Duration)
@@ -255,6 +259,38 @@ func (rm *RetentionManager) purgeJourneyRuns(cutoff time.Time) error {
 		ms, err := strconv.ParseInt(parts[3], 10, 64)
 		return err == nil && time.UnixMilli(ms).Before(cutoff)
 	})
+}
+
+// purgeIncidents removes incidents resolved longer ago than
+// core.IncidentRetention.
+func (rm *RetentionManager) purgeIncidents(now time.Time) error {
+	incidents, err := rm.db.ListIncidents()
+	if err != nil {
+		return err
+	}
+	expired := make(map[string]bool)
+	for _, incident := range incidents {
+		if incident.Expired(now) {
+			expired[incident.WorkspaceID+"/"+incident.ID] = true
+		}
+	}
+	if len(expired) == 0 {
+		return nil
+	}
+	if err := rm.purgeKeys("alerts/incidents", func(parts []string) bool {
+		// {workspace}/alerts/incidents/{id}
+		return len(parts) == 4 && expired[parts[0]+"/"+parts[3]]
+	}); err != nil {
+		return err
+	}
+	rm.db.mu.Lock()
+	defer rm.db.mu.Unlock()
+	for id := range rm.db.incidentIndex {
+		if expired[rm.db.incidentIndex[id]+"/"+id] {
+			delete(rm.db.incidentIndex, id)
+		}
+	}
+	return nil
 }
 
 // purgeSummaries removes aggregated summaries older than cutoff

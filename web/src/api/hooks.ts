@@ -307,11 +307,16 @@ export function useStats() {
 }
 
 // Incidents API hooks
-export function useIncidents() {
+// Every incident that is not resolved, and the newest of those that are: a
+// year of them is kept.
+export const RESOLVED_INCIDENTS_SHOWN = 200
+export const INCIDENT_LIST = `/incidents?resolved_limit=${RESOLVED_INCIDENTS_SHOWN}`
+
+export function useIncidents(path = INCIDENT_LIST) {
   // useApi owns the request sequence, so a stale response can no longer
   // overwrite a newer one; it also surfaces a null body as [] for us.
   const { data, loading, error, refetch: fetchIncidents } = useApi<Incident[]>(
-    () => api.get<Incident[] | null>('/incidents').then((r) => r ?? [])
+    () => api.get<Incident[] | null>(path).then((r) => r ?? [])
   )
 
   // Keep incident list live: refresh when alerts fire or incidents change

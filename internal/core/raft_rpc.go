@@ -374,22 +374,6 @@ type HeartbeatResponse struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
-// DiscoveryRequest is sent during service discovery
-type DiscoveryRequest struct {
-	NodeID       string           `json:"node_id"`
-	Region       string           `json:"region"`
-	Address      string           `json:"address"`
-	Capabilities NodeCapabilities `json:"capabilities"`
-	Version      string           `json:"version"`
-}
-
-// DiscoveryResponse is the response to a DiscoveryRequest
-type DiscoveryResponse struct {
-	KnownPeers []RaftPeer `json:"known_peers"`
-	LeaderID   string     `json:"leader_id,omitempty"`
-	ClusterID  string     `json:"cluster_id"`
-}
-
 // DistributionUpdateRequest updates soul distribution
 type DistributionUpdateRequest struct {
 	Plan     DistributionPlan `json:"plan"`

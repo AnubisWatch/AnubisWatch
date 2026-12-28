@@ -131,7 +131,7 @@ describe("Incidents", () => {
 			expect(mockPost).toHaveBeenCalledWith("/incidents/inc-1/resolve");
 		});
 
-		expect(mockGet.mock.calls.filter(([path]) => path === "/incidents")).toHaveLength(3);
+		expect(mockGet.mock.calls.filter(([path]) => path === "/incidents?resolved_limit=200")).toHaveLength(3);
 	});
 
 	it("handles null payloads and non-Error failures", async () => {
@@ -186,5 +186,13 @@ describe("Incidents", () => {
 		expect(await screen.findByText(/Any service down/)).toBeInTheDocument();
 		expect(screen.getByText("Lasted:").parentElement).toHaveTextContent("30 min");
 		expect(screen.getByRole("link", { name: "soul-3" })).toHaveAttribute("href", "/souls/soul-3");
+	});
+
+	it("says that older resolved incidents are not shown", async () => {
+		mockGet.mockImplementation((path: string) =>
+			Promise.resolve(path === "/incidents?resolved_limit=200" ? Array.from({ length: 200 }, (_, i) => ({ ...incidents[2], id: `old-${i}` })) : { data: [] }),
+		);
+		render(<MemoryRouter><Incidents /></MemoryRouter>);
+		expect(await screen.findByText("200+")).toBeInTheDocument();
 	});
 });

@@ -98,9 +98,6 @@ type Manager struct {
 	// Distribution
 	distributor *Distributor
 
-	// Discovery
-	discovery *raft.Discovery
-
 	// Heartbeats keep the distributor's liveness view current (see startHeartbeats)
 	heartbeatStop chan struct{}
 	heartbeatWg   sync.WaitGroup
@@ -156,7 +153,7 @@ var (
 func NewManager(cfg core.NecropolisConfig, db *storage.CobaltDB, logger *slog.Logger) (*Manager, error) {
 	raftCfg := cfg.Raft
 	// K9: propagate the cluster HMAC secret from NecropolisConfig to
-	// the Raft config so the discovery layer can use it. The
+	// the Raft config, whose transport signs with it. The
 	// NecropolisConfig is the canonical source (env override, YAML
 	// key, CLI flag all flow into it); the RaftConfig mirror exists
 	// so the raft package doesn't have to depend on NecropolisConfig.
@@ -331,14 +328,8 @@ func (m *Manager) Start(ctx context.Context) error {
 	defer m.lifecycleMu.Unlock()
 
 	var cleanupNode *raft.Node
-	var cleanupDiscovery *raft.Discovery
-	// Rollback runs after m.mu is released so discovery callbacks can finish.
+	// Rollback runs after m.mu is released.
 	defer func() {
-		if cleanupDiscovery != nil {
-			if err := cleanupDiscovery.Stop(); err != nil {
-				m.logger.Warn("failed to roll back discovery", "err", err)
-			}
-		}
 		if cleanupNode != nil {
 			if err := cleanupNode.Stop(); err != nil {
 				m.logger.Warn("failed to roll back Raft node", "err", err)
@@ -401,48 +392,6 @@ func (m *Manager) Start(ctx context.Context) error {
 
 	m.logger.Info("Raft node started")
 
-	// Initialize and start discovery service
-	if cfg := m.necroConfig.Discovery; cfg.Mode != "" && cfg.Mode != "manual" {
-		disc, err := raft.NewDiscovery(m.config, m.logger)
-		if err != nil {
-			return fmt.Errorf("failed to create discovery service: %w", err)
-		} else {
-			cleanupDiscovery = disc
-			// Wire peer discovery callbacks to Raft node
-			// Use atomic stopped flag to avoid race with Stop()
-			disc.RegisterPeerCallback(
-				func(peer core.RaftPeer) {
-					m.mu.RLock()
-					defer m.mu.RUnlock()
-					// Check both node and stopped flag under read lock
-					if !m.stopped && m.node != nil {
-						m.logger.Info("peer discovered", "id", peer.ID, "addr", peer.Address)
-						if err := m.node.AddPeer(peer); err != nil {
-							m.logger.Warn("failed to add discovered peer", "id", peer.ID, "err", err)
-						}
-					}
-				},
-				func(nodeID string) {
-					m.mu.RLock()
-					defer m.mu.RUnlock()
-					// Check both node and stopped flag under read lock
-					if !m.stopped && m.node != nil {
-						m.logger.Info("peer lost", "id", nodeID)
-						if err := m.node.RemovePeer(nodeID); err != nil {
-							m.logger.Warn("failed to remove lost peer", "id", nodeID, "err", err)
-						}
-					}
-				},
-			)
-
-			if err := disc.Start(); err != nil {
-				return fmt.Errorf("failed to start discovery service: %w", err)
-			}
-			m.discovery = disc
-			m.logger.Info("auto-discovery started", "mode", cfg.Mode)
-		}
-	}
-
 	// Initialize distributor. Its rebalance loop is not started: soul ownership
 	// is recomputed deterministically by Rebuild on every node (see
 	// PlanSouls), and a loop moving souls in one node's table would make that
@@ -463,7 +412,6 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.node = node
 	m.stopped = false
 	cleanupNode = nil
-	cleanupDiscovery = nil
 
 	// Keep the distributor's view of liveness current. The distributor only records
 	// a heartbeat when a node is registered or its load is updated, and nothing in
@@ -859,7 +807,6 @@ func (m *Manager) Stop(ctx context.Context) error {
 	m.stopped = true
 	node := m.node
 	distributor := m.distributor
-	discovery := m.discovery
 	m.mu.Unlock()
 
 	// Stop the Raft node outside m.mu: node.Stop waits for applyLoop, whose
@@ -878,13 +825,6 @@ func (m *Manager) Stop(ctx context.Context) error {
 	if distributor != nil {
 		m.logger.Info("stopping distributor")
 		distributor.Stop()
-	}
-
-	if discovery != nil {
-		m.logger.Info("stopping discovery")
-		if err := discovery.Stop(); err != nil {
-			m.logger.Warn("failed to stop discovery", "err", err)
-		}
 	}
 
 	return nil
@@ -1190,17 +1130,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// GetDiscoveredPeers returns peers discovered via mDNS/gossip
-func (m *Manager) GetDiscoveredPeers() []raft.DiscoveredPeer {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if m.discovery == nil {
-		return nil
-	}
-	return m.discovery.GetPeers()
 }
 
 // ClusterStatus contains cluster status information

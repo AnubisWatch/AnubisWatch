@@ -35,9 +35,8 @@ func TestDefaultConfigFromEnvHasTheDefaultsOfAnEmptyFile(t *testing.T) {
 	if got, want := noFile.Necropolis.Raft, fromFile.Necropolis.Raft; !reflect.DeepEqual(got, want) {
 		t.Errorf("raft settings without a file = %+v\nwant %+v", got, want)
 	}
-	// Discovery stays off: it was never on without a file, and it refuses to
-	// start without a cluster secret.
+	// A cluster without a file may run without a cluster secret.
 	if got := noFile.Necropolis.Discovery.Mode; got != "manual" {
-		t.Errorf("discovery without a file = %q, want manual", got)
+		t.Errorf("discovery mode without a file = %q, want manual", got)
 	}
 }

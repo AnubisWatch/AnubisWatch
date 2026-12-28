@@ -21,7 +21,7 @@ interface HeaderProps {
 export function Header({ onMenuClick }: HeaderProps = {}) {
   const [scrolled, setScrolled] = useState(false)
   const [query, setQuery] = useState('')
-  const { incidents, loading, error } = useIncidents()
+  const { incidents, loading, error } = useIncidents('/incidents?status=active')
   const openIncidents = (incidents ?? []).filter((incident) => incident.status !== 'resolved').length
   const { theme, setTheme } = useThemeStore()
   const { user } = useAuth()

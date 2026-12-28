@@ -300,16 +300,20 @@ necropolis:
 
 **Symptom:** Two nodes both think they're leader
 
-**Solution:**
+A node in the minority cannot be elected or change anything, so two lasting
+leaders mean two separate clusters: a node was started without `raft.join` or
+`raft.peers` and formed its own. `anubis necropolis` lists the members each one
+knows.
+
+**Solution:** choose the cluster to keep. On the node that formed its own,
+whose data is given up:
+
 ```bash
-# Identify healthy nodes
-./anubis necropolis
-
-# On minority partition nodes, stop and rejoin
-./anubis banish <old-leader-id>
-
-# Restart cluster with majority quorum
-./anubis serve
+sudo systemctl stop anubis
+sudo mv /var/lib/anubis /var/lib/anubis.separate   # storage.path
+sudo install -d -o anubis -g anubis -m 700 /var/lib/anubis
+# set necropolis.raft.join to a member of the other cluster, bootstrap: false
+sudo systemctl start anubis
 ```
 
 ---

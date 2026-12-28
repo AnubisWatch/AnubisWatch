@@ -127,6 +127,10 @@ func ber(tag byte, parts ...[]byte) []byte {
 	return append([]byte{tag, 0x82, byte(len(value) >> 8), byte(len(value))}, value...)
 }
 
+// fakeLDAPGroups are the fake directory's groups with their one member. A
+// test sets them before its first sign-in.
+var fakeLDAPGroups map[string]string
+
 func serveFakeLDAP(conn net.Conn, passwords map[string]string, displayName string) {
 	defer conn.Close()
 	var buf []byte
@@ -159,6 +163,25 @@ func serveFakeLDAP(conn net.Conn, passwords map[string]string, displayName strin
 			}
 			answer = result(0x61, code)
 		case 0x63: // search
+			_, base, filter := berElement(req)
+			if member, isGroup := fakeLDAPGroups[string(base)]; isGroup {
+				for range 5 { // scope, aliases, size and time limit, types only
+					_, _, filter = berElement(filter)
+				}
+				_, filter, _ = berElement(filter) // or: member=, uniqueMember=
+				_, equal, _ := berElement(filter)
+				_, _, equal = berElement(equal)
+				_, wanted, _ := berElement(equal)
+				if strings.EqualFold(member, string(wanted)) {
+					answer = ber(0x30, ber(0x02, id), ber(0x64, ber(0x04, base), ber(0x30)))
+				}
+				answer = append(answer, result(0x65, 0)...)
+				break
+			}
+			if strings.Contains(string(base), "OU=Groups") {
+				answer = result(0x65, 32) // noSuchObject
+				break
+			}
 			attr := ber(0x30, ber(0x04, []byte("displayName")), ber(0x31, ber(0x04, []byte(displayName))))
 			entry := ber(0x64, ber(0x04, []byte("cn=ana,dc=example,dc=com")), ber(0x30, attr))
 			answer = append(ber(0x30, ber(0x02, id), entry), result(0x65, 0)...)

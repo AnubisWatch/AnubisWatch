@@ -376,9 +376,6 @@ func (c *Config) setDefaults() {
 	if c.Necropolis.BindAddr == "" {
 		c.Necropolis.BindAddr = "0.0.0.0:7946"
 	}
-	if c.Necropolis.Discovery.Mode == "" {
-		c.Necropolis.Discovery.Mode = "mdns"
-	}
 	if c.Necropolis.Raft.ElectionTimeout.Duration == 0 {
 		c.Necropolis.Raft.ElectionTimeout.Duration = 1000 * 1e6 // 1000ms
 	}
@@ -580,15 +577,12 @@ func (c *Config) validate() error {
 		return fmt.Errorf("config error: server.grpc_port must be 0, server.tls.enabled must be true, or server.host must be a loopback IP in %q; bearer-token gRPC must not use plaintext transport", environment)
 	}
 
-	// K9: gossip messages are authenticated by a shared-secret HMAC. With no
-	// secret the receiver accepts unsigned messages, so anyone who can reach
-	// the gossip port can inject peers. Fail fast here with an actionable
-	// message; raft.NewDiscovery enforces the same rule at startup for
-	// clustering enabled via CLI flags (which are applied after validation).
-	// Discovery mode "manual" never gossips, so it is exempt.
-	if c.Necropolis.Enabled && !c.Necropolis.SingleNode && c.Necropolis.gossips() &&
-		strings.TrimSpace(c.Necropolis.ClusterSecret) == "" {
-		return fmt.Errorf("config error: necropolis.cluster_secret must be set when necropolis.enabled is true and peer discovery is active (set ANUBIS_CLUSTER_SECRET, or use necropolis.discovery.mode=\"manual\" to disable gossip)")
+	// K9. Flags can still turn a node into a cluster member, so the server
+	// checks again once it has applied them.
+	if c.Necropolis.Enabled {
+		if err := c.Necropolis.CheckSecret(); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -630,8 +624,7 @@ func SaveConfig(path string, config *Config) error {
 func DefaultConfigFromEnv() (*Config, error) {
 	c := GenerateDefaultConfig()
 	c.applyEnvOverrides()
-	// Without a file, nodes are found through --join: peer discovery was never
-	// on here, and it needs a cluster secret and another open port.
+	// Without a file a cluster has always been allowed to run without a secret.
 	c.Necropolis.Discovery.Mode = "manual"
 	c.setDefaults()
 	if err := c.Server.validate(); err != nil {

@@ -1057,12 +1057,21 @@ paths:
         in: query
         description: >-
           active (open and acknowledged), open, acknowledged or resolved;
-          omitted or all lists every incident.
+          omitted or all lists every incident. Resolved incidents are kept
+          for 366 days.
         schema:
           type: string
+      - name: resolved_limit
+        in: query
+        description: >-
+          Return at most this many resolved incidents, the newest ones.
+          Incidents that are not resolved are always returned.
+        schema:
+          type: integer
+          minimum: 0
       responses:
         '200':
-          description: List of incidents
+          description: List of incidents, the newest first
           content:
             application/json:
               schema:
@@ -3992,7 +4001,9 @@ components:
           description: Estimated per bucket as bucket length x failed / checks.
         incidents:
           type: integer
-          description: Alert incidents that started in the period.
+          description: >-
+            Alert incidents that started in the period. Incidents resolved more
+            than 366 days ago are deleted and not counted.
         mttr_seconds:
           type: number
           nullable: true

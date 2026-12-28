@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -29,6 +30,14 @@ type LDAPAuthenticator struct {
 // Returns an error if the embedded local authenticator fails to initialize
 // (e.g. weak admin password — see K6).
 func NewLDAPAuthenticator(cfg core.LDAPAuth, localPath, adminEmail, adminPassword string) (*LDAPAuthenticator, error) {
+	// Refused here: with a group that cannot exist nobody could sign in, and
+	// each of them would only read "invalid credentials".
+	cfg.RequiredGroup = strings.TrimSpace(cfg.RequiredGroup)
+	if cfg.RequiredGroup != "" {
+		if dn, err := ldap.ParseDN(cfg.RequiredGroup); err != nil || len(dn.RDNs) < 2 {
+			return nil, fmt.Errorf("auth.ldap.required_group must be the group's full DN, such as CN=monitoring,OU=Groups,DC=example,DC=com")
+		}
+	}
 	localAuth, err := NewLocalAuthenticator(localPath, adminEmail, adminPassword)
 	if err != nil {
 		return nil, fmt.Errorf("local authenticator init: %w", err)
@@ -182,12 +191,18 @@ func (l *LDAPAuthenticator) ldapLogin(email, password string) (*api.User, error)
 	// Search for user attributes if a service account is configured. A bind DN
 	// with {{mail}} is the pattern of the users' own DN instead (buildUserDN).
 	var name string
-	if l.cfg.BindDN != "" && !strings.Contains(l.cfg.BindDN, "{{mail}}") {
+	serviceAccount := l.cfg.BindDN != "" && !strings.Contains(l.cfg.BindDN, "{{mail}}")
+	if serviceAccount {
 		// Re-bind with service account to search
 		if err := conn.Bind(l.cfg.BindDN, l.cfg.BindPassword); err != nil {
 			return nil, fmt.Errorf("LDAP service bind failed: %w", err)
 		}
-
+	}
+	// Read with the service account, or with the user's own rights without one.
+	if err := l.checkRequiredGroup(conn, bindDN); err != nil {
+		return nil, err
+	}
+	if serviceAccount {
 		// Search for user to get display name
 		filter := l.cfg.UserFilter
 		if filter == "" {
@@ -240,6 +255,31 @@ func (l *LDAPAuthenticator) ldapLogin(email, password string) (*api.User, error)
 	}
 	l.users[provisioned.ID] = provisioned
 	return copyUser(provisioned), nil
+}
+
+// checkRequiredGroup refuses a user who is not a direct member of the
+// configured group. Whatever keeps it from being read refuses too.
+func (l *LDAPAuthenticator) checkRequiredGroup(conn *ldap.Conn, userDN string) error {
+	if l.cfg.RequiredGroup == "" {
+		return nil
+	}
+	// The directory compares the names itself, so case and spacing do not
+	// matter.
+	member := ldap.EscapeFilter(userDN)
+	result, err := conn.Search(ldap.NewSearchRequest(
+		l.cfg.RequiredGroup,
+		ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false,
+		"(|(member="+member+")(uniqueMember="+member+"))",
+		[]string{"1.1"}, // no attributes
+		nil,
+	))
+	if err != nil {
+		return fmt.Errorf("LDAP required_group could not be read: %w", err)
+	}
+	if len(result.Entries) == 0 {
+		return errors.New("LDAP user is not a member of required_group")
+	}
+	return nil
 }
 
 // buildUserDN constructs the DN for a user from email
