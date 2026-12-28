@@ -11,7 +11,7 @@ Read this before you upgrade:
 
 - A server without a config file now deletes old data like every other server:
   check results after 90 days, from the first start on. Until now it kept
-  everything. To keep more, set `storage.time_series.retention` in a config file.
+  everything. To keep more, set `storage.timeseries.retention` in a config file.
 - Journey runs are deleted with the check results, after 90 days by default.
 - A changed admin password in the config file signs the administrator out
   everywhere. An existing account named in `admin_email` becomes an owner.
