@@ -2841,7 +2841,7 @@ export interface paths {
         };
         /**
          * Update soul
-         * @description Update an existing soul
+         * @description Update an existing soul. A redacted value keeps the stored one, unless the target, type or method changes: then it must be entered again. Headers left out of a sent header map are removed.
          */
         put: {
             parameters: {
@@ -2867,6 +2867,7 @@ export interface paths {
                         "application/json": components["schemas"]["Soul"];
                     };
                 };
+                400: components["responses"]["BadRequestError"];
                 404: components["responses"]["NotFoundError"];
             };
         };
@@ -6532,7 +6533,7 @@ export interface components {
         AlertChannelCreate: {
             name: string;
             type: components["schemas"]["AlertChannelType"];
-            /** @description Type-specific settings, validated per type (for example url for webhook, webhook_url for slack and discord). On update, redacted secret values keep the stored secret. */
+            /** @description Type-specific settings, validated per type (for example url for webhook, webhook_url for slack and discord). On update, redacted secret values keep the stored secret. An empty username or server removes the stored one; an empty username also removes its password. */
             config?: {
                 [key: string]: unknown;
             };
@@ -7095,7 +7096,7 @@ export interface components {
             enabled?: boolean;
         };
         CustomDashboardInput: {
-            name?: string;
+            name: string;
             description?: string;
             refresh_sec?: number;
             widgets?: components["schemas"]["WidgetConfig"][];
