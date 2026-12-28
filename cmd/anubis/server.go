@@ -139,7 +139,9 @@ func (s *Server) Start(ctx context.Context) error {
 		seen := make(map[string]struct{}, len(cfg.Souls))
 		for i := range cfg.Souls {
 			soul := &cfg.Souls[i]
-			soulPtrs = append(soulPtrs, soul)
+			if soul.Enabled {
+				soulPtrs = append(soulPtrs, soul)
+			}
 			if soul.ID != "" {
 				seen[soul.ID] = struct{}{}
 			}
@@ -160,7 +162,9 @@ func (s *Server) Start(ctx context.Context) error {
 				if _, exists := seen[soul.ID]; exists && soul.ID != "" {
 					continue
 				}
-				soulPtrs = append(soulPtrs, soul)
+				if soul.Enabled { // a paused monitor stays paused over a restart
+					soulPtrs = append(soulPtrs, soul)
+				}
 				if soul.ID != "" {
 					seen[soul.ID] = struct{}{}
 				}
@@ -697,7 +701,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	// In cluster mode monitoring work is shared: each soul is probed by its
 	// owner only, and judgments and alert records replicate through Raft.
 	var work *clusterWork
-	assignConfigHeartbeatIDs(cfg)
+	assignConfigIDs(cfg)
 	if clusterMgr != nil && clusterMgr.IsClustered() {
 		work = newClusterWork(clusterMgr, cfg, store, timeSeries, logger)
 	}

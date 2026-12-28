@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,6 +60,13 @@ func (c *HTTPChecker) Validate(soul *core.Soul) error {
 	// SSRF protection - validate target URL
 	if err := ValidateTarget(soul.Target); err != nil {
 		return targetError("target", err)
+	}
+
+	// A pattern that does not compile can never match.
+	if soul.HTTP != nil && soul.HTTP.BodyRegex != "" {
+		if _, err := regexp.Compile(soul.HTTP.BodyRegex); err != nil {
+			return configError("http.body_regex", err.Error())
+		}
 	}
 
 	// Security warning for disabled TLS verification
@@ -243,6 +253,10 @@ func (c *HTTPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 
 	// Set headers
 	for k, v := range cfg.Headers {
+		if strings.EqualFold(strings.TrimSpace(k), "Host") {
+			req.Host = v // net/http ignores a Host entry in Header
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	if req.Header.Get("User-Agent") == "" {
@@ -373,18 +387,17 @@ func (c *HTTPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	// Run assertions using extracted helper
 	assertions, allPassed := c.evaluateAssertions(cfg, bodyBytes, resp, duration)
 
-	// The response was larger than this check reads, so no body assertion could
-	// have been evaluated against the whole body. Say so, instead of letting the
+	// The response was larger than this check reads and a body assertion failed
+	// on the part that was read. Say so, instead of letting the
 	// truncated prefix read as the server's failure: the gRPC check reports the
 	// same condition explicitly ("response exceeds %d bytes").
-	if bodyTruncated {
+	if bodyTruncated && bodyAssertionFailed(assertions) {
 		assertions = append(assertions, core.AssertionResult{
 			Type:     "response_body_size",
 			Expected: fmt.Sprintf("<= %d bytes", maxReadSize),
 			Actual:   fmt.Sprintf("> %d bytes (read limit reached)", maxReadSize),
 			Passed:   false,
 		})
-		allPassed = false
 	}
 
 	// Handle feather (performance budget) - marks as degraded if exceeded
@@ -426,6 +439,8 @@ func (c *HTTPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 						failure += fmt.Sprintf(" (redirects to %s, but this check does not follow redirects)", safeRedirectTarget(location))
 					}
 					failures = append(failures, failure)
+				case a.Type == "json_schema" && a.Actual != "invalid":
+					failures = append(failures, a.Type+": "+a.Actual)
 				default:
 					failures = append(failures, a.Type+": expected "+a.Expected)
 				}
@@ -435,6 +450,17 @@ func (c *HTTPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	}
 
 	return judgment, nil
+}
+
+// bodyAssertionFailed reports whether an assertion about the body failed.
+func bodyAssertionFailed(assertions []core.AssertionResult) bool {
+	return slices.ContainsFunc(assertions, func(a core.AssertionResult) bool {
+		switch a.Type {
+		case "body_contains", "body_regex", "json_path", "json_schema":
+			return !a.Passed
+		}
+		return false
+	})
 }
 
 // evaluateAssertions runs all HTTP check assertions and returns the results.
@@ -512,10 +538,14 @@ func (c *HTTPChecker) evaluateAssertions(cfg *core.HTTPConfig, bodyBytes []byte,
 	// 5. JSON schema assertion
 	if cfg.JSONSchema != "" {
 		passed := validateJSONSchema(bodyBytes, cfg.JSONSchema, cfg.JSONSchemaStrict)
+		actual := boolToString(passed, "valid", "invalid")
+		if keyword := unsupportedSchemaKeyword(cfg.JSONSchema); keyword != "" {
+			actual = fmt.Sprintf("schema keyword %q is not supported", keyword)
+		}
 		assertions = append(assertions, core.AssertionResult{
 			Type:     "json_schema",
 			Expected: "valid",
-			Actual:   boolToString(passed, "valid", "invalid"),
+			Actual:   actual,
 			Passed:   passed,
 		})
 		if !passed {
@@ -587,11 +617,14 @@ func tlsVersionString(v uint16) string {
 	}
 }
 
+// jsonPathIndex matches the array index in "items[0].id".
+var jsonPathIndex = regexp.MustCompile(`\[(\d+)\]`)
+
 // extractJSONPathValue distinguishes failed extraction from an empty string value.
 func extractJSONPathValue(data []byte, path string) (string, bool) {
 	// Strip leading "$"
 	path = strings.TrimPrefix(path, "$")
-	path = strings.TrimPrefix(path, ".")
+	path = strings.TrimPrefix(jsonPathIndex.ReplaceAllString(path, ".$1"), ".")
 
 	if path == "" {
 		return "", false
@@ -622,6 +655,12 @@ func extractJSONPathValue(data []byte, path string) (string, bool) {
 				return "", false
 			}
 			current = val
+		case []interface{}:
+			i, err := strconv.Atoi(part)
+			if err != nil || i < 0 || i >= len(v) {
+				return "", false
+			}
+			current = v[i]
 		default:
 			return "", false
 		}
@@ -653,9 +692,8 @@ func extractJSONPathValue(data []byte, path string) (string, bool) {
 	}
 }
 
-// validateJSONSchema validates JSON against a schema (simplified implementation)
 // supportedSchemaKeywords lists the JSON Schema keywords validateNode can
-// evaluate. A schema using anything else must not be treated as satisfied:
+// evaluate. A schema using any other constraint must not be treated as satisfied:
 // ignoring an unknown keyword silently drops part of the operator's assertion and
 // turns the check into one that cannot fail, which is the opposite of what a
 // monitoring assertion is for.
@@ -666,39 +704,58 @@ var supportedSchemaKeywords = map[string]bool{
 	"enum":       true,
 }
 
-// schemaIsSupported reports whether every keyword in the schema, including those
-// nested under "properties", is one this validator implements.
-func schemaIsSupported(schema map[string]interface{}) bool {
-	for key, value := range schema {
+// schemaAnnotations lists the keywords that describe a schema and constrain
+// nothing.
+var schemaAnnotations = map[string]bool{
+	"$schema": true, "$id": true, "$comment": true, "title": true, "description": true,
+	"default": true, "examples": true, "deprecated": true, "readOnly": true, "writeOnly": true,
+}
+
+// unsupportedKeyword returns a keyword this validator does not implement,
+// searching the schema and those nested under "properties", or "".
+func unsupportedKeyword(schema map[string]interface{}) string {
+	for _, key := range slices.Sorted(maps.Keys(schema)) {
+		if schemaAnnotations[key] {
+			continue
+		}
 		if !supportedSchemaKeywords[key] {
-			return false
+			return key
 		}
 		if key != "properties" {
 			continue
 		}
-		props, ok := value.(map[string]interface{})
+		props, ok := schema[key].(map[string]interface{})
 		if !ok {
-			return false
+			return key
 		}
-		for _, sub := range props {
-			subSchema, ok := sub.(map[string]interface{})
+		for _, name := range slices.Sorted(maps.Keys(props)) {
+			subSchema, ok := props[name].(map[string]interface{})
 			if !ok {
-				return false
+				return key + "." + name
 			}
-			if !schemaIsSupported(subSchema) {
-				return false
+			if keyword := unsupportedKeyword(subSchema); keyword != "" {
+				return keyword
 			}
 		}
 	}
-	return true
+	return ""
 }
 
+func unsupportedSchemaKeyword(schema string) string {
+	var schemaObj map[string]interface{}
+	if json.Unmarshal([]byte(schema), &schemaObj) != nil {
+		return ""
+	}
+	return unsupportedKeyword(schemaObj)
+}
+
+// validateJSONSchema validates JSON against a schema (simplified implementation)
 func validateJSONSchema(data []byte, schema string, strict bool) bool {
 	var schemaObj map[string]interface{}
 	if err := json.Unmarshal([]byte(schema), &schemaObj); err != nil {
 		return false
 	}
-	if !schemaIsSupported(schemaObj) {
+	if unsupportedKeyword(schemaObj) != "" {
 		return false
 	}
 

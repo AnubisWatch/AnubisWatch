@@ -671,13 +671,13 @@ from the CLI.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `method` | string | `GET` | HTTP method |
-| `headers` | object | - | Custom headers |
+| `headers` | object | - | Custom headers; `Host` selects the virtual host |
 | `body` | string | - | Request body |
-| `valid_status` | array | `[200-299]` | Accepted status codes |
+| `valid_status` | array | `[200]` | Accepted status codes, each listed |
 | `body_contains` | string | - | Required body substring |
 | `body_regex` | string | - | Body regex pattern |
-| `json_path` | object | - | JSON path assertions |
-| `json_schema` | string | - | JSON Schema (draft 2020-12) |
+| `json_path` | object | - | JSON path assertions, such as `$.nodes[0].state` |
+| `json_schema` | string | - | JSON Schema limited to `type`, `required`, `properties` and `enum`; any other constraint fails the check |
 | `feather` | duration | - | Max response time budget |
 | `follow_redirects` | boolean | `false` | Follow redirects and check the final answer. Monitors added in the dashboard or with `anubis watch` have it on |
 | `max_redirects` | integer | `10` | Max redirect count |
@@ -708,9 +708,10 @@ souls:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `banner_match` | string | - | Expected banner regex |
-| `send` | string | - | Data to send (hex or text) |
-| `expect` | string | - | Expected response |
+| `banner_match` | string | - | Text the answer must contain, in any case |
+| `send` | string | - | Text to send |
+| `expect_regex` | string | - | Pattern the answer must match |
+| `protocol` | string | - | `postgres` or `mysql`: a handshake without credentials, instead of the other fields |
 
 #### TCP Example
 
@@ -723,7 +724,7 @@ souls:
     timeout: 5s
     tags: ["database", "critical"]
     tcp:
-      banner_match: "PostgreSQL"
+      protocol: postgres
 ```
 
 ### `dns` Block
@@ -732,7 +733,7 @@ souls:
 |-------|------|---------|-------------|
 | `record_type` | string | `A` | DNS record type |
 | `expected` | array | - | Expected values |
-| `nameservers` | array | System DNS | Nameservers to query |
+| `nameservers` | array | `8.8.8.8`, `1.1.1.1` | Nameservers to query. Only the first is asked unless `propagation_check` is on |
 | `propagation_check` | boolean | `false` | Check propagation |
 | `propagation_threshold` | integer | `100` | Required agreement % |
 | `dnssec_validate` | boolean | `false` | Validate DNSSEC |
@@ -761,12 +762,12 @@ souls:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `expiry_warn_days` | integer | `30` | Days until warning |
-| `expiry_critical_days` | integer | `7` | Days until critical |
+| `expiry_warn_days` | integer | `30` | Days until warning. In a `tls` block that omits it: off |
+| `expiry_critical_days` | integer | `7` | Days until critical. In a `tls` block that omits it: off |
 | `min_protocol` | string | `TLS1.2` | Minimum TLS version |
 | `expected_issuer` | string | - | Expected CA issuer |
 | `check_ocsp` | boolean | `false` | Check OCSP stapling |
-| `min_key_bits` | integer | `2048` | Minimum key size |
+| `min_key_bits` | integer | - | Minimum key size. From 1024 up it is an RSA size, and an elliptic-curve key counts as the RSA key of equal strength |
 
 #### TLS Example
 
@@ -847,11 +848,12 @@ souls:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `count` | integer | `4` | Number of pings |
+| `count` | integer | `3` | Number of pings |
 | `interval` | duration | `200ms` | Between pings |
-| `max_loss_percent` | integer | `0` | Max packet loss % |
+| `max_loss_percent` | number | `0` | Loss above this is degraded; `0` sets no limit. Losing every packet is always down |
 | `feather` | duration | - | Latency budget |
-| `privileged` | boolean | `true` | Use raw sockets |
+| `ipv6` | boolean | `false` | Ping the name's IPv6 address |
+| `privileged` | boolean | `false` | Use raw sockets (needs `CAP_NET_RAW`) |
 
 #### ICMP Example
 
@@ -1306,10 +1308,11 @@ verdicts:
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
 | `name` | string | - | **Yes** | Journey name |
-| `weight` | duration | `300s` | No | Run interval |
+| `weight` | duration | `60s` | No | Run interval |
 | `timeout` | duration | `30s` | No | Total timeout |
 | `continue_on_failure` | boolean | `false` | No | Continue on step failure |
 | `variables` | object | - | No | Journey variables |
+| `enabled` | boolean | `true` | No | Run the journey |
 | `steps` | array | - | **Yes** | Journey steps |
 
 ### `steps[]` Block

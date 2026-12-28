@@ -212,13 +212,18 @@ func heartbeatSoulLister(cfg *core.Config, store *storage.CobaltDB, logger *slog
 	}
 }
 
-// assignConfigHeartbeatIDs gives configured heartbeat souls without an ID the
-// same stable ID cluster mode derives from the name, so their ping state has
-// a key on every node and across restarts.
-func assignConfigHeartbeatIDs(cfg *core.Config) {
+// assignConfigIDs gives configured souls and journeys without an ID a stable
+// one derived from the name, so every node plans them under the same key and
+// their history, ping state and stored copy keep it across restarts.
+func assignConfigIDs(cfg *core.Config) {
 	for i := range cfg.Souls {
-		if cfg.Souls[i].Type == core.CheckHeartbeat && cfg.Souls[i].ID == "" {
+		if cfg.Souls[i].ID == "" {
 			cfg.Souls[i].ID = configEntityID("config-soul-", cfg.Souls[i].Name)
+		}
+	}
+	for i := range cfg.Journeys {
+		if cfg.Journeys[i].ID == "" {
+			cfg.Journeys[i].ID = configEntityID("config-journey-", cfg.Journeys[i].Name)
 		}
 	}
 }

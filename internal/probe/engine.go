@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -387,8 +388,12 @@ func (e *Engine) AssignSouls(souls []*core.Soul) {
 
 		if existing, exists := e.souls[soul.ID]; exists {
 			if existing.interval == soulInterval(soul) {
-				// Configuration-only updates do not disturb the schedule.
-				existing.setSoul(soul)
+				// Configuration-only updates do not disturb the schedule. An
+				// identical copy, as every cluster pass loads from storage,
+				// must not invalidate the check that is running.
+				if !reflect.DeepEqual(existing.getSoul(), soul) {
+					existing.setSoul(soul)
+				}
 				continue
 			}
 
@@ -648,6 +653,9 @@ func (e *Engine) judgeSoul(ctx context.Context, runner *soulRunner) {
 	// notices the misconfiguration. The original (insecure) intent is
 	// preserved in the audit event for forensic review.
 	soul = e.applySecurityGate(soul)
+	// Validate may normalize the target; the assigned soul is shared.
+	private := *soul
+	soul = &private
 
 	checker, ok := e.registry.Get(soul.Type)
 	if !ok {
@@ -835,6 +843,9 @@ func (e *Engine) TriggerImmediate(ctx context.Context, soulID string) (*core.Jud
 
 	// Validation failures (e.g. a target blocked by SSRF policy) are reported
 	// as a dead judgment, matching scheduled checks, instead of an opaque error.
+	// Validate may normalize the target; the assigned soul is shared.
+	private := *soul
+	soul = &private
 	validateErr := checker.Validate(soul)
 
 	checkCtx, cancel := context.WithTimeout(ctx, soulTimeout(soul))
@@ -920,7 +931,9 @@ func (e *Engine) TriggerImmediate(ctx context.Context, soulID string) (*core.Jud
 	if runner.ctx != nil && runner.ctx.Err() != nil {
 		return nil, runner.ctx.Err()
 	}
-	if err := checkCtx.Err(); err != nil {
+	// The check's own timeout is a result like any other; only the caller
+	// giving up is not.
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 

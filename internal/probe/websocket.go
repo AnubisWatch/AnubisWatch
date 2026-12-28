@@ -240,10 +240,12 @@ func (c *WebSocketChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Ju
 		if _, err := conn.Write(frame); err != nil {
 			return failJudgment(soul, fmt.Errorf("failed to send WebSocket message: %w", err)), nil
 		}
+	}
 
-		// Read response (limited to maxMessageSize)
-		// Deadline is a hint; a failed set surfaces via the read below.
-		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	// Read the answer, or what the server says on its own when only
+	// expect_contains is set (limited to maxMessageSize). The connection
+	// deadline set above bounds the wait by the check's timeout.
+	if cfg.Send != "" || cfg.ExpectContains != "" {
 		payload, err := readWebSocketMessage(reader, conn)
 		if err != nil {
 			return failJudgment(soul, fmt.Errorf("failed to read WebSocket response: %w", err)), nil
@@ -278,12 +280,18 @@ func (c *WebSocketChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Ju
 		}
 		// Deadline is a hint; a failed set surfaces via the read below.
 		_ = conn.SetReadDeadline(time.Now().Add(pingTimeout))
-		opcode, _, _, err := readWebSocketFrame(reader, maxMessageSize)
-		if err != nil {
-			return failJudgment(soul, fmt.Errorf("ping/pong failed: %w", err)), nil
+		// Data the server pushes meanwhile, and its own pings, may arrive
+		// before the pong; only a close means that none will come.
+		var opcode byte
+		for frames := 0; opcode != 0x0A && opcode != 8; frames++ {
+			opcode, _, _, err = readWebSocketFrame(reader, maxMessageSize)
+			if err != nil && frames > 0 {
+				break // the server talks, but never answered the ping
+			}
+			if err != nil {
+				return failJudgment(soul, fmt.Errorf("ping/pong failed: %w", err)), nil
+			}
 		}
-
-		// Check for pong frame (opcode 0x0A)
 		if opcode != 0x0A {
 			judgment.Status = core.SoulDegraded
 			judgment.Message = "Did not receive pong response"

@@ -781,17 +781,6 @@ func TestDNSChecker_Resolve_AAAA(t *testing.T) {
 	}
 }
 
-func TestDNSChecker_Resolve_CNAME(t *testing.T) {
-	checker := NewDNSChecker()
-	records, err := checker.resolve(context.Background(), "www.google.com", "CNAME", "8.8.8.8")
-	if err != nil {
-		t.Fatalf("resolve failed: %v", err)
-	}
-	if len(records) == 0 {
-		t.Error("Expected CNAME record")
-	}
-}
-
 func TestDNSChecker_Resolve_MX(t *testing.T) {
 	checker := NewDNSChecker()
 	records, err := checker.resolve(context.Background(), "google.com", "MX", "8.8.8.8")

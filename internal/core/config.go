@@ -142,12 +142,15 @@ func isYAMLPath(path string) bool {
 func parseConfig(path, text string) (*Config, error) {
 	decode := func(expanded string) (*Config, error) {
 		var config Config
+		format, unmarshal := "JSON", json.Unmarshal
 		if isYAMLPath(path) {
-			if err := yaml.Unmarshal([]byte(expanded), &config); err != nil {
-				return nil, fmt.Errorf("failed to parse YAML config: %w", err)
-			}
-		} else if err := json.Unmarshal([]byte(expanded), &config); err != nil {
-			return nil, fmt.Errorf("failed to parse JSON config: %w", err)
+			format, unmarshal = "YAML", yaml.Unmarshal
+		}
+		if err := unmarshal([]byte(expanded), &config); err != nil {
+			return nil, fmt.Errorf("failed to parse %s config: %w", format, err)
+		}
+		if err := config.enableByDefault([]byte(expanded), unmarshal); err != nil {
+			return nil, fmt.Errorf("failed to parse %s config: %w", format, err)
 		}
 		return &config, nil
 	}
@@ -201,6 +204,32 @@ func enclosingQuote(prefix string) byte {
 		}
 	}
 	return open
+}
+
+// enableByDefault enables the souls and journeys whose entry in the config text
+// has no "enabled" key, which decodes like an explicit false.
+func (c *Config) enableByDefault(text []byte, unmarshal func([]byte, any) error) error {
+	type entry struct {
+		Enabled *bool `json:"enabled" yaml:"enabled"`
+	}
+	var present struct {
+		Souls    []entry `json:"souls" yaml:"souls"`
+		Journeys []entry `json:"journeys" yaml:"journeys"`
+	}
+	if err := unmarshal(text, &present); err != nil {
+		return err
+	}
+	for i, soul := range present.Souls {
+		if soul.Enabled == nil && i < len(c.Souls) {
+			c.Souls[i].Enabled = true
+		}
+	}
+	for i, journey := range present.Journeys {
+		if journey.Enabled == nil && i < len(c.Journeys) {
+			c.Journeys[i].Enabled = true
+		}
+	}
+	return nil
 }
 
 // expandEnvVars expands ${VAR}, ${VAR:-default}, and ${VAR:+alternate} syntax in config.
@@ -385,6 +414,14 @@ func (c *Config) setDefaults() {
 	}
 	if c.Necropolis.Distribution.RebalanceInterval.Duration == 0 {
 		c.Necropolis.Distribution.RebalanceInterval.Duration = 60 * 1e9 // 60s
+	}
+
+	// Protocol defaults match the REST creation path. A heartbeat soul must
+	// name its token: a generated one would change on every start.
+	for i := range c.Souls {
+		if soul := &c.Souls[i]; soul.Type != CheckHeartbeat {
+			soul.ApplyDefaults()
+		}
 	}
 
 	// Journey defaults match the REST creation path.

@@ -141,7 +141,7 @@ souls:
     timeout: 5s
     tags: ["database", "critical"]
     tcp:
-      banner_match: "PostgreSQL"
+      protocol: postgres
 
   # ICMP ping check
   - name: "Gateway Router"

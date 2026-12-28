@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"net"
 	"syscall"
 	"time"
@@ -17,6 +18,17 @@ import (
 
 // ICMPChecker implements ICMP ping checks
 type ICMPChecker struct{}
+
+// icmpConn is the part of icmp.PacketConn a check uses.
+type icmpConn interface {
+	WriteTo(b []byte, dst net.Addr) (int, error)
+	ReadFrom(b []byte) (int, net.Addr, error)
+	SetReadDeadline(t time.Time) error
+	Close() error
+}
+
+// listenICMP opens the socket; tests replace it to lose and forge packets.
+var listenICMP = func(network string) (icmpConn, error) { return icmp.ListenPacket(network, "") }
 
 // NewICMPChecker creates a new ICMP checker
 func NewICMPChecker() *ICMPChecker {
@@ -36,7 +48,7 @@ func (c *ICMPChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target host
 	// ICMP targets are hostnames or IPs, not URLs, so we check against blocked hosts/IPs
-	if err := ValidateAddress(soul.Target + ":0"); err != nil {
+	if err := ValidateAddress(net.JoinHostPort(soul.Target, "0")); err != nil {
 		return targetError("target", err)
 	}
 
@@ -68,7 +80,11 @@ func (c *ICMPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 
 	// Resolve target and validate the resolved IP against the SSRF blocklist,
 	// closing the DNS-rebinding window between Validate() and Judge().
-	addr, err := net.ResolveIPAddr("ip", soul.Target)
+	family := "ip"
+	if cfg.IPv6 {
+		family = "ip6"
+	}
+	addr, err := net.ResolveIPAddr(family, soul.Target)
 	if err != nil {
 		return failJudgment(soul, fmt.Errorf("DNS resolution failed: %w", err)), nil
 	}
@@ -98,7 +114,7 @@ func (c *ICMPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	}
 
 	// Listen for ICMP packets
-	conn, err := icmp.ListenPacket(network, "")
+	conn, err := listenICMP(network)
 	if err != nil {
 		if !cfg.Privileged && errors.Is(err, syscall.EACCES) {
 			// Unprivileged ping sockets are refused unless the process
@@ -109,95 +125,91 @@ func (c *ICMPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	}
 	defer conn.Close()
 
+	replyType := icmp.Type(ipv4.ICMPTypeEchoReply)
+	if isIPv6 {
+		replyType = ipv6.ICMPTypeEchoReply
+	}
+	var dst net.Addr = addr
+	if !cfg.Privileged {
+		dst = &net.UDPAddr{IP: addr.IP, Zone: addr.Zone}
+	}
+
+	// Send every interval and collect replies in between, until all are in or
+	// the time is up: a lost packet must not use up the others' time.
+	end := time.Now().Add(timeout)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(end) {
+		end = deadline
+	}
 	var latencies []float64
+	id := int(rand.Uint32() & 0xffff) // #nosec G404 -- tells pingers apart, not a secret
 	sent := 0
 	received := 0
+	readErrors := 0
+	pending := make(map[int]time.Time, min(count, 1024))
+	next := time.Now()
+	reply := make([]byte, 1500)
 
-	for i := 0; i < count; i++ {
-		select {
-		case <-ctx.Done():
+	for received < count {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			return failJudgment(soul, ctx.Err()), nil
-		default:
 		}
-
-		// Build ICMP Echo Request
-		msg := icmp.Message{
-			Type: icmpType,
-			Code: 0,
-			Body: &icmp.Echo{
-				ID:   i,
-				Seq:  i,
-				Data: []byte("AnubisWatch"),
-			},
+		now := time.Now()
+		if !now.Before(end) || sent == count && len(pending) == 0 {
+			break
 		}
-
-		msgBytes, err := msg.Marshal(nil)
-		if err != nil {
-			continue
-		}
-
-		start := time.Now()
-		sent++
-
-		// Determine destination address
-		var dst net.Addr
-		if cfg.Privileged {
-			dst = addr
-		} else {
-			if isIPv6 {
-				dst = &net.UDPAddr{IP: addr.IP, Zone: addr.Zone}
-			} else {
-				dst = &net.UDPAddr{IP: addr.IP}
+		if sent < count && !now.Before(next) {
+			msg := icmp.Message{
+				Type: icmpType,
+				Body: &icmp.Echo{ID: id, Seq: sent & 0xffff, Data: []byte("AnubisWatch")},
 			}
+			msgBytes, err := msg.Marshal(nil)
+			if err != nil {
+				return failJudgment(soul, fmt.Errorf("failed to build ICMP packet: %w", err)), nil
+			}
+			next = now.Add(interval)
+			// A packet that could not be sent counts as lost.
+			if _, err := conn.WriteTo(msgBytes, dst); err == nil {
+				pending[sent&0xffff] = now
+			}
+			sent++
 		}
 
-		// Send packet
-		if _, err := conn.WriteTo(msgBytes, dst); err != nil {
-			continue
+		wait := end
+		if sent < count && next.Before(end) {
+			wait = next
 		}
-
-		// Wait for reply
 		// Deadline is a hint; if it fails the subsequent Read errors anyway.
-		_ = conn.SetReadDeadline(time.Now().Add(timeout))
-		reply := make([]byte, 1500)
+		_ = conn.SetReadDeadline(wait)
 		n, peer, err := conn.ReadFrom(reply)
-		duration := time.Since(start)
-
 		if err != nil {
-			// Timeout or error = packet lost
-			continue
-		}
-
-		// Parse reply
-		var parseType icmp.Type
-		if isIPv6 {
-			parseType = ipv6.ICMPTypeEchoReply
-		} else {
-			parseType = ipv4.ICMPTypeEchoReply
-		}
-
-		parsed, err := icmp.ParseMessage(parseType.Protocol(), reply[:n])
-		if err != nil {
-			continue
-		}
-
-		// Verify it's an echo reply
-		if parsed.Type == parseType {
-			received++
-			latencies = append(latencies, float64(duration.Microseconds())/1000.0)
-			_ = peer // Could log peer for debugging
-		}
-
-		// Wait between pings (except last)
-		if i < count-1 {
-			timer := time.NewTimer(interval)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return failJudgment(soul, ctx.Err()), nil
-			case <-timer.C:
+			var timedOut net.Error
+			if !errors.As(err, &timedOut) || !timedOut.Timeout() {
+				// Such as an ICMP error for a packet sent earlier. Do not spin
+				// on a socket that only returns errors.
+				if readErrors++; readErrors > count {
+					break
+				}
 			}
+			continue
 		}
+		arrived := time.Now()
+		parsed, err := icmp.ParseMessage(replyType.Protocol(), reply[:n])
+		if err != nil || parsed.Type != replyType || !sameHost(peer, addr.IP) {
+			continue
+		}
+		// The kernel picks the ID of an unprivileged socket and delivers only
+		// its replies; a raw socket sees those of every pinger.
+		echo, ok := parsed.Body.(*icmp.Echo)
+		if !ok || (cfg.Privileged && echo.ID != id) {
+			continue
+		}
+		sentAt, ok := pending[echo.Seq]
+		if !ok {
+			continue // a duplicate
+		}
+		delete(pending, echo.Seq)
+		received++
+		latencies = append(latencies, float64(arrived.Sub(sentAt).Microseconds())/1000.0)
 	}
 
 	// Calculate statistics
@@ -270,4 +282,15 @@ func (c *ICMPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 			Jitter:          jitter,
 		},
 	}, nil
+}
+
+// sameHost reports whether peer is a packet source at ip.
+func sameHost(peer net.Addr, ip net.IP) bool {
+	switch a := peer.(type) {
+	case *net.IPAddr:
+		return a.IP.Equal(ip)
+	case *net.UDPAddr:
+		return a.IP.Equal(ip)
+	}
+	return false
 }

@@ -511,11 +511,11 @@ func (v *SSRFValidator) WrapDialerContext(dial func(ctx context.Context, network
 		if err != nil {
 			return nil, fmt.Errorf("%w %q: %w", errUnresolved, host, err)
 		}
-		// Validate every resolved address and pin the dial to a validated IP.
+		// Validate every resolved address and pin the dial to validated IPs.
 		// Dialing the literal IP (rather than re-passing the hostname, which
 		// would trigger a second, unvalidated resolution) closes the
 		// DNS-rebinding TOCTOU window between validation and connection.
-		var pinned net.IP
+		var pinned []string
 		for _, resolved := range addrs {
 			ip := v.parseIP(resolved)
 			if ip == nil {
@@ -524,20 +524,45 @@ func (v *SSRFValidator) WrapDialerContext(dial func(ctx context.Context, network
 			if v.isBlockedIP(ip) {
 				return nil, fmt.Errorf("SSRF: hostname %q resolves to blocked IP %q%s", host, resolved, privateHint(ip))
 			}
-			if pinned == nil {
-				pinned = ip
+			if hasPort {
+				pinned = append(pinned, net.JoinHostPort(ip.String(), port))
+			} else {
+				pinned = append(pinned, ip.String())
 			}
 		}
-		if pinned == nil {
+		if len(pinned) == 0 {
 			return nil, fmt.Errorf("SSRF: hostname %q resolved to no addresses", host)
 		}
 
-		pinnedAddr := pinned.String()
-		if hasPort {
-			pinnedAddr = net.JoinHostPort(pinned.String(), port)
+		// Like net.Dial, try the addresses in turn and report the first error.
+		var firstErr error
+		for i, address := range pinned {
+			conn, err := dialWithin(ctx, len(pinned)-i, func(ctx context.Context) (net.Conn, error) {
+				return dial(ctx, network, address)
+			})
+			if err == nil {
+				return conn, nil
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			if ctx.Err() != nil {
+				break
+			}
 		}
-		return dial(ctx, network, pinnedAddr)
+		return nil, firstErr
 	}
+}
+
+// dialWithin gives one of the remaining attempts an equal share of the time
+// left, so an address that never answers leaves time for the next.
+func dialWithin(ctx context.Context, remaining int, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
+	if deadline, ok := ctx.Deadline(); ok && remaining > 1 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
+		defer cancel()
+	}
+	return dial(ctx)
 }
 
 // SafeDialContext returns a dial function that enforces the process-wide SSRF
