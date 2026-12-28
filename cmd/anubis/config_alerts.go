@@ -165,6 +165,9 @@ func loadConfiguredAlerts(cfg *core.Config, mgr *alert.Manager, logger *slog.Log
 		if err := rule.ValidateMetrics(); err != nil {
 			logger.Warn("configured rule has a condition that can never fire", "rule", rule.Name, "err", err)
 		}
+		if !rule.Enabled {
+			logger.Warn("configured rule is not enabled and never alerts; set enabled: true to use it", "rule", rule.Name)
+		}
 		if err := mgr.RegisterRule(&rule); err != nil {
 			logger.Warn("failed to register configured rule", "rule", rule.Name, "err", err)
 			continue

@@ -74,7 +74,7 @@ func TestGRPCCreateRuleRejectsInvalidRule(t *testing.T) {
 	cases := map[string]*v1.CreateRuleRequest{
 		"no condition":      {Name: "r", ChannelId: "ch_1"},
 		"no channel":        {Name: "r", ConditionType: "consecutive_failures"},
-		"unknown condition": {Name: "r", ConditionType: "recovery", ChannelId: "ch_1"},
+		"unknown condition": {Name: "r", ConditionType: "no_such_condition", ChannelId: "ch_1"},
 		"bad threshold":     {Name: "r", ConditionType: "consecutive_failures", ChannelId: "ch_1", Config: map[string]string{"threshold": "three"}},
 		"bad value":         {Name: "r", ConditionType: "threshold", ChannelId: "ch_1", Config: map[string]string{"value": "fast"}},
 	}

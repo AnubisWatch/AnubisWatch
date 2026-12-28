@@ -973,7 +973,7 @@ fi
 | `channel` | string | - | Override channel |
 | `username` | string | `AnubisWatch` | Bot username |
 | `icon_emoji` | string | `:anubis:` | Bot emoji icon |
-| `mention_on_critical` | array | - | Users/roles to mention |
+| `mention_on_critical` | array | - | Whom to mention in critical alerts: `@here`, `@channel`, a member ID (`U…`), a group ID (`S…`) or a name |
 
 #### Slack Example
 
@@ -1019,7 +1019,7 @@ channels:
 | `password` | string | - | SMTP password |
 | `from` | string | - | From address |
 | `to` | array | - | Recipients |
-| `subject_template` | string | - | Go template for subject |
+| `subject_template` | string | - | Subject with [placeholders](#template-placeholders) |
 
 #### Email Example
 
@@ -1045,8 +1045,7 @@ channels:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `integration_key` | string | - | PagerDuty integration key |
-| `severity_map` | object | - | Custom severity mapping |
-| `auto_resolve` | boolean | `true` | Auto-resolve an open incident on recovery and queue a recovery notification to the rule's channels |
+| `severity_map` | object | - | Alert severity to PagerDuty severity (`critical`, `error`, `warning`, `info`) |
 
 #### PagerDuty Example
 
@@ -1060,7 +1059,6 @@ channels:
         critical: "critical"
         warning: "warning"
         info: "info"
-      auto_resolve: true
 ```
 
 ### `ntfy` Block
@@ -1069,7 +1067,7 @@ channels:
 |-------|------|---------|-------------|
 | `server` | string | `https://ntfy.sh` | Ntfy server URL |
 | `topic` | string | - | Topic name |
-| `priority_map` | object | - | Priority mapping |
+| `priority_map` | object | - | Alert severity to ntfy priority |
 
 #### Ntfy Example
 
@@ -1093,8 +1091,7 @@ channels:
 | `url` | string | - | Webhook URL |
 | `method` | string | `POST` | HTTP method |
 | `headers` | object | - | Custom headers |
-| `body_template` | string | - | Go template for body |
-| `timeout` | duration | `10s` | Request timeout |
+| `body_template` | string | - | Body with [placeholders](#template-placeholders); in a JSON body their values are escaped |
 
 #### Generic Webhook Example
 
@@ -1116,6 +1113,17 @@ channels:
           "timestamp": "{{ .Judgment.Timestamp }}"
         }
 ```
+
+The default body has a `firing` field: `false` for a recovery, `true` for
+everything else. `status` is that of the monitor, which can be `alive` while an
+alert says that it is slow.
+
+### Template Placeholders
+
+`{{ .Soul.Name }}` (or `{{.SoulName}}`), `{{ .Soul.ID }}`, `{{ .Soul.Type }}`,
+`{{ .Judgment.Status }}` (or `{{.Status}}`), `{{ .Judgment.Message }}` (or
+`{{.Message}}`), `{{ .Judgment.Timestamp }}` (or `{{.Time}}`), `{{ .Severity }}`.
+Anything else is left as it is.
 
 ---
 
@@ -1144,21 +1152,22 @@ resolves names itself, so DNS-rebinding protection is the proxy's responsibility
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
 | `name` | string | - | **Yes** | Rule name |
-| `scope` | string | `"all"` | No | Target scope |
-| `condition` | object | - | **Yes** | Trigger condition |
+| `enabled` | bool | `false` | No | Set it to `true`: a rule without it never alerts |
+| `scope` | object | all | No | Which monitors it covers |
+| `conditions` | array | - | **Yes** | Trigger conditions; one that holds is enough |
 | `severity` | string | `"warning"` | No | Alert severity |
 | `channels` | array | - | No | Channels to notify |
+| `auto_resolve` | bool | `false` | No | Resolve the incident when the monitor recovers and notify the rule's channels, and those it was escalated to. Without it nobody hears of the recovery |
 | `cooldown` | duration | `5m` | No | Min time between alerts for one outage. A new outage after a recovery notice alerts at once |
 
 ### Scope Formats
 
-| Format | Description |
+| Scope | Covers |
 |--------|-------------|
-| `all` | All souls |
-| `tag:<tag>` | Souls with specific tag |
-| `type:<type>` | Souls of specific type |
-| `soul:<name>` | Specific soul by name |
-| `region:<region>` | Souls in specific region |
+| `type: all`, or no scope | All monitors and journeys |
+| `type: tag`, `tags: [...]` | Monitors with one of the tags |
+| `type: type`, `soul_types: [...]` | Monitors of these types |
+| `type: specific`, `soul_ids: [...]` | These monitors, by ID |
 
 ### Condition Types
 
@@ -1170,28 +1179,28 @@ resolves names itself, so DNS-rebinding protection is the proxy's responsibility
 | `threshold` | integer | - | Number of failures |
 
 ```yaml
-condition:
-  type: consecutive_failures
-  threshold: 3
+conditions:
+  - type: consecutive_failures
+    threshold: 3
 ```
 
 #### `threshold`
 
+Compares one check with a limit.
+
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | string | - | `threshold` |
-| `metric` | string | - | Metric name |
-| `operator` | string | - | `>`, `<`, `>=`, `<=`, `==` |
-| `value` | string | - | Threshold value |
-| `window` | duration | - | Evaluation window |
+| `metric` | string | `latency` | `latency` (milliseconds), `status_code` or `tls_days_until_expiry` |
+| `operator` | string | `>` | `>`, `<`, `>=`, `<=`, `==`, `!=` |
+| `value` | number or string | - | The limit; a latency can also be written as `"500ms"` |
 
 ```yaml
-condition:
-  type: threshold
-  metric: latency_p95
-  operator: ">"
-  value: "500ms"
-  window: 5m
+conditions:
+  - type: threshold
+    metric: latency
+    operator: ">"
+    value: "500ms"
 ```
 
 #### `percentage`
@@ -1199,33 +1208,19 @@ condition:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | string | - | `percentage` |
-| `metric` | string | - | Metric name |
-| `operator` | string | - | Comparison operator |
+| `metric` | string | `failure_rate` | `failure_rate` or `uptime_percent` over the window, or `packet_loss_percent` of an ICMP check |
+| `operator` | string | `>` | Comparison operator |
 | `threshold` | integer | - | Percentage threshold |
-| `window` | duration | - | Evaluation window |
+| `window` | duration | `5m` | Evaluation window |
 
 ```yaml
-condition:
-  type: percentage
-  metric: failure_rate
-  operator: ">"
-  threshold: 10
-  window: 5m
+conditions:
+  - type: percentage
+    metric: failure_rate
+    operator: ">"
+    threshold: 10
+    window: 5m
 ```
-
-### Available Metrics
-
-| Metric | Description |
-|--------|-------------|
-| `latency_p50` | 50th percentile latency |
-| `latency_p95` | 95th percentile latency |
-| `latency_p99` | 99th percentile latency |
-| `latency_max` | Maximum latency |
-| `failure_rate` | Failure percentage |
-| `uptime_percent` | Uptime percentage |
-| `tls_days_until_expiry` | Days until cert expiry |
-| `propagation_percent` | DNS propagation % |
-| `packet_loss_percent` | ICMP packet loss % |
 
 ### Example Rules
 
@@ -1233,36 +1228,46 @@ condition:
 verdicts:
   rules:
     - name: "Service Down - Critical"
-      scope: "all"
-      condition:
-        type: consecutive_failures
-        threshold: 3
+      enabled: true
+      scope:
+        type: all
+      conditions:
+        - type: consecutive_failures
+          threshold: 3
       severity: critical
       channels: ["ops-slack", "pagerduty-oncall"]
       cooldown: 5m
+      auto_resolve: true
 
     - name: "High Latency"
-      scope: "tag:production"
-      condition:
-        type: threshold
-        metric: latency_p95
-        operator: ">"
-        value: "1s"
-        window: 5m
+      enabled: true
+      scope:
+        type: tag
+        tags: ["production"]
+      conditions:
+        - type: threshold
+          metric: latency
+          operator: ">"
+          value: "1s"
       severity: warning
       channels: ["ops-slack"]
       cooldown: 15m
+      auto_resolve: true
 
     - name: "Certificate Expiring Soon"
-      scope: "tag:security"
-      condition:
-        type: threshold
-        metric: tls_days_until_expiry
-        operator: "<"
-        value: 14
+      enabled: true
+      scope:
+        type: tag
+        tags: ["security"]
+      conditions:
+        - type: threshold
+          metric: tls_days_until_expiry
+          operator: "<"
+          value: 14
       severity: warning
       channels: ["ops-email"]
       cooldown: 24h
+      auto_resolve: true
 ```
 
 ### Escalation Policies
