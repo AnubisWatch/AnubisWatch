@@ -267,7 +267,10 @@ func (c *HTTPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	}
 
 	// Get cached transport and create client
-	transport := c.getTransport(cfg, soul.Timeout.Duration)
+	// Each check opens its own connection: one kept from an earlier check would
+	// hide that the service accepts no new ones or has another certificate.
+	transport := c.getTransport(cfg, soul.Timeout.Duration).Clone()
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   soul.Timeout.Duration,
