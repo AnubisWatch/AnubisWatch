@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,10 +15,15 @@ import (
 )
 
 // inspector is a channel that accepts everything.
-type inspector struct{ got []string }
+type inspector struct {
+	mu  sync.Mutex // several channels are served at once
+	got []string
+}
 
 func (i *inspector) Validate(map[string]any) error { return nil }
 func (i *inspector) Send(_ context.Context, e *core.AlertEvent, ch *core.AlertChannel) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	i.got = append(i.got, ch.ID+" "+string(e.Status))
 	return nil
 }

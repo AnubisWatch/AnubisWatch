@@ -3,21 +3,33 @@ package probe
 import (
 	"context"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+// testNameserver is where the process resolver sends its questions while a test
+// uses useTestResolver. The resolver itself is set once, before any test runs:
+// lookups of earlier tests may still be reading it in the background.
+var testNameserver atomic.Pointer[string]
+
+func init() {
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+		if addr := testNameserver.Load(); addr != nil {
+			network, address = "udp4", *addr
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}}
+}
+
 // useTestResolver points the process resolver at a local nameserver.
 func useTestResolver(t *testing.T, zone dnsZone) {
 	t.Helper()
 	srv := startDNSTestServer(t, zone)
-	previous := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "udp4", srv.addr)
-	}}
-	t.Cleanup(func() { net.DefaultResolver = previous })
+	testNameserver.Store(&srv.addr)
+	t.Cleanup(func() { testNameserver.Store(nil) })
 }
 
 // Every client tries a name's next address when the first does not answer, for
