@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -158,6 +159,32 @@ func TestUpgradeServiceCopiesDataAndRestarts(t *testing.T) {
 	copies, _ := filepath.Glob(r.data + ".backup-v0.3.7-*")
 	if len(copies) != 1 || r.read(t, filepath.Join(copies[0], "wal.log")) != "old data" || r.read(t, filepath.Join(copies[0], "raft", "meta")) != "meta" {
 		t.Fatalf("copies: %v", copies)
+	}
+}
+
+// The service runs as its own user, which must be able to run what root installed.
+func TestUpgradeInstallsARunnableBinaryUnderAStrictUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	for _, fromFile := range []bool{false, true} {
+		r := newUpgradeRig(t, "v1.0.0", "v1.1.0")
+		opts := upgradeOptions{Service: "anubis", Target: r.target}
+		if fromFile {
+			opts.Binary = filepath.Join(t.TempDir(), "anubis")
+			if err := os.WriteFile(opts.Binary, fakeBinary("v1.1.0"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.u.run(opts); err != nil {
+			t.Fatalf("upgrade: %v\n%s", err, r.out.String())
+		}
+		info, err := os.Stat(r.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o755 {
+			t.Errorf("from file %v: installed with mode %o, want 755", fromFile, got)
+		}
 	}
 }
 
