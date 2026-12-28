@@ -39,6 +39,7 @@ export function MembersPanel() {
   const [members, setMembers] = useState<Member[]>([])
   const [invitations, setInvitations] = useState<Invitation[]>([])
   const [loading, setLoading] = useState(true)
+  const [known, setKnown] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -59,6 +60,7 @@ export function MembersPanel() {
       const [m, i] = await Promise.all([api.get<Member[]>('/members'), api.get<Invitation[]>('/invitations')])
       setMembers(Array.isArray(m) ? m : [])
       setInvitations(Array.isArray(i) ? i : [])
+      setKnown(true)
       setError(null)
     } catch (err) {
       setError(errorText(err, 'Failed to load members'))
@@ -186,13 +188,13 @@ export function MembersPanel() {
           )}
           {inviteLink && (
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2">
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input
                   aria-label="Invitation link"
                   readOnly
                   value={inviteLink}
                   onFocus={(e) => e.currentTarget.select()}
-                  className="flex-1 bg-gray-950 border border-gray-700/50 rounded-xl px-3 py-2 text-white font-mono text-xs"
+                  className="min-w-0 basis-full sm:basis-0 flex-1 bg-gray-950 border border-gray-700/50 rounded-xl px-3 py-2 text-white font-mono text-xs"
                 />
                 <button
                   type="button"
@@ -317,7 +319,7 @@ export function MembersPanel() {
               {members.map((m) => (
                 <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2 px-4 bg-gray-950 rounded-xl">
                   <div className="min-w-0">
-                    <p className="text-sm text-white">
+                    <p className="text-sm text-white [overflow-wrap:anywhere]">
                       {m.name || m.email}
                       {m.id === me?.id && <span className="ml-2 text-xs text-gray-500">(you)</span>}
                       {m.disabled && <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-gray-700/50 text-gray-400">disabled</span>}
@@ -327,7 +329,7 @@ export function MembersPanel() {
                       {m.email} · {m.last_login_at ? `last sign-in ${formatDistanceToNow(m.last_login_at)}` : 'never signed in'}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <select
                       aria-label={`Role of ${m.email}`}
                       value={m.role}
@@ -376,7 +378,7 @@ export function MembersPanel() {
             </ul>
           )}
 
-          <div className="space-y-2">
+          {known && <div className="space-y-2">
             <h4 className="text-sm font-medium text-gray-300">Pending invitations</h4>
             {invitations.length === 0 ? (
               <p className="text-sm text-gray-500">No pending invitations.</p>
@@ -385,7 +387,7 @@ export function MembersPanel() {
                 {invitations.map((inv) => (
                   <li key={inv.id} className="flex flex-wrap items-center justify-between gap-2 py-2 px-4 bg-gray-950 rounded-xl">
                     <div className="min-w-0">
-                      <p className="text-sm text-white">{inv.email}</p>
+                      <p className="text-sm text-white [overflow-wrap:anywhere]">{inv.email}</p>
                       <p className="text-xs text-gray-500">
                         {inv.role} · invited by {inv.invited_by || 'unknown'} · expires {formatDate(inv.expires_at)}
                       </p>
@@ -405,7 +407,7 @@ export function MembersPanel() {
                 ))}
               </ul>
             )}
-          </div>
+          </div>}
         </>
       )}
 

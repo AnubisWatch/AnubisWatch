@@ -164,7 +164,7 @@ start.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `raw` | duration | `2160h` | Keep raw check results (judgments) |
+| `raw` | duration | `2160h` | Keep raw check results (judgments) and journey runs |
 | `minute` | duration | `720h` | Keep 1-minute summaries |
 | `five` | duration | `2160h` | Keep 5-minute summaries |
 | `hour` | duration | `8760h` | Keep hourly summaries |
@@ -299,8 +299,8 @@ a different or missing secret cannot talk to the cluster. TLS
 
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
-| `mode` | string | `"gossip"` | No | `mdns`, `gossip`, or `manual` |
-| `seeds` | array | - | Conditional | Seed nodes for gossip/manual |
+| `mode` | string | `"mdns"` | No | `mdns`, `gossip`, or `manual` (off). Do not rely on discovery to form a cluster: list the members in `raft.join` or `raft.peers` |
+| `seeds` | array | - | No | Not used; the server logs a warning when it is set. Use `raft.join` |
 
 ### `necropolis.raft` Block
 
@@ -317,7 +317,9 @@ necropolis:
   enabled: false
 ```
 
-### Example: 3-Node Cluster with Gossip
+### Example: 3-Node Cluster
+
+The first node, once, forms the cluster:
 
 ```yaml
 necropolis:
@@ -328,29 +330,30 @@ necropolis:
   advertise_addr: "203.0.113.10:7946"
   cluster_secret: "${ANUBIS_CLUSTER_SECRET}"
   discovery:
-    mode: "gossip"
-    seeds:
-      - "jackal-us-01.example.com:7946"
-      - "jackal-apac-01.example.com:7946"
+    mode: "manual"
   raft:
-    election_timeout: 1000ms
-    heartbeat_timeout: 300ms
+    bootstrap: true
 ```
 
-### Example: Manual Discovery
+Every other node joins it, with the same secret and its own name and address:
 
 ```yaml
 necropolis:
   enabled: true
   node_name: "jackal-us-01"
   region: "us-east"
+  bind_addr: "0.0.0.0:7946"
+  advertise_addr: "203.0.113.20:7946"
   cluster_secret: "${ANUBIS_CLUSTER_SECRET}"
   discovery:
     mode: "manual"
-    seeds:
-      - "10.0.1.10:7946"
-      - "10.0.1.11:7946"
+  raft:
+    join: ["203.0.113.10:7946"]
 ```
+
+A node with neither `raft.join` nor `raft.peers` forms a cluster of its own:
+it checks every monitor and sends every alert by itself. Once all three run,
+`anubis necropolis` shows `Peer Count: 2` on each of them.
 
 ---
 
@@ -429,7 +432,10 @@ mail:
 The configured `admin_password` seeds the account on first start. A password
 changed later (dashboard **Settings → Change Password** or the API) is stored
 hashed in `<storage.path>/sessions.json` and takes precedence over the config
-file after a restart. To recover a lost password, stop the server and run:
+file after a restart, until `admin_password` itself is changed: the new value
+then applies from the next start and signs the admin out everywhere. Naming
+another account in `admin_email` makes it an owner of `default`. Passwords are
+12 to 72 bytes long. To recover a lost password, stop the server and run:
 
 ```bash
 anubis admin reset-password            # prompts; or --password-stdin
@@ -473,7 +479,7 @@ pending invitations per workspace when `tenants.enabled` is set.
 | `issuer` | string | - | **Yes** | OIDC issuer URL |
 | `client_id` | string | - | **Yes** | OAuth client ID |
 | `client_secret` | string | - | **Yes** | OAuth client secret |
-| `redirect_url` | string | - | **Yes** | Callback URL registered at the provider. The scopes are always `openid profile email` |
+| `redirect_url` | string | - | **Yes** | Callback URL registered at the provider: `<server URL>/api/v1/auth/oidc/callback`. The scopes are always `openid profile email` |
 | `allow_unverified_email` | boolean | `false` | No | Accept identities without `email_verified: true`. Accounts are matched by email, so leave this off unless the provider never sends the claim and verifies addresses itself |
 
 ### `auth.ldap` Block
@@ -511,7 +517,7 @@ auth:
     issuer: "https://accounts.google.com"
     client_id: "${GOOGLE_OAUTH_CLIENT_ID}"
     client_secret: "${GOOGLE_OAUTH_CLIENT_SECRET}"
-    redirect_url: "https://anubis.example.com/oauth/callback"
+    redirect_url: "https://anubis.example.com/api/v1/auth/oidc/callback"
 ```
 
 ### Example: LDAP (Active Directory)
@@ -526,6 +532,10 @@ auth:
     bind_password: "${LDAP_BIND_PASSWORD}"
     user_filter: "(userPrincipalName={{mail}})"
 ```
+
+The administrator from `auth.local` always signs in with the local password,
+also while the directory is up. Directory users start as viewers; this
+administrator gives them other roles in the members list.
 
 ---
 
@@ -733,7 +743,7 @@ souls:
 |-------|------|---------|-------------|
 | `record_type` | string | `A` | DNS record type |
 | `expected` | array | - | Expected values |
-| `nameservers` | array | `8.8.8.8`, `1.1.1.1` | Nameservers to query. Only the first is asked unless `propagation_check` is on |
+| `nameservers` | array | `8.8.8.8`, `1.1.1.1` | Nameservers to query. The next one is asked when one does not answer; with `propagation_check` all are |
 | `propagation_check` | boolean | `false` | Check propagation |
 | `propagation_threshold` | integer | `100` | Required agreement % |
 | `dnssec_validate` | boolean | `false` | Validate DNSSEC |

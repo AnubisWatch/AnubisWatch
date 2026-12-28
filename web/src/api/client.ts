@@ -1,6 +1,7 @@
 import {
   dispatchAuthSessionChanged,
   dispatchAuthTokenChanged,
+  isLeavingForSignIn,
 } from './authEvents'
 import type { components, paths } from './schema.generated'
 
@@ -487,15 +488,17 @@ class ApiClient {
     const response = await fetch(url, options)
 
     if (!response.ok) {
-      if (response.status === 401) {
+      const error = await response.json().catch(() => ({ error: 'Unknown error' }))
+      // A mistyped current password is answered with 401 too; the session is fine.
+      const wrongPassword = endpoint === '/auth/change-password' && /current password/i.test(String(error?.error ?? ''))
+      if (response.status === 401 && !wrongPassword) {
         this.token = null
         localStorage.removeItem('auth_token')
-        dispatchAuthSessionChanged({ state: 'anonymous' })
-        if (endpoint !== '/auth/me' && endpoint !== '/auth/login') {
+        if (!isLeavingForSignIn()) dispatchAuthSessionChanged({ state: 'anonymous' })
+        if (endpoint !== '/auth/me' && endpoint !== '/auth/login' && !isLeavingForSignIn()) {
           window.location.href = '/login'
         }
       }
-      const error = await response.json().catch(() => ({ error: 'Unknown error' }))
       throw new ApiError(response.status, error)
     }
 

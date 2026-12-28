@@ -28,6 +28,8 @@ import {
 } from 'lucide-react'
 import { useAuth, useChannels, useIncidents, useRules } from '../api/hooks'
 import type { AlertChannel, AlertRule } from '../api/client'
+import { RuleScopeFields } from '../components/RuleScopeFields'
+import { buildRuleScope, everyMonitor, ruleScopeForm, ruleScopeProblem } from '../utils/ruleScope'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { monitorLink } from '../utils/monitorLink'
 import { useCan } from '../utils/permissions'
@@ -185,6 +187,8 @@ export function Alerts() {
   const [ruleEnabled, setRuleEnabled] = useState(true)
   const [ruleChannels, setRuleChannels] = useState<string[]>([])
   const [ruleAutoResolve, setRuleAutoResolve] = useState(true)
+  const [ruleScope, setRuleScope] = useState(everyMonitor)
+  const [ruleScopeChanged, setRuleScopeChanged] = useState(false)
 
   const resetChannelForm = () => {
     saveGeneration.current += 1
@@ -223,6 +227,8 @@ export function Alerts() {
     setRuleEnabled(true)
     setRuleChannels([])
     setRuleAutoResolve(true)
+    setRuleScope(everyMonitor)
+    setRuleScopeChanged(false)
     setRuleFormError(null)
     setEditingRule(null)
     setSaving(false)
@@ -268,6 +274,7 @@ export function Alerts() {
     // A deleted channel has no checkbox, so it could not be unticked.
     setRuleChannels((rule.channels || []).filter(id => channelsLoading || channelsError || channels.some(c => c.id === id)))
     setRuleAutoResolve(rule.auto_resolve ?? false)
+    setRuleScope(ruleScopeForm(rule.scope))
     setShowRuleModal(true)
   }
 
@@ -332,7 +339,7 @@ export function Alerts() {
   const handleRefresh = async () => {
     if (activeTab === 'channels') await refetchChannels()
     if (activeTab === 'rules') await refetchRules()
-    if (activeTab === 'history') await refetchIncidents()
+    if (activeTab === 'history') await Promise.allSettled([refetchIncidents()])
   }
 
   const handleTestChannel = async (id: string) => {
@@ -427,7 +434,13 @@ export function Alerts() {
       else if (channelType === 'pagerduty') config.integration_key = channelPagerDutyKey || REDACTED
       for (const field of generatedChannelFields[channelType] ?? []) {
         const value = (channelExtra[field.key] ?? '').trim()
-        if (value === '') continue
+        if (value === '') {
+          // An emptied value the form had shown is removed. A secret is never
+          // shown, so its empty field keeps what is stored.
+          const stored = editingChannel?.type === channelType ? editingChannel.config?.[field.key] : undefined
+          if (!field.secret && stored && !isRedacted(stored)) config[field.key] = ''
+          continue
+        }
         config[field.key] = field.list ? value.split(',').map(v => v.trim()).filter(Boolean) : value
       }
 
@@ -471,10 +484,14 @@ export function Alerts() {
       setRuleFormError('Select at least one channel to notify.')
       return
     }
+    if (ruleScopeChanged && ruleScopeProblem(ruleScope)) {
+      setRuleFormError(ruleScopeProblem(ruleScope))
+      return
+    }
     const generation = saveGeneration.current
     setSaving(true)
     try {
-      // PUT replaces the whole rule: start from the stored rule so scope,
+      // PUT replaces the whole rule: start from the stored rule so an unchanged scope,
       // cooldown, escalation and extra conditions survive the edit.
       const payload = {
         ...(editingRule ?? {}),
@@ -486,7 +503,8 @@ export function Alerts() {
         consecutive: ruleConsecutive,
         duration: ruleDuration,
         enabled: ruleEnabled,
-        channels: channelIds
+        channels: channelIds,
+        ...(ruleScopeChanged ? { scope: buildRuleScope(ruleScope, editingRule?.scope) } : {})
       } as Omit<AlertRule, 'id'>
       if (editingRule) {
         await updateRule(editingRule.id, payload)
@@ -1386,6 +1404,8 @@ export function Alerts() {
                 )}
               </div>
               )}
+
+              <RuleScopeFields scope={ruleScope} onChange={(scope) => { setRuleScope(scope); setRuleScopeChanged(true) }} />
 
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-3">Severity</label>

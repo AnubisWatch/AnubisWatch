@@ -36,6 +36,7 @@ export function ApiKeysPanel() {
 
   const [keys, setKeys] = useState<ApiKey[]>([])
   const [loading, setLoading] = useState(true)
+  const [known, setKnown] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [role, setRole] = useState('viewer')
@@ -49,6 +50,7 @@ export function ApiKeysPanel() {
     try {
       const result = await api.get<ApiKey[]>('/api-keys')
       setKeys(Array.isArray(result) ? result : [])
+      setKnown(true)
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load API keys')
@@ -137,13 +139,13 @@ export function ApiKeysPanel() {
               <p className="text-sm font-medium text-white">
                 Key “{created.name}” created. Copy it now — it will not be shown again.
               </p>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input
                   aria-label="New API key"
                   readOnly
                   value={created.key}
                   onFocus={(e) => e.currentTarget.select()}
-                  className="flex-1 bg-gray-950 border border-gray-700/50 rounded-xl px-3 py-2 text-white font-mono text-xs"
+                  className="min-w-0 basis-full sm:basis-0 flex-1 bg-gray-950 border border-gray-700/50 rounded-xl px-3 py-2 text-white font-mono text-xs"
                 />
                 <button
                   type="button"
@@ -226,7 +228,7 @@ export function ApiKeysPanel() {
 
           {loading ? (
             <p className="text-sm text-gray-500">Loading API keys…</p>
-          ) : keys.length === 0 ? (
+          ) : !known ? null : keys.length === 0 ? (
             <p className="text-sm text-gray-500">No API keys yet.</p>
           ) : (
             <ul className="space-y-2" aria-label="API keys">

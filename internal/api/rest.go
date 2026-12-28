@@ -1270,6 +1270,10 @@ func (s *RESTServer) handleOIDCLogin(ctx *Context) error {
 	loginURL, state, nonce, err := oidcAuth.OIDCLoginURL()
 	if err != nil {
 		s.logger.Error("OIDC login failed", "error", err)
+		if oidcCallbackWantsBrowserRedirect(ctx.Request) {
+			http.Redirect(ctx.Response, ctx.Request, oidcLoginFailedPath, http.StatusSeeOther)
+			return nil
+		}
 		return ctx.Error(http.StatusInternalServerError, "OIDC login failed: "+err.Error())
 	}
 
@@ -1591,6 +1595,9 @@ func (s *RESTServer) handleUpdateSoul(ctx *Context) error {
 	soul.CreatedAt = existing.CreatedAt
 	soul.UpdatedAt = time.Now()
 	mergeSoulSecrets(existing, &soul)
+	if key := redactedSoulKey(&soul); key != "" {
+		return ctx.Error(http.StatusBadRequest, "enter "+key+" again: stored values are not reused for another address, type or method")
+	}
 	soul.ApplyDefaults()
 
 	if err := soul.Validate(); err != nil {
@@ -3580,7 +3587,10 @@ func (s *RESTServer) loggingMiddleware(handler Handler) Handler {
 			userID = ctx.User.ID
 		}
 		if s.audit != nil {
-			s.audit.LogRequest(redactHeartbeatRequest(ctx.Request), userID, recorder.statusCode, duration, ctx.RequestID)
+			// The event names the client, not the trusted proxy in front.
+			auditReq := *redactHeartbeatRequest(ctx.Request)
+			auditReq.RemoteAddr = s.realIP(ctx.Request)
+			s.audit.LogRequest(&auditReq, userID, recorder.statusCode, duration, ctx.RequestID)
 		}
 
 		s.logger.Info("HTTP request",
@@ -3823,7 +3833,7 @@ func (s *RESTServer) validateJSONMiddleware(handler Handler) Handler {
 				}
 
 				// Check for common injection patterns
-				if containsInjectionPatterns(string(bodyBytes)) {
+				if containsInjectionPatterns(string(bodyBytes)) && !onlyPasswordsMatchInjectionPatterns(ctx.Request.URL.Path, bodyBytes) {
 					s.logger.Warn("Potential injection attack detected",
 						"ip", ctx.Request.RemoteAddr,
 						"path", ctx.Request.URL.Path)
@@ -3839,6 +3849,36 @@ func (s *RESTServer) validateJSONMiddleware(handler Handler) Handler {
 		}
 		return handler(ctx)
 	}
+}
+
+// onlyPasswordsMatchInjectionPatterns reports whether nothing but the
+// passwords in a sign-in or account request look like an injection. They are
+// only ever hashed, and the config file and the CLI accept any characters in
+// them, so refusing "P@@ssw0rd" here locks its owner out.
+func onlyPasswordsMatchInjectionPatterns(path string, body []byte) bool {
+	switch path {
+	case "/api/v1/auth/login", "/api/v1/auth/change-password", "/api/v1/auth/reset-password/confirm",
+		"/api/v1/auth/accept-invite", "/api/v1/members":
+	default:
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return false
+	}
+	for name, value := range fields {
+		switch name {
+		case "password", "current_password", "new_password":
+			var password string
+			if json.Unmarshal(value, &password) == nil {
+				continue
+			}
+		}
+		if containsInjectionPatterns(name) || containsInjectionPatterns(string(value)) {
+			return false
+		}
+	}
+	return true
 }
 
 // containsInjectionPatterns checks for common injection attack patterns

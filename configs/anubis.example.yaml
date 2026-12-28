@@ -47,11 +47,10 @@ storage:
 #   advertise_addr: "203.0.113.10:7946"
 #   cluster_secret: "${ANUBIS_CLUSTER_SECRET}"
 #   discovery:
-#     mode: "gossip"  # mdns | gossip | manual
-#     seeds:
-#       - "jackal-us-01.example.com:7946"
-#       - "jackal-apac-01.example.com:7946"
+#     mode: "manual"
 #   raft:
+#     bootstrap: true               # on the first node only
+#     # join: ["203.0.113.10:7946"] # on every other node, instead of bootstrap
 #     election_timeout: 1000ms
 #     heartbeat_timeout: 300ms
 

@@ -13,6 +13,8 @@ export type SoulFormData = {
   httpMethod: string
   httpValidStatus: string
   httpFollowRedirects: boolean
+  httpHeaders: Array<{ name: string; value: string }>
+  httpBodyContains: string
   tcpSend: string
   tcpExpectRegex: string
   tcpProtocol: '' | 'postgres' | 'mysql'
@@ -77,6 +79,8 @@ export const defaultSoulFormData: SoulFormData = {
   httpMethod: 'GET',
   httpValidStatus: '200',
   httpFollowRedirects: true,
+  httpHeaders: [],
+  httpBodyContains: '',
   tcpSend: '',
   tcpExpectRegex: '',
   tcpProtocol: '',
@@ -279,6 +283,8 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     httpValidStatus: http?.valid_status?.join(', ') || '200',
     // The server leaves it off when omitted; show what a stored monitor does.
     httpFollowRedirects: http ? (http.follow_redirects ?? false) : soul.type !== 'http',
+    httpHeaders: Object.entries(http?.headers ?? {}).map(([name, value]) => ({ name, value: String(value) })),
+    httpBodyContains: http?.body_contains || '',
     tcpSend: tcp?.send || '',
     tcpExpectRegex: tcp?.expect_regex || '',
     tcpProtocol: tcp?.protocol === 'postgres' || tcp?.protocol === 'mysql' ? tcp.protocol : '',
@@ -345,7 +351,9 @@ export function buildSoulPayload(
         method: formData.httpMethod as HttpMethod,
         valid_status: parseNumberList(formData.httpValidStatus, [200]),
         follow_redirects: formData.httpFollowRedirects,
-        headers: {},
+        headers: Object.fromEntries(formData.httpHeaders.filter((h) => h.name.trim()).map((h) => [h.name.trim(), h.value])),
+        // Always present, so that clearing it overrides the stored text.
+        body_contains: formData.httpBodyContains || undefined,
       }
       break
     case 'tcp':
@@ -471,7 +479,7 @@ const protocolKeys = ['http', 'tcp', 'udp', 'dns', 'icmp', 'smtp', 'imap', 'grpc
 const legacyProtocolKeys = ['http_config', 'tcp_config', 'dns_config'] as const
 // Fields the server computes or owns; sending them back is pointless.
 const serverManagedSoulKeys = ['id', 'created_at', 'updated_at', 'status', 'last_check', 'latency', 'flapping'] as const
-// Maps the edit form never shows; an empty map from the form means
+// Maps the edit form never shows (HTTP headers it does); an empty map from the form means
 // "unchanged", not "delete every header".
 const preservedMapKeys = ['headers', 'metadata'] as const
 
@@ -527,6 +535,7 @@ export function mergeSoulEdit(
   if (isRecord(previous) && isRecord(next)) {
     const block: SoulRecord = { ...previous, ...next }
     for (const mapKey of preservedMapKeys) {
+      if (key === 'http') break
       const incoming = next[mapKey]
       if (isRecord(incoming) && Object.keys(incoming).length === 0 && isRecord(previous[mapKey])) {
         block[mapKey] = previous[mapKey]

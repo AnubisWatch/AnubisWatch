@@ -43,10 +43,12 @@ export function Judgments() {
   const [visible, setVisible] = useState(PAGE_SIZE)
 
   const judgments: Judgment[] = judgmentsData || []
+  // Live refreshes load too: only without any data is the result unknown.
+  const unknown = judgments.length === 0 && (loading || Boolean(error))
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await refetch()
+    await Promise.allSettled([refetch()])
     later(() => setRefreshing(false), 500)
   }
 
@@ -60,13 +62,15 @@ export function Judgments() {
     }
   }
 
-  const filteredJudgments = judgments.filter(j => {
-    const matchesFilter = filter === 'all' || j.status === filter
-    const matchesSearch = (j.soul_name?.toLowerCase().includes(search.toLowerCase()) ||
-                         j.region?.toLowerCase().includes(search.toLowerCase()))
+  const cutoff = timeRangeCutoff()
+  const inPeriod = judgments.filter(j => {
     const timestamp = new Date(j.timestamp).getTime()
-    const matchesTimeRange = Number.isFinite(timestamp) && timestamp >= timeRangeCutoff()
-    return matchesFilter && matchesSearch && matchesTimeRange
+    return Number.isFinite(timestamp) && timestamp >= cutoff
+  })
+  const query = search.toLowerCase()
+  const filteredJudgments = inPeriod.filter(j => {
+    const matchesFilter = filter === 'all' || j.status === filter
+    return matchesFilter && [j.soul_name || j.soul_id, j.region || ''].some(text => text.toLowerCase().includes(query))
   })
 
   // Only installs with probe regions have anything to put in the column.
@@ -105,17 +109,16 @@ export function Judgments() {
     URL.revokeObjectURL(url)
   }
 
+  const total = inPeriod.length
+  const passed = inPeriod.filter(j => j.status === 'passed').length
   const stats = {
-    total: judgments.length,
-    passed: judgments.filter(j => j.status === 'passed').length,
-    failed: judgments.filter(j => j.status === 'failed').length,
-    avgLatency: judgments.length > 0
-      ? Math.round(judgments.reduce((acc, j) => acc + j.latency, 0) / judgments.length)
-      : 0,
-    p95Latency: percentile(judgments.map(j => j.latency), 95),
-    successRate: judgments.length > 0
-      ? Math.round((judgments.filter(j => j.status === 'passed').length / judgments.length) * 100)
-      : 0
+    total,
+    passed,
+    failed: inPeriod.filter(j => j.status === 'failed').length,
+    avgLatency: Math.round(inPeriod.reduce((acc, j) => acc + j.latency, 0) / total),
+    p95Latency: percentile(inPeriod.map(j => j.latency), 95),
+    // Rounded down: 100% means that nothing failed.
+    successRate: Math.floor((passed / total) * 1000) / 10
   }
 
   // HTTP-style codes: 2xx/3xx green, 4xx amber, 5xx red. Other protocols'
@@ -130,7 +133,7 @@ export function Judgments() {
   return (
     <div className="space-y-8">
       {/* Header */}
-      <PageHeader title="Checks" lore="Weighings" description="The latest check results of every monitor, from the last 24 hours.">
+      <PageHeader title="Checks" lore="Weighings" description="The latest check results from the last 24 hours: up to 100 per monitor and 500 in total.">
           <button
             onClick={handleRefresh}
             className={`p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all ${refreshing ? 'animate-spin' : ''}`}
@@ -153,14 +156,14 @@ export function Judgments() {
         {[
           { label: 'Checks', value: stats.total, color: 'text-white' },
           { label: 'Passed', value: stats.passed, color: 'text-emerald-400' },
-          { label: 'Failed', value: stats.failed, color: stats.failed > 0 ? 'text-rose-400' : 'text-white' },
+          { label: 'Failed', value: stats.failed, color: !unknown && stats.failed > 0 ? 'text-rose-400' : 'text-white' },
           { label: 'Success Rate', value: stats.total > 0 ? `${stats.successRate}%` : '—', color: 'text-white' },
-          { label: 'Avg Latency', value: `${stats.avgLatency}ms`, color: 'text-white' },
-          { label: 'P95 Latency', value: `${stats.p95Latency}ms`, color: 'text-white' },
+          { label: 'Avg Latency', value: stats.total > 0 ? `${stats.avgLatency}ms` : '—', color: 'text-white' },
+          { label: 'P95 Latency', value: stats.total > 0 ? `${stats.p95Latency}ms` : '—', color: 'text-white' },
         ].map((card) => (
           <div key={card.label} className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-4">
             <p className="text-gray-400 text-sm font-medium">{card.label}</p>
-            <p className={`text-2xl font-bold mt-1 ${card.color}`}>{card.value}</p>
+            <p className={`text-2xl font-bold mt-1 ${card.color}`}>{unknown ? '—' : card.value}</p>
           </div>
         ))}
       </div>
@@ -171,6 +174,7 @@ export function Judgments() {
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
           <input
             type="text"
+            aria-label="Search checks"
             placeholder="Search by monitor or region..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -178,10 +182,11 @@ export function Judgments() {
           />
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="relative">
             <Filter className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
             <select
+              aria-label="Status"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               className="bg-gray-900 border border-gray-700/50 rounded-xl pl-10 pr-8 py-3 text-sm text-white focus:outline-none focus:border-amber-500/50 appearance-none cursor-pointer"
@@ -189,6 +194,8 @@ export function Judgments() {
               <option value="all">All Checks</option>
               <option value="passed">Passed Only</option>
               <option value="failed">Failed Only</option>
+              <option value="degraded">Degraded Only</option>
+              <option value="maintenance">Maintenance Only</option>
             </select>
             <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 pointer-events-none" />
           </div>
@@ -196,6 +203,7 @@ export function Judgments() {
           <div className="relative">
             <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
             <select
+              aria-label="Period"
               value={timeRange}
               onChange={(e) => setTimeRange(e.target.value)}
               className="bg-gray-900 border border-gray-700/50 rounded-xl pl-10 pr-8 py-3 text-sm text-white focus:outline-none focus:border-amber-500/50 appearance-none cursor-pointer"
@@ -208,12 +216,18 @@ export function Judgments() {
         </div>
       </div>
 
+      {error && judgments.length > 0 && (
+        <p role="alert" className="p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl text-sm text-rose-300">
+          Could not refresh, so this may be out of date: {error}
+        </p>
+      )}
+
       {/* Content */}
-      {loading ? (
+      {loading && judgments.length === 0 ? (
         <div className="flex items-center justify-center py-16">
           <div className="w-8 h-8 border-2 border-amber-500/30 border-t-amber-500 rounded-full animate-spin" />
         </div>
-      ) : error ? (
+      ) : error && judgments.length === 0 ? (
         <div className="text-center py-16">
           <XCircle className="w-12 h-12 text-rose-500 mx-auto mb-4" />
           <p className="text-gray-400">{error}</p>

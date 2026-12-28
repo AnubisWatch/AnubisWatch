@@ -56,7 +56,7 @@ export function Cluster() {
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([refetchCluster(), refetchPeers()])
+    await Promise.allSettled([refetchCluster(), refetchPeers()])
     later(() => setRefreshing(false), 500)
   }
 
@@ -82,8 +82,8 @@ export function Cluster() {
   const channels = useChannels()
   const { user } = useAuth()
   const stats = {
-    total_checks: overview?.judgments?.today ?? 0,
-    active_souls: overview?.souls?.total ?? 0,
+    total_checks: overview?.judgments?.today?.toLocaleString() ?? '—',
+    active_souls: overview?.souls?.total?.toLocaleString() ?? '—',
   }
   // The API reports RFC 3339 timestamps; anything else is shown as given.
   const lastContact = (value: string) => {
@@ -100,13 +100,13 @@ export function Cluster() {
     ? [
         { label: 'Healthy servers', value: `${healthyNodes} of ${nodes.length}`, icon: Server, color: healthyNodes === nodes.length ? 'text-emerald-400' : 'text-amber-400' },
         { label: 'Leader', value: leader?.name || leader?.id || clusterData?.leader || 'None', icon: Crown, color: 'text-amber-400' },
-        { label: 'Monitors', value: stats.active_souls.toLocaleString(), icon: Database, color: 'text-white' },
+        { label: 'Monitors', value: stats.active_souls, icon: Database, color: 'text-white' },
         { label: 'Raft term', value: String(term), icon: Activity, color: 'text-white' },
       ]
     : [
         { label: 'Mode', value: 'Standalone', icon: Server, color: 'text-white' },
-        { label: 'Monitors', value: stats.active_souls.toLocaleString(), icon: Database, color: 'text-white' },
-        { label: "Today's Checks", value: stats.total_checks.toLocaleString(), icon: Activity, color: 'text-white' },
+        { label: 'Monitors', value: stats.active_souls, icon: Database, color: 'text-white' },
+        { label: "Today's Checks", value: stats.total_checks, icon: Activity, color: 'text-white' },
         ...(ownMemory ? [{
           label: 'Memory needed',
           value: ownMemory.limit_bytes ? `${formatBytes(ownMemory.used_bytes)} of ${formatBytes(ownMemory.limit_bytes)}` : formatBytes(ownMemory.used_bytes),

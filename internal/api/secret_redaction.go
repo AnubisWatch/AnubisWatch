@@ -592,14 +592,13 @@ func preserveSecretString(existing, incoming string) string {
 	return incoming
 }
 
+// mergeSecretStringMap puts the stored value back for each redacted one. A
+// name that is left out is removed; without a map at all everything is kept.
 func mergeSecretStringMap(existing map[string]string, incoming map[string]string) map[string]string {
 	if incoming == nil {
 		return cloneMapStringString(existing)
 	}
-	merged := cloneMapStringString(existing)
-	if merged == nil {
-		merged = make(map[string]string, len(incoming))
-	}
+	merged := make(map[string]string, len(incoming))
 	for key, value := range incoming {
 		current := existing[key]
 		merged[key] = preserveSecretString(current, value)
@@ -697,6 +696,11 @@ func mergeSoulSecrets(existing, incoming *core.Soul) {
 		// Switching to heartbeat: a fresh token is generated.
 		incoming.Heartbeat.Token = ""
 	}
+	// The API shows a target without its login. That target sent back means
+	// the stored one, not one without a login.
+	if shown, hasLogin := redactTarget(existing.Target); hasLogin && incoming.Target == shown {
+		incoming.Target = existing.Target
+	}
 	// A redaction marker means "reuse the secret already bound to this
 	// endpoint", not "copy it to an arbitrary destination". Refuse all
 	// implicit reuse when either the protocol or target changes.
@@ -705,6 +709,7 @@ func mergeSoulSecrets(existing, incoming *core.Soul) {
 	}
 	if incoming.HTTP != nil && existing.HTTP != nil && strings.EqualFold(existing.HTTP.Method, incoming.HTTP.Method) {
 		incoming.HTTP.Headers = mergeSecretStringMap(existing.HTTP.Headers, incoming.HTTP.Headers)
+		incoming.HTTP.ResponseHeaders = mergeSecretStringMap(existing.HTTP.ResponseHeaders, incoming.HTTP.ResponseHeaders)
 		incoming.HTTP.Body = preserveSecretString(existing.HTTP.Body, incoming.HTTP.Body)
 	}
 	if incoming.TCP != nil && existing.TCP != nil {
@@ -728,14 +733,83 @@ func mergeSoulSecrets(existing, incoming *core.Soul) {
 	}
 }
 
-func mergeChannelSecrets(existing, incoming *core.AlertChannel) error {
-	if existing == nil || incoming == nil || existing.Type != incoming.Type {
+// redactedSoulKey names a setting that would store the redaction marker as its
+// value, or returns "". It would be sent to the monitored server.
+func redactedSoulKey(soul *core.Soul) string {
+	fields := map[string]string{"target": soul.Target}
+	add := func(prefix string, values map[string]string) {
+		for name, value := range values {
+			fields[prefix+name] = value
+		}
+	}
+	if c := soul.HTTP; c != nil {
+		fields["http.body"] = c.Body
+		add("http.headers.", c.Headers)
+		add("http.response_headers.", c.ResponseHeaders)
+	}
+	if c := soul.TCP; c != nil {
+		fields["tcp.send"] = c.Send
+	}
+	if c := soul.UDP; c != nil {
+		fields["udp.send_hex"] = c.SendHex
+	}
+	if c := soul.SMTP; c != nil && c.Auth != nil {
+		fields["smtp.auth.password"] = c.Auth.Password
+	}
+	if c := soul.IMAP; c != nil && c.Auth != nil {
+		fields["imap.auth.password"] = c.Auth.Password
+	}
+	if c := soul.GRPC; c != nil {
+		add("grpc.metadata.", c.Metadata)
+	}
+	if c := soul.WebSocket; c != nil {
+		fields["websocket.send"] = c.Send
+		add("websocket.headers.", c.Headers)
+	}
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		if fields[key] == redactedSecretValue {
+			return key
+		}
+	}
+	return ""
+}
+
+// clearableChannelFields are optional settings without a credential: an empty
+// value removes them. For any other field it means "keep what is stored".
+var clearableChannelFields = []string{"username", "server"}
+
+// clearChannelFields drops the settings the caller emptied from both sides,
+// and with a user name its password. It reports whether that changes the
+// destination: without a server ntfy.sh is used.
+func clearChannelFields(existing, incoming *core.AlertChannel) (movedAway bool) {
+	stored, sent := cloneMapStringAny(existing.Config), cloneMapStringAny(incoming.Config)
+	for _, key := range clearableChannelFields {
+		if value, ok := sent[key].(string); !ok || strings.TrimSpace(value) != "" {
+			continue
+		}
+		old, _ := stored[key].(string)
+		movedAway = movedAway || (key == "server" && old != "")
+		delete(stored, key)
+		delete(sent, key)
+		if password, _ := sent["password"].(string); key == "username" && isRedactedSecretString(password) {
+			delete(stored, "password")
+			delete(sent, "password")
+		}
+	}
+	existing.Config, incoming.Config = stored, sent
+	return movedAway
+}
+
+func mergeChannelSecrets(stored, incoming *core.AlertChannel) error {
+	if stored == nil || incoming == nil || stored.Type != incoming.Type {
 		return nil
 	}
+	existing := &core.AlertChannel{Config: stored.Config}
+	movedAway := clearChannelFields(existing, incoming)
 	// When the destination endpoint changes, the caller must re-enter secrets
 	// explicitly. Preserving a [REDACTED] credential on a different destination
 	// would leak the credential to an attacker-controlled endpoint.
-	if channelDestinationChanged(existing.Config, incoming.Config) {
+	if movedAway || channelDestinationChanged(existing.Config, incoming.Config) {
 		if hasRedactedConfigValues(incoming.Config) {
 			return fmt.Errorf("channel destination changed: secrets must be re-entered for the new destination")
 		}

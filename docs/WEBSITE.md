@@ -175,7 +175,7 @@ Animated diagram showing:
 ### How It Works
 
 #### Step 1: Cluster Formation
-Nodes discover each other via mDNS (LAN), gossip (WAN), or manual seeds. Raft elects a Pharaoh (leader).
+A node joins through the address of any member. Raft elects a Pharaoh (leader).
 
 #### Step 2: Check Distribution
 The Pharaoh distributes souls (monitors) across jackals (nodes). Strategies: round-robin, region-aware, latency-optimized.

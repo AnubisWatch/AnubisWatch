@@ -280,50 +280,24 @@ func (c *DNSChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 		return c.judgePropagation(ctx, soul, cfg, nameservers, start)
 	}
 
-	// DNSSEC validation
-	var dnssecAssertion core.AssertionResult
-	dnssecRequested := cfg.DNSSECValidate
-
-	if dnssecRequested {
-		// Query for RRSIG records to check DNSSEC support
-		rrsigRecords, adFlag, err := c.queryDNSSEC(ctx, soul.Target, nameservers[0])
-		if err != nil {
-			// DNSSEC query failed - domain may not be signed
-			dnssecAssertion = core.AssertionResult{
-				Type:     "dnssec",
-				Expected: "signed",
-				Actual:   fmt.Sprintf("query failed: %s", err),
-				Passed:   false,
-			}
-		} else if !adFlag && len(rrsigRecords) == 0 {
-			// No DNSSEC signatures found - domain is not signed
-			dnssecAssertion = core.AssertionResult{
-				Type:     "dnssec",
-				Expected: "signed",
-				Actual:   "not signed (no RRSIG records)",
-				Passed:   false,
-			}
-		} else if adFlag {
-			// AD flag set = server validated the DNSSEC chain
-			dnssecAssertion = core.AssertionResult{
-				Type:     "dnssec",
-				Expected: "signed",
-				Actual:   "valid (AD flag set by resolver)",
-				Passed:   true,
-			}
-		} else if len(rrsigRecords) > 0 {
-			// RRSIG records present but AD not set - domain is signed but chain couldn't be validated
-			dnssecAssertion = core.AssertionResult{
-				Type:     "dnssec",
-				Expected: "validated",
-				Actual:   "signed but not validated (AD not set)",
-				Passed:   false,
-			}
+	// Ask the nameservers in turn until one answers. "No such name" is an answer.
+	var records []string
+	var err error
+	nameserver := ""
+	for i, ns := range nameservers {
+		got, nsErr := c.resolveWithin(ctx, len(nameservers)-i, soul.Target, recordType, ns)
+		if i == 0 || nsErr == nil {
+			records, err, nameserver = got, nsErr, ns
+		}
+		var dnsErr *net.DNSError
+		if nsErr == nil || ctx.Err() != nil {
+			break
+		}
+		if errors.As(nsErr, &dnsErr) && dnsErr.IsNotFound {
+			err = nsErr
+			break
 		}
 	}
-
-	// Single nameserver query
-	records, err := c.resolve(ctx, soul.Target, recordType, nameservers[0])
 	duration := time.Since(start)
 
 	if err != nil {
@@ -339,6 +313,12 @@ func (c *DNSChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 				ResolvedAddresses: []string{},
 			},
 		}, nil
+	}
+
+	dnssecRequested := cfg.DNSSECValidate
+	var dnssecAssertion core.AssertionResult
+	if dnssecRequested {
+		dnssecAssertion = c.checkDNSSEC(ctx, soul.Target, nameserver)
 	}
 
 	judgment := &core.Judgment{
@@ -410,6 +390,36 @@ func (c *DNSChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 	return judgment, nil
 }
 
+// resolveWithin is resolve with an equal share of the time left for each of the
+// remaining nameservers, so one that never answers leaves time for the next.
+func (c *DNSChecker) resolveWithin(ctx context.Context, remaining int, domain, recordType, nameserver string) ([]string, error) {
+	if deadline, ok := ctx.Deadline(); ok && remaining > 1 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
+		defer cancel()
+	}
+	return c.resolve(ctx, domain, recordType, nameserver)
+}
+
+// checkDNSSEC asks whether nameserver returns domain signed and validated.
+func (c *DNSChecker) checkDNSSEC(ctx context.Context, domain, nameserver string) core.AssertionResult {
+	signatures, validated, err := c.queryDNSSEC(ctx, domain, nameserver)
+	result := core.AssertionResult{Type: "dnssec", Expected: "signed"}
+	switch {
+	case err != nil:
+		result.Actual = fmt.Sprintf("query failed: %s", err)
+	case validated:
+		result.Actual = "valid (AD flag set by resolver)"
+		result.Passed = true
+	case len(signatures) == 0:
+		result.Actual = "not signed (no RRSIG records)"
+	default:
+		result.Expected = "validated"
+		result.Actual = "signed but not validated (AD not set)"
+	}
+	return result
+}
+
 // judgePropagation checks DNS propagation across multiple nameservers
 func (c *DNSChecker) judgePropagation(ctx context.Context, soul *core.Soul, cfg *core.DNSConfig, nameservers []string, start time.Time) (*core.Judgment, error) {
 	recordType := strings.ToUpper(cfg.RecordType)
@@ -419,9 +429,10 @@ func (c *DNSChecker) judgePropagation(ctx context.Context, soul *core.Soul, cfg 
 
 	results := make(map[string]bool, len(nameservers))
 	var resolvedRecords []string
+	answered := "" // the first nameserver that has the expected records
 
-	for _, ns := range nameservers {
-		records, err := c.resolve(ctx, soul.Target, recordType, ns)
+	for i, ns := range nameservers {
+		records, err := c.resolveWithin(ctx, len(nameservers)-i, soul.Target, recordType, ns)
 		if err != nil {
 			results[ns] = false
 			continue
@@ -448,6 +459,9 @@ func (c *DNSChecker) judgePropagation(ctx context.Context, soul *core.Soul, cfg 
 			results[ns] = len(records) > 0
 		}
 
+		if answered == "" && results[ns] {
+			answered = ns
+		}
 		if len(resolvedRecords) == 0 && len(records) > 0 {
 			resolvedRecords = records
 		}
@@ -478,8 +492,12 @@ func (c *DNSChecker) judgePropagation(ctx context.Context, soul *core.Soul, cfg 
 		message = fmt.Sprintf("DNS %s propagation %.0f%% below threshold %d%%",
 			recordType, propagationPercent, threshold)
 	}
+	if propagated == 0 {
+		status = core.SoulDead
+		message = fmt.Sprintf("DNS %s: none of %d nameservers has the expected answer", recordType, len(nameservers))
+	}
 
-	return &core.Judgment{
+	judgment := &core.Judgment{
 		ID:         core.GenerateID(),
 		SoulID:     soul.ID,
 		Timestamp:  time.Now().UTC(),
@@ -491,7 +509,17 @@ func (c *DNSChecker) judgePropagation(ctx context.Context, soul *core.Soul, cfg 
 			ResolvedAddresses: resolvedRecords,
 			PropagationResult: results,
 		},
-	}, nil
+	}
+	if cfg.DNSSECValidate && answered != "" {
+		dnssec := c.checkDNSSEC(ctx, soul.Target, answered)
+		judgment.Details.DNSSECValid = &dnssec.Passed
+		judgment.Details.Assertions = append(judgment.Details.Assertions, dnssec)
+		if !dnssec.Passed {
+			judgment.Status = core.SoulDead
+			judgment.Message = fmt.Sprintf("DNSSEC validation failed: %s", dnssec.Actual)
+		}
+	}
+	return judgment, nil
 }
 
 // queryDNSSEC queries a nameserver with DNSSEC (DO bit set) and returns
@@ -855,7 +883,7 @@ func queryDNS(ctx context.Context, dial dnsDialFunc, nameserver, domain string, 
 	}
 	records := dnsAnswers(reply, qtype)
 	if len(records) == 0 {
-		return nil, fmt.Errorf("lookup %s on %s: no %s record", domain, nameserver, strings.TrimPrefix(qtype.String(), "Type"))
+		return nil, &net.DNSError{Err: fmt.Sprintf("no %s record", strings.TrimPrefix(qtype.String(), "Type")), Name: domain, Server: nameserver, IsNotFound: true}
 	}
 	return records, nil
 }
@@ -891,7 +919,7 @@ func askDNS(ctx context.Context, dial dnsDialFunc, nameserver, domain string, qt
 		return nil, err
 	}
 	if reply.RCode != dnsmessage.RCodeSuccess {
-		return nil, fmt.Errorf("lookup %s on %s: %s", domain, nameserver, strings.TrimPrefix(reply.RCode.String(), "RCode"))
+		return nil, &net.DNSError{Err: strings.TrimPrefix(reply.RCode.String(), "RCode"), Name: domain, Server: nameserver, IsNotFound: reply.RCode == dnsmessage.RCodeNameError}
 	}
 	return reply, nil
 }

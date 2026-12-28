@@ -62,6 +62,12 @@ func (c *HTTPChecker) Validate(soul *core.Soul) error {
 		return targetError("target", err)
 	}
 
+	// The answer to HEAD has no body.
+	if h := soul.HTTP; h != nil && strings.EqualFold(h.Method, http.MethodHead) &&
+		(h.BodyContains != "" || h.BodyRegex != "" || len(h.JSONPath) > 0 || h.JSONSchema != "") {
+		return configError("http.method", "the answer to HEAD has no body to check; use GET")
+	}
+
 	// A pattern that does not compile can never match.
 	if soul.HTTP != nil && soul.HTTP.BodyRegex != "" {
 		if _, err := regexp.Compile(soul.HTTP.BodyRegex); err != nil {
@@ -267,7 +273,10 @@ func (c *HTTPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	}
 
 	// Get cached transport and create client
-	transport := c.getTransport(cfg, soul.Timeout.Duration)
+	// Each check opens its own connection: one kept from an earlier check would
+	// hide that the service accepts no new ones or has another certificate.
+	transport := c.getTransport(cfg, soul.Timeout.Duration).Clone()
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   soul.Timeout.Duration,

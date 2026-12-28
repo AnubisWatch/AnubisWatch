@@ -4,6 +4,7 @@ import { ArrowLeft, Save, X } from 'lucide-react'
 import { useSoul } from '../api/hooks'
 import { SoulProtocolFields } from '../components/SoulProtocolFields'
 import { SoulReliabilityFields } from '../components/SoulReliabilityFields'
+import { TagsField } from '../components/TagsField'
 import {
   buildSoulPayload,
   defaultSoulFormData,
@@ -167,6 +168,8 @@ export function SoulEdit() {
             />
           </div>
         </div>
+
+        <TagsField tags={formData.tags} onChange={(tags) => setFormData({ ...formData, tags })} />
 
         <SoulReliabilityFields formData={formData} setFormData={setFormData} />
 

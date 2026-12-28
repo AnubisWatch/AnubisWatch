@@ -603,6 +603,9 @@ func isBcryptHash(password string) bool {
 		strings.HasPrefix(password, "$2y$")
 }
 
+// MaxPasswordBytes is the longest password bcrypt can hash.
+const MaxPasswordBytes = 72
+
 func validateAdminPassword(password string) error {
 	normalized := strings.ToLower(strings.NewReplacer("_", "", "-", "", " ", "").Replace(password))
 	defaults := map[string]bool{
@@ -616,6 +619,9 @@ func validateAdminPassword(password string) error {
 
 	if len(password) < 12 {
 		return fmt.Errorf("password must be at least 12 characters")
+	}
+	if len(password) > MaxPasswordBytes {
+		return fmt.Errorf("password must be at most %d bytes", MaxPasswordBytes)
 	}
 
 	var hasUpper, hasLower, hasDigit, hasSpecial bool

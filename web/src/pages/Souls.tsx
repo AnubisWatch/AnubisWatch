@@ -14,7 +14,7 @@ import {
   RefreshCw,
   Wifi
 } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useSoulStore } from '../stores/soulStore'
 import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import type { Soul } from '../api/client'
@@ -67,6 +67,9 @@ export function Souls() {
   // The header search box links here with ?q=.
   const [searchParams] = useSearchParams()
   const [search, setSearch] = useState(() => searchParams.get('q') ?? '')
+  const headerSearch = searchParams.get('q')
+  const { key: visit } = useLocation()
+  useEffect(() => { if (headerSearch !== null) setSearch(headerSearch) }, [headerSearch, visit])
   const [filter, setFilter] = useState('all')
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list')
   const [refreshing, setRefreshing] = useState(false)

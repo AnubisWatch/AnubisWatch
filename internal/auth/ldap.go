@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/tls"
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
 	"sync"
@@ -67,6 +68,11 @@ func (l *LDAPAuthenticator) SetMemberQuota(check func(workspace string, current 
 	l.local.SetMemberQuota(check)
 }
 
+// ldapTimeout bounds connecting to the directory and each of its answers.
+// Without the second a directory that accepts connections but is stuck kept
+// every sign-in waiting, the local fallback included.
+var ldapTimeout = 10 * time.Second
+
 // Login validates credentials against LDAP and creates a session
 func (l *LDAPAuthenticator) Login(email, password string) (*api.User, string, error) {
 	return l.LoginFrom(email, password, "")
@@ -76,9 +82,21 @@ func (l *LDAPAuthenticator) Login(email, password string) (*api.User, string, er
 // own lockout policy; the address keys the local fallback's brute-force
 // protection.
 func (l *LDAPAuthenticator) LoginFrom(email, password, clientIP string) (*api.User, string, error) {
+	// The configured administrator is a local account, which the directory can
+	// never sign in (ProvisionExternalUser). Without the local password nobody
+	// could manage a server whose directory is up.
+	if l.local.isConfiguredAdmin(email) {
+		return l.local.LoginFrom(email, password, clientIP)
+	}
+
 	// Try LDAP first
 	user, err := l.ldapLogin(email, password)
 	if err != nil {
+		// The caller only learns "invalid credentials"; the operator has to
+		// see everything that is not a mistyped password.
+		if !isWrongLDAPPassword(err) {
+			slog.Warn("LDAP sign-in failed", "error", err)
+		}
 		// Only fall back to local auth for unreachable LDAP server.
 		// Authentication failures (invalid credentials, account locked) do NOT
 		// fall back — this prevents a misconfigured LDAP server (e.g. anonymous
@@ -87,6 +105,13 @@ func (l *LDAPAuthenticator) LoginFrom(email, password, clientIP string) (*api.Us
 			return l.local.LoginFrom(email, password, clientIP)
 		}
 		return nil, "", err
+	}
+
+	// The directory knows the role an administrator gave the account since its
+	// first sign-in.
+	resolved, err := l.local.ResolveExternalUser(user)
+	if err != nil {
+		return nil, "", fmt.Errorf("LDAP account: %w", err)
 	}
 
 	// Create session — ldapLogin already populated l.users with the LDAP user
@@ -107,7 +132,14 @@ func (l *LDAPAuthenticator) LoginFrom(email, password, clientIP string) (*api.Us
 	}
 	l.mu.Unlock()
 
-	return copyUser(user), token, nil
+	return resolved, token, nil
+}
+
+// isWrongLDAPPassword reports whether err is the directory refusing the
+// user's own name and password.
+func isWrongLDAPPassword(err error) bool {
+	return strings.HasPrefix(err.Error(), "LDAP bind failed") &&
+		ldap.IsErrorAnyOf(err, ldap.LDAPResultInvalidCredentials, ldap.ErrorEmptyPassword)
 }
 
 // sweepExpiredTokensLocked drops expired sessions. Caller must hold l.mu for
@@ -120,14 +152,16 @@ func (l *LDAPAuthenticator) sweepExpiredTokensLocked(now time.Time) {
 	}
 }
 
-// ldapLogin authenticates against LDAP server
+// ldapLogin authenticates against LDAP server and returns a copy of the
+// account.
 func (l *LDAPAuthenticator) ldapLogin(email, password string) (*api.User, error) {
 	// Connect to LDAP server
-	conn, err := ldap.DialURL(l.cfg.URL, ldap.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}))
+	conn, err := ldap.DialURL(l.cfg.URL, ldap.DialWithDialer(&net.Dialer{Timeout: ldapTimeout}))
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to LDAP: %w", err)
 	}
 	defer conn.Close()
+	conn.SetTimeout(ldapTimeout)
 
 	// Start TLS if not already using ldaps
 	if !strings.HasPrefix(l.cfg.URL, "ldaps://") {
@@ -145,9 +179,10 @@ func (l *LDAPAuthenticator) ldapLogin(email, password string) (*api.User, error)
 		return nil, fmt.Errorf("LDAP bind failed: %w", err)
 	}
 
-	// Search for user attributes if bind DN is configured
+	// Search for user attributes if a service account is configured. A bind DN
+	// with {{mail}} is the pattern of the users' own DN instead (buildUserDN).
 	var name string
-	if l.cfg.BindDN != "" {
+	if l.cfg.BindDN != "" && !strings.Contains(l.cfg.BindDN, "{{mail}}") {
 		// Re-bind with service account to search
 		if err := conn.Bind(l.cfg.BindDN, l.cfg.BindPassword); err != nil {
 			return nil, fmt.Errorf("LDAP service bind failed: %w", err)
@@ -201,10 +236,10 @@ func (l *LDAPAuthenticator) ldapLogin(email, password string) (*api.User, error)
 	defer l.mu.Unlock()
 	if user, ok := l.users[provisioned.ID]; ok {
 		user.Email, user.Name = provisioned.Email, provisioned.Name
-		return user, nil
+		return copyUser(user), nil
 	}
 	l.users[provisioned.ID] = provisioned
-	return provisioned, nil
+	return copyUser(provisioned), nil
 }
 
 // buildUserDN constructs the DN for a user from email
@@ -292,11 +327,13 @@ func (l *LDAPAuthenticator) isConnectionFailure(err error) bool {
 		"failed to connect",
 		"connection refused",
 		"timeout",
+		"timed out",
 		"no such host",
 		"network unreachable",
 		"i/o timeout",
 		"connection reset",
 		"use of closed",
+		"unable to read ldap response packet", // hung up without an answer
 	}
 	for _, m := range connectionMarkers {
 		if strings.Contains(strings.ToLower(msg), m) {

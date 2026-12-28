@@ -2132,4 +2132,7 @@ func warnUnimplementedConfig(cfg *core.Config, logger *slog.Logger) {
 	if cfg.Necropolis.Distribution.Redundancy > 1 && !cfg.Necropolis.Enabled {
 		logger.Warn("necropolis.distribution.redundancy has no effect without necropolis.enabled: a single node probes each soul once")
 	}
+	if cfg.Necropolis.Enabled && len(cfg.Necropolis.Discovery.Seeds) > 0 {
+		logger.Warn("necropolis.discovery.seeds is not used: without raft.join or raft.peers this node forms a cluster of its own; list the seeds in necropolis.raft.join instead", "seeds", cfg.Necropolis.Discovery.Seeds)
+	}
 }

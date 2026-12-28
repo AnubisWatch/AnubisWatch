@@ -2194,6 +2194,10 @@ func (s *Server) StreamVerdicts(req *v1.StreamRequest, stream v1.AnubisWatchServ
 	}
 }
 
+// errInitialPassword refuses an account that still has its initial password.
+// It can only be changed over REST, which refuses everything else as well.
+var errInitialPassword = status.Error(codes.PermissionDenied, "password change required: set a new password with PUT /api/v1/auth/change-password")
+
 // authInterceptor is a gRPC unary interceptor for authentication
 func (s *Server) authInterceptor(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
 	// Extract token from metadata
@@ -2219,6 +2223,10 @@ func (s *Server) authInterceptor(ctx context.Context, req interface{}, info *grp
 			s.logger.Warn("gRPC authentication failed", "error", err, "method", info.FullMethod)
 		}
 		return nil, authError(err, "invalid token")
+	}
+
+	if user.MustChangePassword {
+		return nil, errInitialPassword
 	}
 
 	// Add user to context
@@ -2253,6 +2261,10 @@ func (s *Server) authStreamInterceptor(srv interface{}, ss grpc.ServerStream, in
 			s.logger.Warn("gRPC stream authentication failed", "error", err, "method", info.FullMethod)
 		}
 		return authError(err, "invalid token")
+	}
+
+	if user.MustChangePassword {
+		return errInitialPassword
 	}
 
 	// Add user to context, and the token so the stream can re-check it

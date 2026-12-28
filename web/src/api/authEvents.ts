@@ -29,6 +29,18 @@ export function dispatchAuthSessionChanged(change: AuthSessionChange) {
   }
 }
 
+/** The server ends every session of an account whose password changed. */
+export function signInAfterPasswordChange() {
+  leaving = true
+  // Loads the page anew. Announcing the end of the session here would let the
+  // router go to /login first, without the reason.
+  window.location.href = '/login?password_changed=1'
+}
+
+let leaving = false
+/** True once the browser is on its way to the sign-in page. */
+export const isLeavingForSignIn = () => leaving
+
 export function dispatchAuthTokenChanged() {
   dispatchAuthSessionChanged({ state: 'resync' })
 }

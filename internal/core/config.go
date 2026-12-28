@@ -630,6 +630,10 @@ func SaveConfig(path string, config *Config) error {
 func DefaultConfigFromEnv() (*Config, error) {
 	c := GenerateDefaultConfig()
 	c.applyEnvOverrides()
+	// Without a file, nodes are found through --join: peer discovery was never
+	// on here, and it needs a cluster secret and another open port.
+	c.Necropolis.Discovery.Mode = "manual"
+	c.setDefaults()
 	if err := c.Server.validate(); err != nil {
 		return nil, err
 	}
