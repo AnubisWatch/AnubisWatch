@@ -572,6 +572,8 @@ paths:
       responses:
         '302':
           description: Redirect to the identity provider
+        '303':
+          description: The identity provider cannot be reached or its metadata is unusable; a browser (Accept includes text/html) is sent to /login?sso_error=1
         '404':
           description: OIDC is not configured
   /api/v1/auth/reset-password:
@@ -602,6 +604,8 @@ paths:
       responses:
         '200':
           description: Reset requested (response is identical for unknown addresses)
+        '503':
+          description: Authentication is temporarily unavailable (the cluster has no quorum); retry
   /api/v1/auth/reset-password/confirm:
     post:
       summary: Complete a password reset
@@ -3281,6 +3285,8 @@ paths:
       responses:
         '101':
           description: Upgrade
+        '403':
+          description: The account must change its initial password first
       summary: WebSocket
       tags:
       - WebSocket

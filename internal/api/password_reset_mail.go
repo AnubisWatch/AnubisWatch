@@ -116,6 +116,9 @@ func (s *RESTServer) requestPasswordResetByEmail(ctx *Context, email string) err
 		token, recipient, err := s.requestPasswordReset(email)
 		if err != nil {
 			s.logger.Error("password reset request failed", "error", err)
+			if isAuthUnavailable(err) {
+				return authTemporarilyUnavailable(ctx)
+			}
 			return ctx.Error(http.StatusInternalServerError, "failed to request password reset")
 		}
 		if token != "" && !s.resetMail.queue.Enqueue(s.resetMail.message(recipient, token)) {

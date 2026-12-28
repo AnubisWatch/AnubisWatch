@@ -59,6 +59,21 @@ func remotePeerIP(r *http.Request) string {
 	return host
 }
 
+// parseForwardedHop reads one X-Forwarded-For entry. Some proxies (Azure
+// Application Gateway) append the client's port to its address.
+func parseForwardedHop(hop string) net.IP {
+	if ip := net.ParseIP(hop); ip != nil {
+		return ip
+	}
+	if host, _, err := net.SplitHostPort(hop); err == nil {
+		return net.ParseIP(host)
+	}
+	if strings.HasPrefix(hop, "[") && strings.HasSuffix(hop, "]") {
+		return net.ParseIP(hop[1 : len(hop)-1])
+	}
+	return nil
+}
+
 // resolveClientIP returns the client address used for rate limiting,
 // lockouts and connection caps.
 //
@@ -83,7 +98,7 @@ func resolveClientIP(r *http.Request, trusted trustedProxyMatcher) string {
 			if hop == "" {
 				continue
 			}
-			ip := net.ParseIP(hop)
+			ip := parseForwardedHop(hop)
 			if ip == nil {
 				return client
 			}

@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,10 @@ type OIDCAuthenticator struct {
 	jwksTTL     time.Duration
 }
 
+// jwksMinRefresh is how soon the provider's keys are fetched again because a
+// token names one that is not among them.
+const jwksMinRefresh = time.Minute
+
 type oidcState struct {
 	Email     string    `json:"email"`
 	Nonce     string    `json:"nonce"` // CSRF protection: binds state to session
@@ -68,6 +73,8 @@ type oidcConfig struct {
 	UserInfoURL string   `json:"userinfo_endpoint"`
 	JWKSURI     string   `json:"jwks_uri"`
 	Scopes      []string `json:"scopes_supported"`
+	// TokenAuthMethods lists how a client may authenticate at TokenURL.
+	TokenAuthMethods []string `json:"token_endpoint_auth_methods_supported"`
 }
 
 // JWK types for signature verification
@@ -340,7 +347,13 @@ func (o *OIDCAuthenticator) OIDCLoginURL() (string, string, string, error) {
 	// Build authorization URL.
 	// The nonce must be sent here: parseIDToken requires the ID token to echo it,
 	// and a provider can only pass through a value it received (OIDC Core §3.1.2.1).
-	redirectURL := cfg.AuthURL + "?" +
+	// The endpoint may have a query of its own, which must be kept (RFC 6749
+	// section 3.1).
+	separator := "?"
+	if strings.Contains(cfg.AuthURL, "?") {
+		separator = "&"
+	}
+	redirectURL := cfg.AuthURL + separator +
 		"response_type=code" +
 		"&client_id=" + url.QueryEscape(o.config.ClientID) +
 		"&redirect_uri=" + url.QueryEscape(o.config.RedirectURL) +
@@ -437,21 +450,36 @@ func (o *OIDCAuthenticator) OIDCCallback(code, state, nonce string) (*api.User, 
 	}
 	o.users[user.ID] = user
 	o.users[user.Email] = user // Index by email for lookup
+	current := copyUser(user)
 	o.mu.Unlock()
+	// The directory knows the role an administrator gave the account since
+	// its first sign-in.
+	resolved, err := o.local.ResolveExternalUser(current)
+	if err != nil {
+		return nil, "", fmt.Errorf("OIDC account: %w", err)
+	}
 
 	// Generate session token
 	token, err := generateToken()
 	if err != nil {
 		return nil, "", err
 	}
+	now := time.Now()
 	o.mu.Lock()
+	// Reclaim expired sessions on insert, like the login states above: nothing
+	// else removes one whose token is not presented again.
+	for key, sess := range o.tokens {
+		if sess == nil || now.After(sess.ExpiresAt) {
+			delete(o.tokens, key)
+		}
+	}
 	o.tokens[token] = &session{
-		UserID:    user.ID,
-		ExpiresAt: time.Now().Add(24 * time.Hour),
+		UserID:    resolved.ID,
+		ExpiresAt: now.Add(24 * time.Hour),
 	}
 	o.mu.Unlock()
 
-	return copyUser(user), token, nil
+	return resolved, token, nil
 }
 
 // fetchOIDCConfig fetches and validates the OIDC discovery document.
@@ -523,8 +551,14 @@ func (o *OIDCAuthenticator) exchangeCodePKCE(code, codeVerifier string) (*tokenR
 	data.Set("grant_type", "authorization_code")
 	data.Set("code", code)
 	data.Set("redirect_uri", o.config.RedirectURL)
-	data.Set("client_id", o.config.ClientID)
-	data.Set("client_secret", o.config.ClientSecret)
+	// The secret goes in the body unless the provider says it only takes HTTP
+	// Basic.
+	basicAuth := slices.Contains(cfg.TokenAuthMethods, "client_secret_basic") &&
+		!slices.Contains(cfg.TokenAuthMethods, "client_secret_post")
+	if !basicAuth {
+		data.Set("client_id", o.config.ClientID)
+		data.Set("client_secret", o.config.ClientSecret)
+	}
 	if codeVerifier != "" {
 		data.Set("code_verifier", codeVerifier)
 	}
@@ -542,6 +576,9 @@ func (o *OIDCAuthenticator) exchangeCodePKCE(code, codeVerifier string) (*tokenR
 		return nil, fmt.Errorf("failed to create token request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if basicAuth {
+		req.SetBasicAuth(url.QueryEscape(o.config.ClientID), url.QueryEscape(o.config.ClientSecret))
+	}
 	resp, err := oidcHTTPClient(tokenURL).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("token request failed: %w", err)
@@ -667,6 +704,22 @@ func (o *OIDCAuthenticator) fetchJWKs() (*jwkSet, error) {
 	return &jwks, nil
 }
 
+// expireJWKs makes the next fetchJWKs ask the provider again if seen, a set
+// that lacks a key, is still the cached one and older than jwksMinRefresh. It
+// reports whether another look is worthwhile.
+func (o *OIDCAuthenticator) expireJWKs(seen *jwkSet) bool {
+	o.jwksMu.Lock()
+	defer o.jwksMu.Unlock()
+	if o.jwks != seen {
+		return true
+	}
+	if time.Since(o.jwksFetched) < jwksMinRefresh {
+		return false
+	}
+	o.jwks = nil
+	return true
+}
+
 // findKeyForJWT finds the matching public key for a JWT based on the kid header
 func (o *OIDCAuthenticator) findKeyForJWT(headers map[string]interface{}) (*cryptoKey, error) {
 	kid, _ := headers["kid"].(string)
@@ -691,6 +744,10 @@ func (o *OIDCAuthenticator) findKeyForJWT(headers map[string]interface{}) (*cryp
 	}
 
 	if kid != "" {
+		// The provider may have replaced its keys since they were fetched.
+		if o.expireJWKs(jwks) {
+			return o.findKeyForJWT(headers)
+		}
 		return nil, fmt.Errorf("no matching key found for kid=%s", kid)
 	}
 	// If no kid in JWT, return first usable key

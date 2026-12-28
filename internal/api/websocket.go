@@ -231,6 +231,12 @@ func (s *WebSocketServer) HandleConnection(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// An account with its initial password may only change it (requireAuth).
+	if user.MustChangePassword {
+		http.Error(w, "Forbidden: password change required", http.StatusForbidden)
+		return
+	}
+
 	// Use authenticated user's workspace only — never trust client-supplied
 	// workspace query parameter (was a tenant isolation bypass).
 	workspace := user.Workspace

@@ -429,7 +429,10 @@ mail:
 The configured `admin_password` seeds the account on first start. A password
 changed later (dashboard **Settings → Change Password** or the API) is stored
 hashed in `<storage.path>/sessions.json` and takes precedence over the config
-file after a restart. To recover a lost password, stop the server and run:
+file after a restart, until `admin_password` itself is changed: the new value
+then applies from the next start and signs the admin out everywhere. Naming
+another account in `admin_email` makes it an owner of `default`. Passwords are
+12 to 72 bytes long. To recover a lost password, stop the server and run:
 
 ```bash
 anubis admin reset-password            # prompts; or --password-stdin
@@ -473,7 +476,7 @@ pending invitations per workspace when `tenants.enabled` is set.
 | `issuer` | string | - | **Yes** | OIDC issuer URL |
 | `client_id` | string | - | **Yes** | OAuth client ID |
 | `client_secret` | string | - | **Yes** | OAuth client secret |
-| `redirect_url` | string | - | **Yes** | Callback URL registered at the provider. The scopes are always `openid profile email` |
+| `redirect_url` | string | - | **Yes** | Callback URL registered at the provider: `<server URL>/api/v1/auth/oidc/callback`. The scopes are always `openid profile email` |
 | `allow_unverified_email` | boolean | `false` | No | Accept identities without `email_verified: true`. Accounts are matched by email, so leave this off unless the provider never sends the claim and verifies addresses itself |
 
 ### `auth.ldap` Block
@@ -511,7 +514,7 @@ auth:
     issuer: "https://accounts.google.com"
     client_id: "${GOOGLE_OAUTH_CLIENT_ID}"
     client_secret: "${GOOGLE_OAUTH_CLIENT_SECRET}"
-    redirect_url: "https://anubis.example.com/oauth/callback"
+    redirect_url: "https://anubis.example.com/api/v1/auth/oidc/callback"
 ```
 
 ### Example: LDAP (Active Directory)
