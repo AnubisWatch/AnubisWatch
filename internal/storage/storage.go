@@ -1098,9 +1098,20 @@ func (db *CobaltDB) GetIncident(id string) (*core.Incident, error) {
 	return &incident, nil
 }
 
-// ListActiveIncidents returns all non-resolved incidents across workspaces
-// using the workspace index to avoid a full PrefixScan("") sweep.
+// ListActiveIncidents returns all non-resolved incidents across workspaces.
 func (db *CobaltDB) ListActiveIncidents() ([]*core.Incident, error) {
+	incidents, err := db.ListIncidents()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(incidents, func(incident *core.Incident) bool {
+		return incident.Status == core.IncidentResolved
+	}), nil
+}
+
+// ListIncidents returns every incident across workspaces, resolved ones
+// included, using the workspace index to avoid a full PrefixScan("") sweep.
+func (db *CobaltDB) ListIncidents() ([]*core.Incident, error) {
 	workspaces := db.ListWorkspaceIDs()
 	if len(workspaces) == 0 {
 		workspaces = []string{"default"}
@@ -1125,9 +1136,7 @@ func (db *CobaltDB) ListActiveIncidents() ([]*core.Incident, error) {
 			if incident.WorkspaceID == "" {
 				incident.WorkspaceID = strings.SplitN(key, "/", 2)[0]
 			}
-			if incident.Status != core.IncidentResolved {
-				incidents = append(incidents, &incident)
-			}
+			incidents = append(incidents, &incident)
 		}
 	}
 	return incidents, nil

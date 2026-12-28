@@ -170,6 +170,9 @@ start.
 | `hour` | duration | `8760h` | Keep hourly summaries |
 | `day` | duration | `unlimited` | Keep daily summaries |
 
+Incidents are deleted 366 days after they were resolved; this period is fixed.
+An SLA report over older periods does not count them.
+
 Status pages (90 days of uptime bars), soul logs and dashboard queries read raw
 check results, so a `raw` period shorter than 90 days leaves gaps in them.
 
@@ -211,10 +214,10 @@ storage:
 | `enabled` | boolean | `false` | No | Enable cluster mode |
 | `node_name` | string | Auto-generated | No | Human-readable node name |
 | `region` | string | `"default"` | No | Geographic region for routing |
-| `bind_addr` | string | `"0.0.0.0:7946"` | No | Address to bind Raft/gossip |
+| `bind_addr` | string | `"0.0.0.0:7946"` | No | Address to bind Raft |
 | `advertise_addr` | string | Auto-detected | No | `host:port` the other nodes reach this one at (`--advertise-addr`, `ANUBIS_ADVERTISE_ADDR`). A specific `bind_addr` is announced as it is; for a wildcard bind, the address this host uses to reach the join target or its default route. Set it behind NAT or when addresses change |
-| `cluster_secret` | string | - | Conditional | Shared HMAC secret. It authenticates gossip and **every Raft RPC** (votes, pre-votes, AppendEntries, heartbeats, snapshots, forwarded writes, joins); see *Cluster traffic authentication* below. Must be identical on every node. Without it cluster traffic is unauthenticated and the node logs a warning at startup. Leave empty in single-node mode (`anubis serve --single`); the Helm chart enforces presence when `config.necropolis.enabled=true` |
-| `discovery` | object | - | No | Node discovery configuration |
+| `cluster_secret` | string | - | Conditional | Shared HMAC secret. It authenticates **every Raft RPC** (votes, pre-votes, AppendEntries, heartbeats, snapshots, forwarded writes, joins); see *Cluster traffic authentication* below. Must be identical on every node. A cluster without it does not start unless `discovery.mode` is `manual`; its traffic is then unauthenticated and the node logs a warning at startup. Leave empty in single-node mode (`anubis serve --single`); the Helm chart enforces presence when `config.necropolis.enabled=true` |
+| `discovery` | object | - | No | Left over from automatic discovery, which was removed |
 | `raft` | object | - | No | Raft consensus tuning |
 | `distribution` | object | - | No | How souls are shared between nodes |
 
@@ -299,7 +302,7 @@ a different or missing secret cannot talk to the cluster. TLS
 
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
-| `mode` | string | `"mdns"` | No | `mdns`, `gossip`, or `manual` (off). Do not rely on discovery to form a cluster: list the members in `raft.join` or `raft.peers` |
+| `mode` | string | - | No | `manual` allows a cluster without a `cluster_secret`, on a trusted network only. Any other value has no effect: nodes no longer look for each other, list the members in `raft.join` or `raft.peers` |
 | `seeds` | array | - | No | Not used; the server logs a warning when it is set. Use `raft.join` |
 
 ### `necropolis.raft` Block
@@ -491,12 +494,21 @@ pending invitations per workspace when `tenants.enabled` is set.
 | `bind_dn` | string | - | No | Service account DN, used to look up the display name. If it contains `{{mail}}`, it is instead the pattern of the users' own DN |
 | `bind_password` | string | - | With `bind_dn` | Service account password |
 | `user_filter` | string | `(mail={{mail}})` | No | Filter for the display-name lookup; `{{mail}}` is the address the user signs in with |
+| `required_group` | string | - | No | Full DN of a group. Only its direct members may sign in; empty admits every directory user |
 
 A user signs in by binding as `CN=<part before the @>,<base_dn>`, or as the
-`{{mail}}` pattern in `bind_dn`. **There is no group restriction:** every
-directory user who can bind that way may sign in and becomes a viewer of the
-`default` workspace. `user_filter` does not limit who may sign in, and settings
-such as `group_dn` do not exist.
+`{{mail}}` pattern in `bind_dn`. **Without `required_group` every directory user
+who can bind that way may sign in** and becomes a viewer of the `default`
+workspace. `user_filter` does not limit who may sign in.
+
+`required_group` looks for that same DN in the group's `member` or
+`uniqueMember` attribute. The service account must be able to read the group,
+or the users themselves without one. Members of a nested group, an Active
+Directory primary group (`Domain Users`) and `memberUid` groups do not count. A
+user the group does not list, or a group that cannot be read, is refused and
+the reason is in the server log. The group is checked at sign-in: a session
+that is already open lasts up to 24 hours. While the directory is unreachable
+only accounts with a local password can sign in.
 
 ### Example: Local Auth
 
@@ -531,6 +543,7 @@ auth:
     bind_dn: "CN=anubis,CN=Users,DC=example,DC=com"
     bind_password: "${LDAP_BIND_PASSWORD}"
     user_filter: "(userPrincipalName={{mail}})"
+    required_group: "CN=monitoring,OU=Groups,DC=example,DC=com"
 ```
 
 The administrator from `auth.local` always signs in with the local password,

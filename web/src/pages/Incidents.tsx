@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle, Clock, User, Search, Filter } from 'lucide-
 import { api, type AlertRule, type Incident } from '../api/client'
 import { fetchAllPages } from '../api/pagination'
 import { PageHeader } from '../components/PageHeader'
+import { INCIDENT_LIST, RESOLVED_INCIDENTS_SHOWN } from '../api/hooks'
 import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import { formatSeconds } from '../utils/alertConditions'
 import { monitorLink } from '../utils/monitorLink'
@@ -39,6 +40,8 @@ function resolution(by: string): string {
   return `by ${by}`
 }
 
+const atLimit = (resolved: number) => (resolved >= RESOLVED_INCIDENTS_SHOWN ? `${resolved}+` : resolved)
+
 export function Incidents() {
   // Dates follow Settings → Timezone; re-render when it changes.
   useDisplayTimeZone()
@@ -64,7 +67,7 @@ export function Incidents() {
   const fetchIncidents = async () => {
     const sequence = ++request.current
     try {
-      const result = await api.get<Incident[]>('/incidents')
+      const result = await api.get<Incident[]>(INCIDENT_LIST)
       if (sequence !== request.current) return
       setIncidents(result ?? [])
       setKnown(true)
@@ -148,7 +151,7 @@ export function Incidents() {
         </div>
         <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-4">
           <p className="text-gray-400 text-sm">Resolved</p>
-          <p className="text-2xl font-bold text-emerald-400">{known ? resolvedCount : '—'}</p>
+          <p className="text-2xl font-bold text-emerald-400">{known ? atLimit(resolvedCount) : '—'}</p>
         </div>
         <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-4">
           <p className="text-gray-400 text-sm">Critical</p>

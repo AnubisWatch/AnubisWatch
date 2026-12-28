@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2711,6 +2713,23 @@ func (s *RESTServer) handleListIncidents(ctx *Context) error {
 		if incident.WorkspaceID == "" || incident.WorkspaceID == ctx.Workspace {
 			incidents = append(incidents, incident)
 		}
+	}
+	slices.SortFunc(incidents, func(a, b *core.Incident) int {
+		return cmp.Or(b.StartedAt.Compare(a.StartedAt), strings.Compare(a.ID, b.ID))
+	})
+	// A year of resolved incidents is kept; a page asks for the newest ones.
+	if raw := ctx.Request.URL.Query().Get("resolved_limit"); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 0 {
+			return ctx.Error(http.StatusBadRequest, "resolved_limit must be a number, 0 or more")
+		}
+		incidents = slices.DeleteFunc(incidents, func(incident *core.Incident) bool {
+			if incident.Status != core.IncidentResolved {
+				return false
+			}
+			limit--
+			return limit < 0
+		})
 	}
 	return ctx.JSON(http.StatusOK, incidents)
 }

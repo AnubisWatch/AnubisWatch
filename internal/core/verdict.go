@@ -387,6 +387,17 @@ type Incident struct {
 	LastEscalatedAt *time.Time     `json:"last_escalated_at,omitempty"`
 }
 
+// IncidentRetention is how long an incident is kept after it was resolved. It
+// covers every report period of a year that ends now. Open incidents are kept
+// whatever their age.
+const IncidentRetention = 366 * 24 * time.Hour
+
+// Expired reports whether the incident was resolved longer ago than
+// IncidentRetention.
+func (i *Incident) Expired(now time.Time) bool {
+	return i.Status == IncidentResolved && i.ResolvedAt != nil && now.Sub(*i.ResolvedAt) > IncidentRetention
+}
+
 // IncidentNote is a user annotation on an incident
 type IncidentNote struct {
 	Author    string    `json:"author"`

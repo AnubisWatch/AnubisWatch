@@ -400,7 +400,7 @@ necropolis:
   single_node: true
   node_name: "my-node"
   discovery:
-    mode: "manual"  # No peer discovery needed
+    mode: "manual"
 ```
 
 See [configs/anubis.example.yaml](configs/anubis.example.yaml) and [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the full schema.

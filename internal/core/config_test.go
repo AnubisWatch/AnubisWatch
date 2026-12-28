@@ -882,9 +882,6 @@ func TestSetDefaults_AllPaths(t *testing.T) {
 	if cfg.Storage.TimeSeries.Retention.Day == "" {
 		t.Error("Expected Retention Day default to be set")
 	}
-	if cfg.Necropolis.Discovery.Mode == "" {
-		t.Error("Expected Discovery Mode default to be set")
-	}
 	if cfg.Necropolis.Distribution.Strategy == "" {
 		t.Error("Expected Distribution Strategy default to be set")
 	}

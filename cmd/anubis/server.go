@@ -546,6 +546,9 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		}
 	}
 	applyServerOptionOverrides(cfg, opts)
+	if err := cfg.Necropolis.CheckSecret(); err != nil {
+		return nil, err
+	}
 	if detected, err := resolveAdvertiseAddr(cfg); err != nil {
 		return nil, err
 	} else if detected != "" {
@@ -1971,6 +1974,11 @@ func (a *alertStorageAdapter) GetIncident(id string) (*core.Incident, error) {
 	return a.store.GetIncident(id)
 }
 
+// ListIncidents includes the resolved ones (alert.IncidentHistoryStorage).
+func (a *alertStorageAdapter) ListIncidents() ([]*core.Incident, error) {
+	return a.store.ListIncidents()
+}
+
 func (a *alertStorageAdapter) ListActiveIncidents() ([]*core.Incident, error) {
 	return a.store.ListActiveIncidents()
 }
@@ -2131,6 +2139,9 @@ func warnUnimplementedConfig(cfg *core.Config, logger *slog.Logger) {
 	}
 	if cfg.Necropolis.Distribution.Redundancy > 1 && !cfg.Necropolis.Enabled {
 		logger.Warn("necropolis.distribution.redundancy has no effect without necropolis.enabled: a single node probes each soul once")
+	}
+	if mode := strings.TrimSpace(cfg.Necropolis.Discovery.Mode); cfg.Necropolis.Enabled && mode != "" && mode != "manual" {
+		logger.Warn("automatic node discovery was removed: necropolis.discovery.mode finds no nodes; list a member in necropolis.raft.join instead", "mode", mode)
 	}
 	if cfg.Necropolis.Enabled && len(cfg.Necropolis.Discovery.Seeds) > 0 {
 		logger.Warn("necropolis.discovery.seeds is not used: without raft.join or raft.peers this node forms a cluster of its own; list the seeds in necropolis.raft.join instead", "seeds", cfg.Necropolis.Discovery.Seeds)

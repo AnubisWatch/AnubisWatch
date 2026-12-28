@@ -13,10 +13,7 @@
   },
   "necropolis": {
     "enabled": false,
-    "bind_addr": "0.0.0.0:7946",
-    "discovery": {
-      "mode": "mdns"
-    }
+    "bind_addr": "0.0.0.0:7946"
   },
   "auth": {
     "enabled": true,

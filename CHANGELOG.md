@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.26] - 2026-12-28
-
 Read this before you upgrade:
 
 - A server without a config file now deletes old data like every other server:
@@ -23,9 +21,13 @@ Read this before you upgrade:
   refuses `[REDACTED]` as a value where it has no stored one to use.
 - UDP monitors without `send_hex` and HEAD monitors that check the page's text
   are refused: they could never work.
+- Automatic node discovery is gone. It never formed a cluster; servers join with
+  `raft.join`. A config file that names it still works and logs a warning.
+- Incidents are deleted 366 days after they were resolved.
 
 ### Added
 
+- `auth.ldap.required_group` limits LDAP sign-in to the members of one group.
 - Monitors have request headers, a text the page must contain and tags in the
   dashboard. Alert rules can be limited to chosen monitors, a tag or a type.
 
@@ -54,6 +56,10 @@ Cluster and storage
   it, `summon` and `banish` now fail with the reason. They used to report a
   success that changed nothing, or an invented standalone server.
 - Stopping a server no longer waits for a long cleanup to finish.
+- Resolved incidents disappeared from the incident list and from the SLA reports'
+  incident figures with every restart or upgrade. They are back, those from before
+  this version too.
+- `anubis_active_incidents` counted resolved incidents.
 
 Monitors
 
@@ -68,10 +74,14 @@ Dashboard
   sign-in page says why it is there.
 - Changing a monitor's address stored `[REDACTED]` as its secret headers, and a
   monitor with a login in its address lost it when saved.
+- The incident list changed its order with every refresh. The newest is now first,
+  and the page shows the last 200 resolved ones.
 - Pages showed 0, "Disabled", "No open incidents" or the numbers of the previous
   period for what they did not know. The checks table no longer disappears at each
   refresh, and its cards follow the chosen period.
 - Long addresses, invitation links and API keys fit on a phone.
+
+## [0.5.26] - 2026-12-28
 
 Read this before you upgrade:
 

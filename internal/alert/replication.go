@@ -65,7 +65,7 @@ func (m *Manager) LoadIncident(incident *core.Incident) {
 	notify()
 }
 
-// Resync reloads channels, rules and active incidents from storage, replacing
+// Resync reloads channels, rules and incidents from storage, replacing
 // the channel and rule sets. A clustered node calls it after a snapshot
 // replaced its keyspace, which no per-record update describes.
 func (m *Manager) Resync() {
@@ -74,7 +74,7 @@ func (m *Manager) Resync() {
 	}
 	channels, chErr := m.storage.ListChannels("")
 	rules, ruleErr := m.storage.ListRules("")
-	incidents, incErr := m.storage.ListActiveIncidents()
+	incidents, incErr := m.storedIncidents()
 
 	if m.retries != nil {
 		if err := m.retries.reload(); err != nil {
@@ -101,23 +101,23 @@ func (m *Manager) Resync() {
 		m.logger.Warn("Failed to reload rules", "error", ruleErr)
 	}
 	if incErr == nil {
-		active := make(map[string]bool, len(incidents))
+		stored := make(map[string]bool, len(incidents))
 		for _, incident := range incidents {
-			active[incident.ID] = true
+			stored[incident.ID] = true
 			m.incidents[incident.ID] = incident
 		}
 		// Those resolved while this node was behind. One that storage does not
 		// know is this node's own, on its way there.
 		for id, incident := range m.incidents {
-			if active[id] || incident.Status == core.IncidentResolved {
+			if stored[id] || incident.Status == core.IncidentResolved {
 				continue
 			}
-			if stored, err := m.storage.GetIncident(id); err == nil && stored != nil && stored.Status == core.IncidentResolved {
-				m.incidents[id] = stored
+			if current, err := m.storage.GetIncident(id); err == nil && current != nil && current.Status == core.IncidentResolved {
+				m.incidents[id] = current
 			}
 		}
 	} else {
-		m.logger.Warn("Failed to reload active incidents", "error", incErr)
+		m.logger.Warn("Failed to reload incidents", "error", incErr)
 	}
 	m.loadDedupState()
 }

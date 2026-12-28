@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// K9: gossip falls back to accepting unsigned messages when no cluster secret
-// is configured, so anyone who can reach the gossip port could inject peers.
+// K9: without a cluster secret, anyone who can reach the Raft port could forge
+// cluster traffic.
 // Clustering must refuse to start rather than run unauthenticated.
 func TestValidate_ClusterSecretRequiredWhenClusteringEnabled(t *testing.T) {
 	tests := []struct {
@@ -15,7 +15,7 @@ func TestValidate_ClusterSecretRequiredWhenClusteringEnabled(t *testing.T) {
 		wantError bool
 	}{
 		{
-			name:      "gossip discovery without a secret is rejected",
+			name:      "cluster without a secret is rejected",
 			necro:     NecropolisConfig{Enabled: true, Discovery: DiscoveryConfig{Mode: "mdns"}},
 			wantError: true,
 		},
@@ -25,24 +25,22 @@ func TestValidate_ClusterSecretRequiredWhenClusteringEnabled(t *testing.T) {
 			wantError: true,
 		},
 		{
-			name:      "gossip discovery with a secret is accepted",
+			name:      "cluster with a secret is accepted",
 			necro:     NecropolisConfig{Enabled: true, ClusterSecret: "shared-secret", Discovery: DiscoveryConfig{Mode: "mdns"}},
 			wantError: false,
 		},
 		{
-			name:      "manual discovery never gossips, so no secret is needed",
+			name:      "manual mode allows a cluster without a secret",
 			necro:     NecropolisConfig{Enabled: true, Discovery: DiscoveryConfig{Mode: "manual"}},
 			wantError: false,
 		},
 		{
-			// setDefaults fills an unset mode with "mdns", so the default
-			// clustered deployment gossips and does need a secret.
-			name:      "unset discovery mode defaults to mdns and requires a secret",
+			name:      "unset mode requires a secret",
 			necro:     NecropolisConfig{Enabled: true},
 			wantError: true,
 		},
 		{
-			name:      "single-node never gossips, so no secret is needed",
+			name:      "single node needs no secret",
 			necro:     NecropolisConfig{Enabled: true, SingleNode: true, Discovery: DiscoveryConfig{Mode: "mdns"}},
 			wantError: false,
 		},

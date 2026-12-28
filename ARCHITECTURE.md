@@ -414,7 +414,7 @@ Major responsibilities:
 
 - node lifecycle management
 - Raft consensus and leader/follower state
-- peer discovery
+- joining by address and membership changes
 - Raft transport
 - replicated log storage
 - cluster status reporting
@@ -534,7 +534,7 @@ The repository includes deployment documentation for production operation. In co
 ├── internal/grpcapi/        # gRPC server and generated protobuf bindings
 ├── internal/journey/        # Synthetic journey executor
 ├── internal/probe/          # Probe scheduler and protocol checkers
-├── internal/raft/           # Raft consensus, discovery, and transport
+├── internal/raft/           # Raft consensus, membership, and transport
 ├── internal/statuspage/     # Status page support
 ├── internal/storage/        # CobaltDB, repositories, WAL, retention, indexes
 ├── internal/telemetry/      # OpenTelemetry tracing support

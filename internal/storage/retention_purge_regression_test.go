@@ -183,3 +183,36 @@ func TestRetentionPurgesOldJourneyRuns(t *testing.T) {
 		}
 	}
 }
+
+// Resolved incidents had no retention. They are kept for a year because SLA
+// reports count them, whatever the periods configured for check results.
+func TestRetentionPurgesIncidentsResolvedOverAYearAgo(t *testing.T) {
+	db := newTestDB(t)
+	defer db.Close()
+	now := time.Now()
+	ago := func(days int) *time.Time { at := now.Add(-time.Duration(days) * 24 * time.Hour); return &at }
+	for _, inc := range []*core.Incident{
+		{ID: "expired", WorkspaceID: "default", Status: core.IncidentResolved, StartedAt: *ago(400), ResolvedAt: ago(367)},
+		{ID: "expired-other", WorkspaceID: "ops", Status: core.IncidentResolved, StartedAt: *ago(400), ResolvedAt: ago(367)},
+		{ID: "within", WorkspaceID: "default", Status: core.IncidentResolved, StartedAt: *ago(400), ResolvedAt: ago(365)},
+		{ID: "open", WorkspaceID: "default", Status: core.IncidentOpen, StartedAt: *ago(400)},
+		{ID: "acknowledged", WorkspaceID: "ops", Status: core.IncidentAcked, StartedAt: *ago(400), AckedAt: ago(399)},
+	} {
+		if err := db.SaveIncident(inc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rm := NewRetentionManager(db, core.RetentionConfig{Day: "unlimited"}, "", newTestLogger())
+	rm.runCleanup()
+	rm.runCleanup()
+
+	for id, want := range map[string]bool{"expired": false, "expired-other": false, "within": true, "open": true, "acknowledged": true} {
+		if _, err := db.GetIncident(id); (err == nil) != want {
+			t.Errorf("%s kept = %v, want %v", id, err == nil, want)
+		}
+	}
+	left, err := db.ListIncidents()
+	if err != nil || len(left) != 3 {
+		t.Errorf("%d incidents left (%v), want 3", len(left), err)
+	}
+}
