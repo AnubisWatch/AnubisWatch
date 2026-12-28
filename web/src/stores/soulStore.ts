@@ -10,8 +10,13 @@ interface SoulStore {
   pagination: { total: number; has_more: boolean } | null
   loading: boolean
   error: string | null
+  /** Whether the list was ever read; until then it says nothing about the monitors. */
+  loaded: boolean
+  /** Why the last read of the list failed. `error` also holds failed changes. */
+  loadError: string | null
   initialChecks: Record<string, 'running' | 'failed'>
   fetchSouls: () => Promise<void>
+  // The changes reject when the server refuses them, so the page can say so.
   createSoul: (soul: Omit<Soul, 'id' | 'created_at' | 'updated_at'>) => Promise<Soul | null>
   retryInitialCheck: (id: string) => Promise<Judgment | null>
   updateSoul: (id: string, soul: Partial<Soul>) => Promise<Soul | null>
@@ -54,6 +59,8 @@ export const useSoulStore = create<SoulStore>((set, get) => ({
   pagination: null,
   loading: false,
   error: null,
+  loaded: false,
+  loadError: null,
   initialChecks: {},
 
   fetchSouls: async () => {
@@ -62,12 +69,13 @@ export const useSoulStore = create<SoulStore>((set, get) => ({
       // Every page: the API defaults to 20 rows and the page lists them all.
       const result = await fetchAllPages<Soul>('/souls')
       if (result) {
-        set({ souls: result.data, pagination: result.pagination ?? null, loading: false })
+        set({ souls: result.data, pagination: result.pagination ?? null, loading: false, loaded: true, loadError: null })
       } else {
-        set({ loading: false })
+        set({ loading: false, loaded: true, loadError: null })
       }
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : 'Unknown error', loading: false })
+      const message = err instanceof Error ? err.message : 'Unknown error'
+      set({ error: message, loadError: message, loading: false })
     }
   },
 
@@ -88,7 +96,7 @@ export const useSoulStore = create<SoulStore>((set, get) => ({
       return result ?? null
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Unknown error', loading: false })
-      return null
+      throw err
     }
   },
 
@@ -135,7 +143,7 @@ export const useSoulStore = create<SoulStore>((set, get) => ({
       return result ?? null
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Unknown error', loading: false })
-      return null
+      throw err
     }
   },
 
@@ -149,6 +157,7 @@ export const useSoulStore = create<SoulStore>((set, get) => ({
       }))
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Unknown error', loading: false })
+      throw err
     }
   },
 }))

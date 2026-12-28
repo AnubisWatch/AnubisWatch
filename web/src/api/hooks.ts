@@ -130,9 +130,13 @@ export function useSoul(id: string | undefined) {
 
   const updateSoul = async (soul: Partial<Soul>) => {
     if (!id) return
-    const payload = { ...soul, id }
+    // PUT replaces the whole monitor. The edit form sends a complete one, with
+    // the settings it dropped left out; anything less is a change to the stored.
+    const payload = soul.type ? { ...soul, id } : { ...data, ...soul, id }
     const result = await api.put<Soul>(`/souls/${id}`, payload)
-    refetch()
+    refetch().catch(() => {
+      // The mutation succeeded; the hook's error state has the failed refresh.
+    })
     return result
   }
 

@@ -206,16 +206,16 @@ describe('Journeys', () => {
     expect(apiMocks.post).not.toHaveBeenCalled()
   })
 
-  it('exercises numeric fallbacks, step removal, cancel, close, and Escape resets', async () => {
+  it('lets numbers be emptied, covers step removal, cancel, close, and Escape resets', async () => {
     await renderLoaded()
     let dialog = openCreate()
     fireEvent.change(within(dialog).getByLabelText('Interval (s)'), { target: { value: '' } })
     fireEvent.change(within(dialog).getByLabelText('Timeout (s)'), { target: { value: '' } })
-    expect(within(dialog).getByLabelText('Interval (s)')).toHaveValue(60)
-    expect(within(dialog).getByLabelText('Timeout (s)')).toHaveValue(30)
+    expect(within(dialog).getByLabelText('Interval (s)')).toHaveValue(null)
+    expect(within(dialog).getByLabelText('Timeout (s)')).toHaveValue(null)
     addStep(dialog)
     fireEvent.change(within(dialog).getByPlaceholderText('Timeout (s)'), { target: { value: '' } })
-    expect(within(dialog).getByPlaceholderText('Timeout (s)')).toHaveValue(10)
+    expect(within(dialog).getByPlaceholderText('Timeout (s)')).toHaveValue(null)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove step 1' }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

@@ -108,7 +108,7 @@ export function Dashboard() {
   const stats = useMemo(() => {
     const soulsArray = soulList
     const total = soulsArray.length
-    const healthy = soulsArray.filter(s => s.status === 'healthy').length
+    const healthy = soulsArray.filter(s => s.enabled && s.status === 'healthy').length
     const failed = soulsArray.filter(s => s.enabled && s.status === 'unhealthy').length
     const enabled = soulsArray.filter(s => s.enabled).length
 

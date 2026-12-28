@@ -36,7 +36,7 @@ import { useCan } from '../utils/permissions'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { PageHeader } from '../components/PageHeader'
 
-type SoulDisplayStatus = 'healthy' | 'unhealthy' | 'degraded' | 'maintenance' | 'unknown' | 'checking' | 'check_failed'
+type SoulDisplayStatus = 'healthy' | 'unhealthy' | 'degraded' | 'maintenance' | 'unknown' | 'checking' | 'check_failed' | 'paused'
 
 // Extended Monitor type with UI-specific properties
 interface SoulWithStatus extends Soul {
@@ -62,7 +62,7 @@ const typeConfig: Record<SoulType, { label: string; color: string; bg: string; i
 export function Souls() {
   const later = useSafeTimeout()
   const can = useCan()
-  const { souls: rawSouls, initialChecks, fetchSouls, createSoul, retryInitialCheck, updateSoul, deleteSoul } = useSoulStore()
+  const { souls: rawSouls, loaded, loadError, initialChecks, fetchSouls, createSoul, retryInitialCheck, updateSoul, deleteSoul } = useSoulStore()
   const souls = rawSouls as SoulWithStatus[]
   // The header search box links here with ?q=.
   const [searchParams] = useSearchParams()
@@ -201,6 +201,7 @@ export function Souls() {
     const initialCheck = initialChecks[soul.id]
     if (initialCheck === 'running') return 'checking'
     if (initialCheck === 'failed') return 'check_failed'
+    if (!soul.enabled) return 'paused'
     return soul.status ?? 'unknown'
   }
 
@@ -226,7 +227,14 @@ export function Souls() {
       </PageHeader>
 
       {/* Stats Grid */}
-      <SoulStatsCards stats={stats} />
+      <SoulStatsCards stats={loaded === false ? null : stats} />
+
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl text-sm text-rose-300">
+          <span>Could not load the monitors: {loadError}</span>
+          <button onClick={handleRefresh} className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-white rounded-lg transition-colors">Try again</button>
+        </div>
+      )}
 
       {/* Filters */}
       <SoulFilterBar
@@ -433,7 +441,10 @@ export function Souls() {
       )}
 
       {/* Empty State */}
-      {filteredSouls.length === 0 && !loading && (
+      {loaded === false && !loadError && (
+        <p role="status" className="text-center py-16 text-gray-400">Loading monitors…</p>
+      )}
+      {filteredSouls.length === 0 && !loading && loaded !== false && (
         <div className="text-center py-16">
           <div className="w-16 h-16 bg-gray-800 rounded-2xl flex items-center justify-center mx-auto mb-4">
             <Ghost className="w-8 h-8 text-gray-500" />

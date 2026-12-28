@@ -47,8 +47,9 @@ interface JourneyStepForm {
   method: string
   headers: HeaderForm[]
   body: string
+  followRedirects: boolean
   extract: ExtractForm[]
-  // The stored step, so fields the form does not edit (follow_redirects, other
+  // The stored step, so fields the form does not edit (valid_status, other
   // protocols' settings, …) survive a save.
   original?: Record<string, unknown>
 }
@@ -90,13 +91,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 // httpFields reads the form's HTTP fields from a stored step.
-function httpFields(step: Record<string, unknown>): Pick<JourneyStepForm, 'method' | 'headers' | 'body' | 'extract'> {
+function httpFields(step: Record<string, unknown>): Pick<JourneyStepForm, 'method' | 'headers' | 'body' | 'followRedirects' | 'extract'> {
   const http = isRecord(step.http) ? step.http : {}
   const text = (value: unknown) => (typeof value === 'string' ? value : '')
   return {
     method: text(http.method) || 'GET',
     headers: Object.entries(isRecord(http.headers) ? http.headers : {}).map(([name, value]) => ({ name, value: text(value) })),
     body: text(http.body),
+    followRedirects: http.follow_redirects === true,
     extract: Object.entries(isRecord(step.extract) ? step.extract : {}).map(([name, rule]) => {
       const r = isRecord(rule) ? rule : {}
       return { name, from: text(r.from) || 'body', path: text(r.path), regex: text(r.regex) }
@@ -118,6 +120,7 @@ function httpPayload(step: JourneyStepForm, base: Record<string, unknown>): Reco
       method: step.method,
       headers: Object.fromEntries(step.headers.filter(h => h.name.trim()).map(h => [h.name.trim(), h.value])),
       body: step.body,
+      follow_redirects: step.followRedirects,
     },
     ...(base.extract || Object.keys(extract).length > 0 ? { extract } : {}),
   }
@@ -452,6 +455,7 @@ export function Journeys() {
       method: 'GET',
       headers: [],
       body: '',
+      followRedirects: false,
       extract: [],
       assertions: [{ type: 'status_code', target: '', operator: 'equals', expected: '200' }]
     }])
@@ -505,8 +509,8 @@ export function Journeys() {
         name: formName,
         description: formDescription,
         enabled: editingJourney?.enabled ?? true,
-        weight: formInterval,
-        timeout: formTimeout,
+        weight: formInterval || 60,
+        timeout: formTimeout || 30,
         step_count: formSteps.length,
         last_status: editingJourney?.last_status || 'unknown',
         avg_duration: editingJourney?.avg_duration || 0,
@@ -519,7 +523,7 @@ export function Journeys() {
           name: s.name.trim() || `Step ${i + 1}`,
           type: s.type,
           target: s.target,
-          timeout: s.timeout,
+          timeout: s.timeout || 10,
           assertions: s.assertions.map(a => ({
             type: a.type,
             target: a.target,
@@ -992,6 +996,7 @@ export function Journeys() {
                   <label htmlFor="journey-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                   <input
                     id="journey-name"
+                    autoFocus
                     type="text"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
@@ -1016,8 +1021,8 @@ export function Journeys() {
                     <input
                       id="journey-interval"
                       type="number"
-                      value={formInterval}
-                      onChange={(e) => setFormInterval(parseInt(e.target.value) || 60)}
+                      value={Number.isNaN(formInterval) ? '' : formInterval}
+                      onChange={(e) => setFormInterval(parseInt(e.target.value))}
                       min={10}
                       max={3600}
                       className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
@@ -1028,8 +1033,8 @@ export function Journeys() {
                     <input
                       id="journey-timeout"
                       type="number"
-                      value={formTimeout}
-                      onChange={(e) => setFormTimeout(parseInt(e.target.value) || 30)}
+                      value={Number.isNaN(formTimeout) ? '' : formTimeout}
+                      onChange={(e) => setFormTimeout(parseInt(e.target.value))}
                       min={5}
                       max={300}
                       className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
@@ -1097,8 +1102,8 @@ export function Journeys() {
                         </select>
                         <input
                           type="number"
-                          value={step.timeout}
-                          onChange={(e) => updateStep(stepIndex, 'timeout', parseInt(e.target.value) || 10)}
+                          value={Number.isNaN(step.timeout) ? '' : step.timeout}
+                          onChange={(e) => updateStep(stepIndex, 'timeout', parseInt(e.target.value))}
                           placeholder="Timeout (s)"
                           aria-label={`Step ${stepIndex + 1} timeout in seconds`}
                           title="Timeout in seconds"
@@ -1128,6 +1133,10 @@ export function Journeys() {
 
                       {step.type === 'http' && (
                         <div className="space-y-2 mb-3">
+                          <label className="flex items-center gap-2 text-xs text-gray-400">
+                            <input type="checkbox" checked={step.followRedirects} onChange={(e) => updateStep(stepIndex, 'followRedirects', e.target.checked)} aria-label={`Step ${stepIndex + 1} follow redirects`} />
+                            Follow redirects{!step.followRedirects && ' (off: a redirect is the answer this step checks)'}
+                          </label>
                           <div className="flex items-center justify-between">
                             <span className="text-xs text-gray-500">Request headers</span>
                             <button onClick={() => updateStep(stepIndex, 'headers', [...step.headers, { name: '', value: '' }])} className="text-xs text-amber-400 hover:text-amber-300">+ Header</button>

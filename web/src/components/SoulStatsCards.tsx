@@ -7,12 +7,12 @@ interface SoulStats {
   issues: number
 }
 
-export function SoulStatsCards({ stats }: { stats: SoulStats }) {
+export function SoulStatsCards({ stats }: { stats: SoulStats | null }) {
   const cards = [
-    { label: 'Monitors', value: stats.total, color: 'text-white', bg: 'bg-gray-800', icon: Radar, iconColor: 'text-gray-400' },
-    { label: 'Healthy', value: stats.active, color: 'text-emerald-400', bg: 'bg-emerald-500/10', icon: Play, iconColor: 'text-emerald-400' },
-    { label: 'Down or Degraded', value: stats.issues, color: 'text-rose-400', bg: 'bg-rose-500/10', icon: XCircle, iconColor: 'text-rose-400' },
-    { label: 'Paused', value: stats.disabled, color: 'text-gray-400', bg: 'bg-gray-700', icon: Pause, iconColor: 'text-gray-400' },
+    { label: 'Monitors', value: stats?.total, color: 'text-white', bg: 'bg-gray-800', icon: Radar, iconColor: 'text-gray-400' },
+    { label: 'Healthy', value: stats?.active, color: 'text-emerald-400', bg: 'bg-emerald-500/10', icon: Play, iconColor: 'text-emerald-400' },
+    { label: 'Down or Degraded', value: stats?.issues, color: 'text-rose-400', bg: 'bg-rose-500/10', icon: XCircle, iconColor: 'text-rose-400' },
+    { label: 'Paused', value: stats?.disabled, color: 'text-gray-400', bg: 'bg-gray-700', icon: Pause, iconColor: 'text-gray-400' },
   ]
 
   return (
@@ -22,7 +22,7 @@ export function SoulStatsCards({ stats }: { stats: SoulStats }) {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-gray-400 text-sm font-medium">{label}</p>
-              <p className={`text-2xl font-bold ${color} mt-1`}>{value}</p>
+              <p className={`text-2xl font-bold ${color} mt-1`}>{value ?? '—'}</p>
             </div>
             <div className={`w-10 h-10 ${bg} rounded-xl flex items-center justify-center`}>
               <Icon className={`w-5 h-5 ${iconColor}`} />

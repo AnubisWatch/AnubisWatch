@@ -22,7 +22,7 @@ describe('Audit realtime callback errors', () => {
     const refetch = () => { calls++; if (calls === 1) throw new Error('first callback failure') }
     const view = mount(refetch); await flush()
     view.rerender(<WebSocketContext.Provider value={{ ...context, lastMessage: { type: 'status', timestamp: 'next' } }}><Harness refetch={refetch} /></WebSocketContext.Provider>)
-    await flush(); expect(calls).toBe(2)
+    await act(() => vi.advanceTimersByTimeAsync(5000)); expect(calls).toBe(2)
   })
   it('uses the latest callback while debounce is pending', async () => {
     const old = vi.fn(() => { throw new Error('obsolete callback') }); const latest = vi.fn()

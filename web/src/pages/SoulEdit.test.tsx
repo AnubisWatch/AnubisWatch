@@ -170,7 +170,7 @@ describe('SoulEdit', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/souls')
   })
 
-  it('updates all general fields, uses numeric fallbacks, and supports the header back action', () => {
+  it('updates all general fields, lets numbers be emptied, and supports the header back action', () => {
     mockUseSoul.mockReturnValue({
       soul: { id: 'test-soul-id', name: 'Test Soul', type: 'http', target: 'https://example.com', enabled: true, weight: 60, timeout: 10, tags: [] },
       loading: false, error: null, updateSoul: mockUpdateSoul
@@ -188,8 +188,8 @@ describe('SoulEdit', () => {
     fireEvent.click(screen.getByLabelText('Enable monitoring'))
     fireEvent.click(container.querySelector('button')!)
     expect(screen.getByDisplayValue('Renamed Soul')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('60')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('10')).toBeInTheDocument()
+    expect(numberInputs[numberInputs.length - 2]).toHaveValue(null)
+    expect(numberInputs[numberInputs.length - 1]).toHaveValue(null)
     expect(mockNavigate).toHaveBeenCalledWith('/souls/test-soul-id')
   })
 

@@ -98,8 +98,8 @@ describe("soulForm helpers", () => {
 
 		expect(form).toMatchObject({
 			enabled: false,
-			weight: 0,
-			timeout: 0,
+			weight: 60,
+			timeout: 10,
 			httpMethod: "PUT",
 			httpValidStatus: "201",
 			tcpSend: "x",
@@ -245,7 +245,7 @@ describe("soulForm helpers", () => {
 		expect(buildSoulPayload({ ...invalid, type: "tcp" }).tcp).toEqual({ send: undefined, expect_regex: undefined });
 		expect(buildSoulPayload({ ...invalid, type: "udp" }).udp).toEqual({ send_hex: undefined, expect_contains: undefined });
 		expect(buildSoulPayload({ ...invalid, type: "smtp" }).smtp).toEqual({ starttls: true, banner_contains: undefined });
-		expect(buildSoulPayload({ ...invalid, type: "grpc" }).grpc).toEqual({ service: undefined, metadata: {} });
+		expect(buildSoulPayload({ ...invalid, type: "grpc" }).grpc).toEqual({ service: undefined, tls: false, metadata: {} });
 		expect(buildSoulPayload({ ...invalid, type: "websocket" }).websocket).toEqual({ headers: {}, ping_check: true, send: undefined, expect_contains: undefined });
 		expect(buildSoulPayload({ ...invalid, type: "icmp", icmpCount: Number.NaN, icmpInterval: Number.NaN, icmpMaxLossPercent: Number.NaN }).icmp).toEqual({ count: 4, interval: "1s", max_loss_percent: 100 });
 		expect(buildSoulPayload({ ...invalid, type: "tls", tlsExpiryWarnDays: Number.NaN, tlsExpiryCriticalDays: Number.NaN }, "ops")).toMatchObject({ workspace_id: "ops", tls: { expiry_warn_days: 30, expiry_critical_days: 7 } });

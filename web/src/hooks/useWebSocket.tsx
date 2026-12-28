@@ -18,7 +18,6 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
   const reconnectAttemptsRef = useRef(0)
   const shouldReconnectRef = useRef(false)
   const sessionActiveRef = useRef(false)
-  const maxReconnectAttempts = 5
 
   const connect = useCallback(() => {
     if (!sessionActiveRef.current) {
@@ -77,7 +76,9 @@ export function WebSocketProvider({ children }: WebSocketProviderProps) {
         setConnected(false)
         wsRef.current = null
 
-        if (shouldReconnectRef.current && sessionActiveRef.current && reconnectAttemptsRef.current < maxReconnectAttempts) {
+        if (shouldReconnectRef.current && sessionActiveRef.current) {
+          // Keep trying for as long as the user is signed in: an outage or a
+          // sleeping laptop easily outlasts any fixed number of attempts.
           reconnectAttemptsRef.current++
           const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 30000)
 
