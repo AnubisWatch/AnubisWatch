@@ -82,6 +82,13 @@ func (l *LDAPAuthenticator) Login(email, password string) (*api.User, string, er
 // own lockout policy; the address keys the local fallback's brute-force
 // protection.
 func (l *LDAPAuthenticator) LoginFrom(email, password, clientIP string) (*api.User, string, error) {
+	// The configured administrator is a local account, which the directory can
+	// never sign in (ProvisionExternalUser). Without the local password nobody
+	// could manage a server whose directory is up.
+	if l.local.isConfiguredAdmin(email) {
+		return l.local.LoginFrom(email, password, clientIP)
+	}
+
 	// Try LDAP first
 	user, err := l.ldapLogin(email, password)
 	if err != nil {

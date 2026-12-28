@@ -1002,6 +1002,22 @@ func (a *LocalAuthenticator) inviterValidLocked(inv *invitationRecord) bool {
 	return role.Can("members:*") && core.RoleWithin(inv.Role, role)
 }
 
+// isConfiguredAdmin reports whether email is auth.local.admin_email and that
+// account signs in with a local password.
+func (a *LocalAuthenticator) isConfiguredAdmin(email string) bool {
+	if !sameEmail(email, a.adminEmail) {
+		return false
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	user := a.findByEmailLocked(email)
+	if user == nil {
+		return false
+	}
+	rec := a.accounts[user.ID]
+	return rec != nil && rec.source() == SourceLocal
+}
+
 // ProvisionExternalUser records an OIDC or LDAP sign-in in the directory and
 // returns the account as it should be authenticated: a first sign-in creates
 // the account as a viewer of the default workspace, later ones keep the

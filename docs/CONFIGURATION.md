@@ -530,6 +530,10 @@ auth:
     user_filter: "(userPrincipalName={{mail}})"
 ```
 
+The administrator from `auth.local` always signs in with the local password,
+also while the directory is up. Directory users start as viewers; this
+administrator gives them other roles in the members list.
+
 ---
 
 ## Dashboard

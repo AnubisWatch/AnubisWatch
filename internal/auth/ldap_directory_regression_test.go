@@ -340,3 +340,40 @@ func TestLDAPDeadDirectoryFallsBackToLocal(t *testing.T) {
 		})
 	}
 }
+
+// The configured administrator is a local account, so its directory sign-in is
+// refused ("signs in with another method"), and the local password was refused
+// while the directory was up. Everybody else starts as a viewer: nobody could
+// manage the server.
+func TestLDAPConfiguredAdminSignsInWithTheLocalPassword(t *testing.T) {
+	url, ok := fakeLDAPS(t, map[string]string{
+		"CN=admin,dc=example,dc=com": "Directory-Secret-1",
+		"CN=ana,dc=example,dc=com":   "Ana-Secret-1",
+	}, "")
+	if !ok {
+		return
+	}
+	a := newTestLDAPAuth(t, core.LDAPAuth{URL: url, BaseDN: "dc=example,dc=com"}, "", "admin@example.com", "TestPass1234!")
+	admin, token, err := a.LoginFrom("Admin@example.com", "TestPass1234!", "203.0.113.5")
+	if err != nil {
+		t.Fatalf("the administrator cannot sign in: %v", err)
+	}
+	if u, err := a.Authenticate(token); err != nil || u.Role != "owner" || admin.Role != "owner" {
+		t.Errorf("session = %+v, %v; signed in as %q, want owner", u, err, admin.Role)
+	}
+	if u, _, err := a.LoginFrom("ana@example.com", "Ana-Secret-1", "203.0.113.5"); err != nil || u.Role != "viewer" {
+		t.Errorf("control: a directory user = %+v, %v", u, err)
+	}
+	if _, _, err := a.LoginFrom("ana@example.com", "TestPass1234!", "203.0.113.5"); err == nil {
+		t.Error("control: a directory user signs in with the local password")
+	}
+	if _, _, err := a.LoginFrom("admin@example.com", "Directory-Secret-1", "203.0.113.5"); err == nil {
+		t.Error("the directory takes over the administrator's account")
+	}
+	for range 5 {
+		_, _, _ = a.LoginFrom("admin@example.com", "Wrong-Passw0rd!", "203.0.113.66")
+	}
+	if _, _, err := a.LoginFrom("admin@example.com", "TestPass1234!", "203.0.113.66"); err == nil {
+		t.Error("control: guessing the local password is not limited")
+	}
+}
