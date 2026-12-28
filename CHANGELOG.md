@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.24] - 2026-12-28
+
 ### Changed
 
 - New HTTP monitors follow redirects, so an address that answers 301 and leads
