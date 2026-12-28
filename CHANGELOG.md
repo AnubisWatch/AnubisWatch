@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Assistants connected over MCP got wrong answers: `list_incidents` was always
+  empty, the status resource always said "operational", and `list_souls` ignored
+  its status filter and left the status out. They now see what the dashboard
+  shows. The MCP guide described addresses and tools that did not exist and is
+  rewritten.
+- `/api/v1/stats` and the MCP `get_stats` tool counted monitors that were never
+  checked as down, stopped at 1000 monitors and always gave 0 % uptime.
+
 ## [0.5.25] - 2026-12-28
 
 ### Fixed

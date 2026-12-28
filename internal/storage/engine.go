@@ -1924,55 +1924,49 @@ func (db *CobaltDB) DeleteSoul(ctx context.Context, workspaceID, soulID string) 
 // Stats operations
 
 // GetStats returns statistics for a workspace
+// A soul without a check in the period is in TotalSouls only: it is not known
+// to be down.
 func (db *CobaltDB) GetStats(ctx context.Context, workspaceID string, start, end time.Time) (*core.Stats, error) {
 	workspaceID = defaultWorkspace(workspaceID)
 	ctx = core.ContextWithWorkspaceID(ctx, workspaceID)
 
-	// Count souls
-	souls, err := db.ListSouls(ctx, workspaceID, 0, 1000)
+	souls, err := db.ListSouls(ctx, workspaceID, 0, 0)
 	if err != nil {
 		return nil, err
 	}
 
-	// Calculate soul status counts
-	aliveCount := 0
-	deadCount := 0
-	degradedCount := 0
-
+	stats := &core.Stats{TotalSouls: len(souls)}
+	up, latencySumMs := 0, 0.0
 	for _, soul := range souls {
-		// Get latest judgment for each soul
 		judgments, err := db.ListJudgments(ctx, soul.ID, start, end, 1)
-		if err != nil || len(judgments) == 0 {
-			deadCount++
+		if err != nil {
+			return nil, err
+		}
+		if len(judgments) == 0 {
 			continue
 		}
 		switch judgments[0].Status {
 		case core.SoulAlive:
-			aliveCount++
+			stats.AliveSouls++
 		case core.SoulDead:
-			deadCount++
+			stats.DeadSouls++
 		case core.SoulDegraded:
-			degradedCount++
+			stats.DegradedSouls++
 		}
-	}
-
-	// Count total judgments
-	judgmentCount := int64(0)
-	for _, soul := range souls {
-		judgments, err := db.ListJudgments(ctx, soul.ID, start, end, 1000)
+		tallies, err := db.TallyChecks(soul.ID, []core.TimeRange{{Start: start, End: end}})
 		if err != nil {
-			continue
+			return nil, err
 		}
-		judgmentCount += int64(len(judgments))
+		stats.TotalJudgments += int64(tallies[0].Checks)
+		up += tallies[0].Up
+		latencySumMs += tallies[0].LatencySumMs
 	}
-
-	return &core.Stats{
-		TotalSouls:     len(souls),
-		AliveSouls:     aliveCount,
-		DeadSouls:      deadCount,
-		DegradedSouls:  degradedCount,
-		TotalJudgments: judgmentCount,
-	}, nil
+	if stats.TotalJudgments > 0 {
+		checks := float64(stats.TotalJudgments)
+		stats.UptimePercent = 100 * float64(up) / checks
+		stats.AvgResponseTime = core.Duration{Duration: time.Duration(latencySumMs / checks * float64(time.Millisecond))}
+	}
+	return stats, nil
 }
 
 // Workspace operations

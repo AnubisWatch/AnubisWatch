@@ -349,23 +349,12 @@ func (s *RESTServer) handleGetJourneyRun(ctx *Context) error {
 	return ctx.JSON(http.StatusOK, RedactJourneyRun(run))
 }
 
-// handleMCPTools returns available MCP tools
+// handleMCPTools lists the tools the MCP endpoint can run.
 func (s *RESTServer) handleMCPTools(ctx *Context) error {
-	tools := []map[string]interface{}{
-		{
-			"name":        "list_souls",
-			"description": "List all monitored souls",
-			"parameters":  map[string]interface{}{},
-		},
-		{
-			"name":        "get_soul_status",
-			"description": "Get status of a specific soul",
-			"parameters": map[string]interface{}{
-				"soul_id": map[string]string{"type": "string", "description": "ID of the soul"},
-			},
-		},
+	if s.mcp == nil {
+		return ctx.Error(http.StatusServiceUnavailable, "MCP server not initialized")
 	}
-	return ctx.JSON(http.StatusOK, tools)
+	return ctx.JSON(http.StatusOK, s.mcp.listTools())
 }
 
 // handleSoulLogs returns logs for a soul

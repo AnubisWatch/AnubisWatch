@@ -41,12 +41,12 @@ func TestSoulPayloadsExposeRetriesAndFlapping(t *testing.T) {
 		}
 	}
 
-	mcp := &MCPServer{store: store}
+	mcp := NewMCPServer(store, &mockProbeEngine{}, &mockAlertManager{}, newTestLogger())
 	got, err := mcp.handleGetSoul(context.Background(), json.RawMessage(`{"soul_id":"s1"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dto, ok := got.(mcpSoulDTO); !ok || !dto.Flapping || dto.Retries != 2 {
+	if dto, ok := got.(soulMonitorDTO); !ok || !dto.Flapping || dto.Retries != 2 {
 		t.Fatalf("MCP get_soul = %#v", got)
 	}
 

@@ -209,6 +209,9 @@ func (s *RESTServer) SetBuildInfo(version, commit, date string) {
 	s.metricsMu.Lock()
 	defer s.metricsMu.Unlock()
 	s.buildVersion, s.buildCommit, s.buildDate = version, commit, date
+	if s.mcp != nil {
+		s.mcp.setVersion(version)
+	}
 }
 
 // Router handles HTTP routing
@@ -2377,13 +2380,22 @@ func (s *RESTServer) handleStats(ctx *Context) error {
 }
 
 func (s *RESTServer) handleStatsOverview(ctx *Context) error {
-	workspace := contextWorkspace(ctx)
+	overview, err := s.statsOverview(contextWorkspace(ctx))
+	if err != nil {
+		return s.internalError(ctx, err, "failed to compute stats")
+	}
+	return ctx.JSON(http.StatusOK, overview)
+}
+
+// statsOverview counts the workspace's souls by status and its checks of the
+// last 24 hours.
+func (s *RESTServer) statsOverview(workspace string) (map[string]interface{}, error) {
 	start := time.Now().Add(-24 * time.Hour)
 	end := time.Now()
 
 	souls, err := s.store.ListSoulsNoCtx(workspace, 0, 0)
 	if err != nil {
-		return s.internalError(ctx, err, "failed to list souls for stats")
+		return nil, fmt.Errorf("list souls: %w", err)
 	}
 
 	healthy := 0
@@ -2423,7 +2435,7 @@ func (s *RESTServer) handleStatsOverview(ctx *Context) error {
 		}
 		tallies, err := s.tallyChecks(soul.ID, []core.TimeRange{{Start: start, End: end}})
 		if err != nil {
-			return s.internalError(ctx, err, "failed to count judgments for stats")
+			return nil, fmt.Errorf("count judgments: %w", err)
 		}
 		today.checks += tallies[0].checks
 		today.up += tallies[0].up
@@ -2452,7 +2464,7 @@ func (s *RESTServer) handleStatsOverview(ctx *Context) error {
 		"alerts": s.alert.GetStats(),
 	}
 
-	return ctx.JSON(http.StatusOK, overview)
+	return overview, nil
 }
 
 // Cluster handlers
@@ -3329,6 +3341,7 @@ func (s *RESTServer) handleMCP(ctx *Context) error {
 	// user could invoke the mutating tools and bypass the REST RBAC model.
 	reqCtx := core.ContextWithWorkspaceID(ctx.Request.Context(), contextWorkspace(ctx))
 	reqCtx = core.ContextWithUserRole(reqCtx, ctx.User.Role)
+	reqCtx = context.WithValue(reqCtx, mcpUserKey{}, ctx.User.ID)
 	req := ctx.Request.WithContext(reqCtx)
 	s.mcp.ServeHTTP(ctx.Response, req)
 	return nil
