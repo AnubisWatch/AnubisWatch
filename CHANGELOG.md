@@ -9,6 +9,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Read this before you upgrade:
 
+- A server without a config file now deletes old data like every other server:
+  check results after 90 days, from the first start on. Until now it kept
+  everything. To keep more, set `storage.time_series.retention` in a config file.
+- Journey runs are deleted with the check results, after 90 days by default.
+- A changed admin password in the config file signs the administrator out
+  everywhere. An existing account named in `admin_email` becomes an owner.
+- Passwords longer than 72 bytes are refused, and an account that still has its
+  initial password gets no live events and no gRPC access.
+- Headers and variables left out of a map in an API update are removed. The API
+  refuses `[REDACTED]` as a value where it has no stored one to use.
+- UDP monitors without `send_hex` and HEAD monitors that check the page's text
+  are refused: they could never work.
+
+### Added
+
+- Monitors have request headers, a text the page must contain and tags in the
+  dashboard. Alert rules can be limited to chosen monitors, a tag or a type.
+
+### Fixed
+
+Sign-in
+
+- Correct passwords with `@@`, `/*` or `<script` in them were refused.
+- A password reset by email ends the lockout.
+- Single sign-on works right after the provider changes its keys, and with
+  providers that only accept HTTP Basic.
+- With LDAP, the administrator of the config file can sign in with the local
+  password; nobody could manage such a server. A directory that does not answer
+  no longer blocks every sign-in.
+- The audit log names the client instead of the reverse proxy, and `anubis logout`
+  says when the server did not end the session.
+
+Cluster and storage
+
+- One very large record, such as a journey run that extracted a whole page,
+  stopped the replication of everything after it on that server.
+- The documented cluster examples gave every server a cluster of its own. They now
+  join, and `discovery.seeds`, which was never used, is reported at the start.
+- `anubis summon` and `banish` show the server's reason for a refusal.
+- Stopping a server no longer waits for a long cleanup to finish.
+
+Monitors
+
+- HTTP checks open a new connection each time, so a server that accepts no new
+  connections is noticed.
+- DNS checks ask the next nameserver when one does not answer. A record that no
+  nameserver has is down, and `dnssec_validate` works with `propagation_check`.
+
+Dashboard
+
+- A mistyped current password signed the user out. After a password change, the
+  sign-in page says why it is there.
+- Changing a monitor's address stored `[REDACTED]` as its secret headers, and a
+  monitor with a login in its address lost it when saved.
+- Pages showed 0, "Disabled", "No open incidents" or the numbers of the previous
+  period for what they did not know. The checks table no longer disappears at each
+  refresh, and its cards follow the chosen period.
+- Long addresses, invitation links and API keys fit on a phone.
+
+Read this before you upgrade:
+
 - Without a config file, `anubis serve` ignored `ANUBIS_ENCRYPTION_KEY` and the
   other documented variables and stored the data unencrypted. Such a server now
   refuses to start on that data while the key is set.
