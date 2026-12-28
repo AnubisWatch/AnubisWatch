@@ -1820,7 +1820,24 @@ func (db *CobaltDB) recoverFromWAL() error {
 		}
 		node = node.next
 	}
-	if err := db.wal.rewriteLocked(recovered); err != nil {
+	tmpPath, total, err := db.wal.writeCompact(recovered)
+	if err != nil {
+		if skipped {
+			return fmt.Errorf("failed to checkpoint recovered WAL: %w", err)
+		}
+		// A full disk must not keep an intact log from being used: everything
+		// up to offset was replayed. Only a torn tail has to go, or entries
+		// appended after it would be lost on the next start.
+		if offset < fileSize {
+			if terr := db.wal.file.Truncate(offset); terr != nil {
+				return fmt.Errorf("failed to checkpoint recovered WAL: %w (truncating the torn tail: %v)", err, terr)
+			}
+		}
+		db.wal.size = offset
+		db.logger.Error("WAL could not be compacted, continuing with the existing file; check the free disk space", "err", err)
+		return nil
+	}
+	if err := db.wal.installCompactLocked(tmpPath, total, db.wal.size); err != nil {
 		return fmt.Errorf("failed to checkpoint recovered WAL: %w", err)
 	}
 

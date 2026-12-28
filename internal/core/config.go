@@ -114,20 +114,9 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	// Expand environment variables: ${VAR} and ${VAR:-default}
-	expanded := expandEnvVars(string(data))
-
-	var config Config
-
-	// Try YAML first, then JSON
-	if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {
-		if err := yaml.Unmarshal([]byte(expanded), &config); err != nil {
-			return nil, fmt.Errorf("failed to parse YAML config: %w", err)
-		}
-	} else {
-		if err := json.Unmarshal([]byte(expanded), &config); err != nil {
-			return nil, fmt.Errorf("failed to parse JSON config: %w", err)
-		}
+	config, err := parseConfig(path, string(data))
+	if err != nil {
+		return nil, err
 	}
 
 	// Apply environment variable overrides
@@ -141,7 +130,77 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 
-	return &config, nil
+	return config, nil
+}
+
+// isYAMLPath reports whether the config file at path is YAML; others are JSON.
+func isYAMLPath(path string) bool {
+	return strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")
+}
+
+// parseConfig expands environment references in text and decodes it.
+func parseConfig(path, text string) (*Config, error) {
+	decode := func(expanded string) (*Config, error) {
+		var config Config
+		if isYAMLPath(path) {
+			if err := yaml.Unmarshal([]byte(expanded), &config); err != nil {
+				return nil, fmt.Errorf("failed to parse YAML config: %w", err)
+			}
+		} else if err := json.Unmarshal([]byte(expanded), &config); err != nil {
+			return nil, fmt.Errorf("failed to parse JSON config: %w", err)
+		}
+		return &config, nil
+	}
+	config, err := decode(expandEnvVars(text))
+	if err == nil {
+		return config, nil
+	}
+	// A quote or backslash in a variable, such as a password, ends or alters
+	// the string that holds the reference. Only then escape the values, so
+	// that every config that already loads keeps its meaning.
+	if escaped, escErr := decode(expandEnvVarsQuoted(text)); escErr == nil {
+		return escaped, nil
+	}
+	return nil, err
+}
+
+// expandEnvVarsQuoted is expandEnvVars with each value escaped for the quoted
+// string its reference stands in.
+func expandEnvVarsQuoted(s string) string {
+	var out strings.Builder
+	last := 0
+	for _, m := range envVarRegex.FindAllStringIndex(s, -1) {
+		value := expandEnvVars(s[m[0]:m[1]])
+		switch enclosingQuote(s[strings.LastIndexByte(s[:m[0]], '\n')+1 : m[0]]) {
+		case '"':
+			if b, err := json.Marshal(value); err == nil {
+				value = string(b[1 : len(b)-1])
+			}
+		case '\'':
+			value = strings.ReplaceAll(value, "'", "''")
+		}
+		out.WriteString(s[last:m[0]])
+		out.WriteString(value)
+		last = m[1]
+	}
+	out.WriteString(s[last:])
+	return out.String()
+}
+
+// enclosingQuote returns the quote still open at the end of a line's prefix.
+func enclosingQuote(prefix string) byte {
+	var open byte
+	for i := 0; i < len(prefix); i++ {
+		switch c := prefix[i]; {
+		case open == '"' && c == '\\':
+			i++
+		case open == c:
+			open = 0
+		case open == 0 && (c == '"' || c == '\'') && (i == 0 || strings.IndexByte(" \t:,[{", prefix[i-1]) >= 0):
+			open = c
+		}
+	}
+	return open
 }
 
 // expandEnvVars expands ${VAR}, ${VAR:-default}, and ${VAR:+alternate} syntax in config.
@@ -526,6 +585,21 @@ func SaveConfig(path string, config *Config) error {
 		return err
 	}
 	return nil
+}
+
+// DefaultConfigFromEnv is the configuration of a server without a config file:
+// the defaults with the environment variables applied to them, as they are to
+// a file.
+func DefaultConfigFromEnv() (*Config, error) {
+	c := GenerateDefaultConfig()
+	c.applyEnvOverrides()
+	if err := c.Server.validate(); err != nil {
+		return nil, err
+	}
+	if err := c.Storage.validate(); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // GenerateDefaultConfig creates a default configuration file

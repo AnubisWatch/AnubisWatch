@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -22,6 +23,7 @@ type rotatingFile struct {
 	maxBackups int
 	file       *os.File
 	size       int64
+	closed     bool
 }
 
 func openRotatingFile(path string, maxSizeMB, maxBackups int) (*rotatingFile, error) {
@@ -57,12 +59,19 @@ func (r *rotatingFile) open() error {
 func (r *rotatingFile) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.file == nil {
+	if r.closed {
 		return 0, os.ErrClosed
+	}
+	if r.file == nil { // an earlier rotation could not reopen it
+		if err := r.open(); err != nil {
+			return 0, fmt.Errorf("reopen log file: %w", err)
+		}
 	}
 	// An entry larger than the limit still goes out whole, into a fresh file.
 	if r.size > 0 && r.size+int64(len(p)) > r.maxSize {
-		if err := r.rotate(); err != nil {
+		// A log that cannot be rotated goes on in the same file: losing the
+		// messages would be worse than a file above its limit.
+		if err := r.rotate(); err != nil && r.file == nil {
 			return 0, fmt.Errorf("rotate log file: %w", err)
 		}
 	}
@@ -77,6 +86,11 @@ func (r *rotatingFile) rotate() error {
 		return err
 	}
 	r.file = nil
+	err := r.shiftBackups()
+	return errors.Join(err, r.open())
+}
+
+func (r *rotatingFile) shiftBackups() error {
 	if err := os.Remove(r.backupName(r.maxBackups)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -88,7 +102,7 @@ func (r *rotatingFile) rotate() error {
 	if err := os.Rename(r.path, r.backupName(1)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return r.open()
+	return nil
 }
 
 func (r *rotatingFile) backupName(i int) string {
@@ -98,6 +112,7 @@ func (r *rotatingFile) backupName(i int) string {
 func (r *rotatingFile) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.closed = true
 	if r.file == nil {
 		return nil
 	}

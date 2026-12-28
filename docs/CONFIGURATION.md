@@ -473,22 +473,24 @@ pending invitations per workspace when `tenants.enabled` is set.
 | `issuer` | string | - | **Yes** | OIDC issuer URL |
 | `client_id` | string | - | **Yes** | OAuth client ID |
 | `client_secret` | string | - | **Yes** | OAuth client secret |
-| `redirect_uri` | string | Auto-generated | No | Callback URL |
-| `scopes` | array | `["openid", "email", "profile"]` | No | OAuth scopes |
+| `redirect_url` | string | - | **Yes** | Callback URL registered at the provider. The scopes are always `openid profile email` |
 | `allow_unverified_email` | boolean | `false` | No | Accept identities without `email_verified: true`. Accounts are matched by email, so leave this off unless the provider never sends the claim and verifies addresses itself |
 
 ### `auth.ldap` Block
 
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
-| `host` | string | - | **Yes** | LDAP server hostname |
-| `port` | integer | `389` | No | LDAP port (389 or 636 for LDAPS) |
-| `use_tls` | boolean | `false` | No | Use LDAPS |
+| `url` | string | - | **Yes** | `ldaps://host:636`, or `ldap://host:389` |
 | `base_dn` | string | - | **Yes** | Base DN for searches |
-| `bind_dn` | string | - | Conditional | Service account DN |
-| `bind_password` | string | - | Conditional | Service account password |
-| `user_filter` | string | `(uid=%s)` | No | LDAP filter for user lookup |
-| `group_dn` | string | - | No | Required group DN |
+| `bind_dn` | string | - | No | Service account DN, used to look up the display name. If it contains `{{mail}}`, it is instead the pattern of the users' own DN |
+| `bind_password` | string | - | With `bind_dn` | Service account password |
+| `user_filter` | string | `(mail={{mail}})` | No | Filter for the display-name lookup; `{{mail}}` is the address the user signs in with |
+
+A user signs in by binding as `CN=<part before the @>,<base_dn>`, or as the
+`{{mail}}` pattern in `bind_dn`. **There is no group restriction:** every
+directory user who can bind that way may sign in and becomes a viewer of the
+`default` workspace. `user_filter` does not limit who may sign in, and settings
+such as `group_dn` do not exist.
 
 ### Example: Local Auth
 
@@ -509,11 +511,7 @@ auth:
     issuer: "https://accounts.google.com"
     client_id: "${GOOGLE_OAUTH_CLIENT_ID}"
     client_secret: "${GOOGLE_OAUTH_CLIENT_SECRET}"
-    redirect_uri: "https://anubis.example.com/oauth/callback"
-    scopes:
-      - "openid"
-      - "email"
-      - "profile"
+    redirect_url: "https://anubis.example.com/oauth/callback"
 ```
 
 ### Example: LDAP (Active Directory)
@@ -522,14 +520,11 @@ auth:
 auth:
   type: "ldap"
   ldap:
-    host: "dc01.example.com"
-    port: 636
-    use_tls: true
-    base_dn: "DC=example,DC=com"
+    url: "ldaps://dc01.example.com:636"
+    base_dn: "CN=Users,DC=example,DC=com"
     bind_dn: "CN=anubis,CN=Users,DC=example,DC=com"
     bind_password: "${LDAP_BIND_PASSWORD}"
-    user_filter: "(sAMAccountName=%s)"
-    group_dn: "CN=AnubisAdmins,CN=Users,DC=example,DC=com"
+    user_filter: "(userPrincipalName={{mail}})"
 ```
 
 ---
@@ -1425,7 +1420,9 @@ journeys:
 | `level` | string | `"info"` | No | Log level |
 | `format` | string | `"json"` | No | Log format |
 | `output` | string | `"stdout"` | No | Log output |
-| `file` | string | - | Conditional | Log file path |
+| `file` | string | `<storage.path>/logs/anubis.log` | No | Log file path |
+| `max_size_mb` | int | `100` | No | Size at which the log file is rotated |
+| `max_backups` | int | `5` | No | Rotated files kept |
 
 ### `level` Options
 
@@ -1442,7 +1439,9 @@ journeys:
 ### `output` Options
 
 - `stdout` - Standard output
-- `file` - File (requires `file` field)
+- `stderr` - Standard error
+- `file` - Log file
+- `both` - Standard output and the log file
 
 ### Example
 
@@ -1516,6 +1515,9 @@ Validate your configuration file:
 ```bash
 # Validate config syntax
 anubis config validate --config anubis.yaml
+
+# It also lists keys no setting has. The server ignores those and logs a
+# warning at startup, so a misspelled setting keeps its default.
 
 # Show the resolved config path
 anubis config path --config anubis.yaml
@@ -1596,10 +1598,13 @@ channels:
 verdicts:
   rules:
     - name: "Service Down"
-      scope: "tag:production"
-      condition:
-        type: consecutive_failures
-        threshold: 3
+      enabled: true
+      scope:
+        type: tag
+        tags: ["production"]
+      conditions:
+        - type: consecutive_failures
+          threshold: 3
       severity: critical
       channels: ["ops-slack"]
       cooldown: 5m

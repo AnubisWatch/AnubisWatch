@@ -517,7 +517,13 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	}
 
 	var cfg *core.Config
-	if _, statErr := os.Stat(configPath); statErr == nil {
+	_, statErr := os.Stat(configPath)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		// It may well exist: starting with defaults would be a different,
+		// empty instance.
+		return nil, fmt.Errorf("cannot read config %s: %w", configPath, statErr)
+	}
+	if statErr == nil {
 		var err error
 		cfg, err = core.LoadConfig(configPath)
 		if err != nil {
@@ -525,12 +531,14 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		}
 		logger.Info("config loaded", "path", configPath)
 		warnUnimplementedConfig(cfg, logger)
+		if unknown, err := core.UnknownConfigKeys(configPath); err == nil && len(unknown) > 0 {
+			logger.Warn("the config file has unknown keys, which are ignored; check their spelling", "path", configPath, "keys", unknown)
+		}
 	} else {
 		logger.Info("no config file found, using defaults", "path", configPath)
-		cfg = core.GenerateDefaultConfig()
-		// Check environment variable for data dir override (for CI/tests)
-		if envDir := os.Getenv("ANUBIS_DATA_DIR"); envDir != "" {
-			cfg.Storage.Path = envDir
+		var err error
+		if cfg, err = core.DefaultConfigFromEnv(); err != nil {
+			return nil, err
 		}
 	}
 	applyServerOptionOverrides(cfg, opts)

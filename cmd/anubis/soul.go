@@ -72,6 +72,12 @@ func quickWatch() {
 				retryInterval = d
 				i++
 			}
+		case "--config", "-c": // read by loadLocalCLIConfig
+			i++
+		default:
+			if !strings.HasPrefix(os.Args[i], "--config=") {
+				exitUnknownOption("watch", os.Args[i])
+			}
 		}
 	}
 

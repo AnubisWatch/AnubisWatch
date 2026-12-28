@@ -588,6 +588,15 @@ func (c AuthConfig) validate() error {
 	return nil
 }
 
+// ValidateAdminPassword reports why the server would refuse password as
+// auth.local.admin_password.
+func ValidateAdminPassword(password string) error {
+	if isBcryptHash(password) {
+		return nil
+	}
+	return validateAdminPassword(password)
+}
+
 func isBcryptHash(password string) bool {
 	return strings.HasPrefix(password, "$2a$") ||
 		strings.HasPrefix(password, "$2b$") ||
