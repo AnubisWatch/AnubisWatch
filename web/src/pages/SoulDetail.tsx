@@ -61,7 +61,7 @@ export function SoulDetail() {
   const [activeTab, setActiveTab] = useState<TabId>('overview')
   const [isDeleting, setIsDeleting] = useState(false)
   const [isChecking, setIsChecking] = useState(false)
-  const [checkResult, setCheckResult] = useState<{ success: boolean; message: string } | null>(null)
+  const [checkResult, setCheckResult] = useState<{ success: boolean; warning?: boolean; message: string } | null>(null)
   const checkSequence = useRef(0)
 
   useEffect(() => {
@@ -172,11 +172,16 @@ export function SoulDetail() {
     try {
       const result = await forceCheck()
       if (sequence !== checkSequence.current) return
+      // Neither degraded nor maintenance nor a pending result is a failure.
+      const other = { degraded: 'Degraded', maintenance: 'In maintenance', pending: 'No result yet' }[String(result?.status)]
       setCheckResult({
         success: result?.status === 'passed',
+        warning: Boolean(other),
         message: result?.status === 'passed'
           ? `Check passed! Latency: ${result.latency}ms`
-          : `Check failed: ${result?.error || 'Unknown error'}`
+          : other
+            ? other + (result?.error ? `: ${result.error}` : '')
+            : `Check failed: ${result?.error || 'Unknown error'}`
       })
       await Promise.all([refetch(), refetchJudgments(), refetchUptime()])
     } catch (err) {
@@ -269,7 +274,7 @@ export function SoulDetail() {
 
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+        <div className="flex min-w-0 items-center gap-4">
           <button
             onClick={() => navigate('/souls')}
             className="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all"
@@ -277,7 +282,7 @@ export function SoulDetail() {
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div>
+          <div className="min-w-0 [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h1 className="text-2xl sm:text-3xl font-bold text-white">{soul.name}</h1>
               <span className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-800 ${
@@ -295,8 +300,8 @@ export function SoulDetail() {
             </p>
             ) : (
             <p className="text-gray-400 flex items-center gap-2 mt-1">
-              <Globe className="w-4 h-4 text-amber-400" />
-              <span className="font-mono">{soul.target}</span>
+              <Globe className="w-4 h-4 shrink-0 text-amber-400" />
+              <span className="min-w-0 font-mono">{soul.target}</span>
               <button
                 onClick={handleCopyTarget}
                 className="p-1 hover:bg-gray-800 rounded transition-colors"
@@ -313,7 +318,7 @@ export function SoulDetail() {
         <div className="flex items-center gap-2 flex-wrap">
           {checkResult && (
             <span role="status" className={`text-sm px-3 py-1.5 rounded-lg ${
-              checkResult.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'
+              checkResult.success ? 'bg-emerald-500/10 text-emerald-400' : checkResult.warning ? 'bg-amber-500/10 text-amber-400' : 'bg-rose-500/10 text-rose-400'
             }`}>
               {checkResult.message}
             </span>

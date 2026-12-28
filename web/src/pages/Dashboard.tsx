@@ -39,7 +39,7 @@ import { getStatusColor, getStatusLabel, getStatusText } from '../utils/statusUt
 
 interface SystemStatus {
   name: string
-  status: 'operational' | 'degraded' | 'down'
+  status: 'operational' | 'degraded' | 'down' | 'unknown'
   value: string
   icon: typeof Server
   color: string
@@ -95,7 +95,7 @@ export function Dashboard() {
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([refetchSouls(), refetchStats(), refetchActivity(), refetchPeers()])
+    await Promise.allSettled([refetchSouls(), refetchStats(), refetchActivity(), refetchPeers()])
     later(() => setRefreshing(false), 500)
   }
 
@@ -132,6 +132,8 @@ export function Dashboard() {
   const hasActivity = chartData.some(point => point.latency !== null)
 
   const failingChannels = channels.filter(channel => channel.enabled && channel.delivery?.failing_since).length
+  // Nothing is operational before the server has said so.
+  const unknown = (failed: unknown) => ({ status: 'unknown' as const, value: failed ? 'Unavailable' : 'Loading…', color: 'text-gray-400' })
   const systemStatus: SystemStatus[] = [
     {
       name: 'Probe Engine',
@@ -139,7 +141,8 @@ export function Dashboard() {
       status: 'operational',
       value: `${stats.checksToday.toLocaleString()} checks`,
       icon: Activity,
-      color: 'text-emerald-400'
+      color: 'text-emerald-400',
+      ...(!statsData && unknown(statsError)),
     },
     {
       name: clusterData?.is_clustered ? 'Cluster' : 'Standalone',
@@ -147,7 +150,8 @@ export function Dashboard() {
       status: clusterError ? 'down' : clusterData?.is_clustered && !clusterData.leader ? 'degraded' : 'operational',
       value: clusterError ? 'Unreachable' : clusterData?.is_clustered ? `${(clusterData.peer_count ?? 0) + 1} nodes` : 'Active',
       icon: Globe,
-      color: clusterError ? 'text-rose-400' : 'text-blue-400'
+      color: clusterError ? 'text-rose-400' : 'text-blue-400',
+      ...(!clusterData && !clusterError && unknown(false)),
     },
     {
       name: 'Storage',
@@ -155,7 +159,8 @@ export function Dashboard() {
       status: statsError ? 'down' : 'operational',
       value: statsError ? 'Unavailable' : 'Healthy',
       icon: Server,
-      color: statsError ? 'text-rose-400' : 'text-purple-400'
+      color: statsError ? 'text-rose-400' : 'text-purple-400',
+      ...(!statsData && !statsError && unknown(false)),
     },
     {
       name: 'Alerts',
@@ -166,7 +171,8 @@ export function Dashboard() {
         ? `${failingChannels} channel${failingChannels === 1 ? '' : 's'} not delivering`
         : `${statsData?.alerts?.sent_alerts ?? 0} sent`,
       icon: Shield,
-      color: failingChannels > 0 ? 'text-amber-400' : 'text-emerald-400'
+      color: failingChannels > 0 ? 'text-amber-400' : 'text-emerald-400',
+      ...(failingChannels === 0 && (!statsData || (channels.length === 0 && (channelsLoading || channelsError))) && unknown(statsError || channelsError)),
     },
   ]
 
@@ -270,7 +276,7 @@ export function Dashboard() {
             <div className="flex items-center gap-2">
               <span className="flex items-center gap-1.5 text-sm text-gray-400">
                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                Checks: {stats.checksToday}
+                Checks: {statsData ? stats.checksToday : '—'}
               </span>
             </div>
           </div>

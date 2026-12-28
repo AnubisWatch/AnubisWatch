@@ -3,6 +3,7 @@ import { Cpu } from 'lucide-react'
 import {
   CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
+import { formatDateTime, getDisplayTimeZone, useDisplayTimeZone } from '../utils/date'
 import { api, type MetricsRange, type SoulMetrics } from '../api/client'
 
 interface HostMetricsPanelProps {
@@ -16,9 +17,10 @@ const MOUNT_COLORS = ['#10b981', '#38bdf8', '#f59e0b', '#a78bfa', '#f472b6', '#9
 
 const formatTick = (range: MetricsRange) => (t: number) => {
   const d = new Date(t * 1000)
+  const timeZone = getDisplayTimeZone() || undefined
   return range === '7d'
-    ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-    : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone })
+    : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone })
 }
 
 /** Rows keyed by bucket time, one column per named series. */
@@ -68,7 +70,7 @@ function Chart({ title, unit, range, data, lines, max, headline }: {
               <YAxis stroke="#6b7280" fontSize={11} tickLine={false} axisLine={false}
                 domain={max ? [0, max] : [0, 'auto']} width={36} />
               <Tooltip
-                labelFormatter={(t) => new Date(Number(t) * 1000).toLocaleString()}
+                labelFormatter={(t) => formatDateTime(Number(t) * 1000)}
                 formatter={(v, name) => [`${Number(v).toFixed(1)}${unit}`, name]}
                 contentStyle={{ backgroundColor: '#1f2937', border: '1px solid #374151', borderRadius: '8px', color: '#fff' }}
               />
@@ -86,6 +88,8 @@ function Chart({ title, unit, range, data, lines, max, headline }: {
 }
 
 export function HostMetricsPanel({ soulId }: HostMetricsPanelProps) {
+  // Times follow Settings → Timezone; re-render when it changes.
+  useDisplayTimeZone()
   const [range, setRange] = useState<MetricsRange>('24h')
   const [metrics, setMetrics] = useState<SoulMetrics | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -107,6 +111,8 @@ export function HostMetricsPanel({ soulId }: HostMetricsPanelProps) {
       }
     }
     setLoading(true)
+    setError(null)
+    setMetrics(null) // Of another range or monitor.
     void load()
     const timer = window.setInterval(() => void load(), 30_000)
     return () => {
@@ -154,6 +160,8 @@ export function HostMetricsPanel({ soulId }: HostMetricsPanelProps) {
       </div>
 
       {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
+
+      {loading && <p role="status" className="text-sm text-gray-400">Loading…</p>}
 
       {!error && !loading && metrics?.samples === 0 && (
         <p className="text-sm text-gray-400" data-testid="host-metrics-empty">

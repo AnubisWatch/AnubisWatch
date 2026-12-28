@@ -107,11 +107,16 @@ function messageToEvent(message: WebSocketMessage): Event | null {
   switch (message.type) {
     case 'judgment': {
       const status = String(payload.status ?? '').toLowerCase()
-      const passed = status === 'alive' || status === 'healthy' || status === 'passed'
+      const [type, text]: [Event['type'], string] =
+        ['alive', 'healthy', 'passed'].includes(status) ? ['success', 'Health check passed']
+          : status === 'degraded' ? ['warning', 'Health check degraded']
+          : ['embalmed', 'maintenance'].includes(status) ? ['info', 'Monitor in maintenance']
+          : ['unknown', 'pending'].includes(status) ? ['info', 'No check result yet']
+          : ['error', 'Health check failed']
       return {
         id,
-        type: passed ? 'success' : 'error',
-        message: passed ? 'Health check passed' : 'Health check failed',
+        type,
+        message: text,
         soulName: stringValue(payload.soul_name) ?? stringValue(payload.soul_id),
         timestamp
       }

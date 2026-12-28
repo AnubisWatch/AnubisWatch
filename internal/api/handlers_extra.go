@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
@@ -448,6 +449,9 @@ func (s *RESTServer) handleCreateDashboard(ctx *Context) error {
 	if err := ctx.Bind(&dashboard); err != nil {
 		return ctx.Error(http.StatusBadRequest, "invalid dashboard data")
 	}
+	if strings.TrimSpace(dashboard.Name) == "" {
+		return ctx.Error(http.StatusBadRequest, "name is required")
+	}
 
 	dashboard.ID = core.GenerateID()
 	dashboard.WorkspaceID = contextWorkspace(ctx)
@@ -500,6 +504,10 @@ func (s *RESTServer) handleUpdateDashboard(ctx *Context) error {
 	var dashboard core.CustomDashboard
 	if err := ctx.Bind(&dashboard); err != nil {
 		return ctx.Error(http.StatusBadRequest, "invalid dashboard data")
+	}
+	// One stored without a name must still be editable.
+	if strings.TrimSpace(dashboard.Name) == "" && strings.TrimSpace(existing.Name) != "" {
+		return ctx.Error(http.StatusBadRequest, "name is required")
 	}
 
 	dashboard.ID = id

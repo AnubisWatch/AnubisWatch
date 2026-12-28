@@ -1,6 +1,7 @@
 import { X, CheckCircle2 } from 'lucide-react'
 import { SoulProtocolFields } from './SoulProtocolFields'
 import { SoulReliabilityFields } from './SoulReliabilityFields'
+import { TagsField } from './TagsField'
 import { 
   type SoulFormData, 
   type SoulType, 
@@ -148,6 +149,8 @@ export function SoulCreateModal({
               />
             </div>
           </div>
+
+          <TagsField tags={formData.tags} onChange={(tags) => setFormData({ ...formData, tags })} />
 
           <SoulReliabilityFields formData={formData} setFormData={setFormData} />
 

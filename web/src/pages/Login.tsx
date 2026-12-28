@@ -113,8 +113,14 @@ export function Login() {
 						</p>
 					</div>
 
+					{!error && searchParams.has("password_changed") && (
+						<p role="status" className="mb-5 text-sm text-[var(--text-secondary)]">
+							Password changed. Sign in with the new one.
+						</p>
+					)}
+
 					{error && (
-						<div className="mb-5 rounded-xl border border-[color:var(--danger)]/25 bg-[color:var(--danger)]/8 px-4 py-3">
+						<div role="alert" className="mb-5 rounded-xl border border-[color:var(--danger)]/25 bg-[color:var(--danger)]/8 px-4 py-3">
 							<p className="text-sm text-[color:var(--danger)]">{error}</p>
 						</div>
 					)}

@@ -20,6 +20,7 @@ import {
   X
 } from 'lucide-react'
 import { api, type UIConfig } from '../api/client'
+import { signInAfterPasswordChange } from '../api/authEvents'
 import { useAuth, useStats } from '../api/hooks'
 import { ChangePasswordForm } from '../components/ChangePasswordForm'
 import { WorkspaceQuotaPanel } from '../components/WorkspaceQuotaPanel'
@@ -61,6 +62,7 @@ export function Settings() {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [known, setKnown] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [config, setConfig] = useState<ConfigData>({})
   const [editedConfig, setEditedConfig] = useState<ConfigData>({})
@@ -78,12 +80,20 @@ export function Settings() {
   const { theme, setTheme } = useThemeStore()
 
   // Fetch configuration
-  const fetchConfig = useCallback(async () => {
+  // previous is what the form was filled with: a refresh keeps unsaved changes.
+  const fetchConfig = useCallback(async (previous: ConfigData) => {
     try {
       setLoading(true)
       const result = await api.get<ConfigData>('/config')
       setConfig(result)
-      setEditedConfig(result)
+      setEditedConfig(edited => {
+        const next = { ...result }
+        for (const key of editableKeys) {
+          if (edited[key] !== previous[key]) Object.assign(next, { [key]: edited[key] })
+        }
+        return next
+      })
+      setKnown(true)
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load configuration')
@@ -93,7 +103,7 @@ export function Settings() {
   }, [])
 
   useEffect(() => {
-    fetchConfig()
+    fetchConfig({})
   }, [fetchConfig])
 
   // Track changes using efficient comparison instead of JSON.stringify
@@ -146,7 +156,7 @@ export function Settings() {
       {/* Header */}
       <PageHeader title="Settings" lore="Pharaoh's Chamber" description="Account, members, notifications and storage.">
           <button
-            onClick={fetchConfig}
+            onClick={() => fetchConfig(config)}
             className="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all"
             aria-label="Refresh configuration"
           >
@@ -175,7 +185,7 @@ export function Settings() {
           </button>
       </PageHeader>
 
-      {loading ? (
+      {loading && !known ? (
         <div className="flex items-center justify-center py-32" role="status" aria-label="Loading settings">
           <div className="w-10 h-10 border-2 border-amber-500/30 border-t-amber-500 rounded-full animate-spin" />
         </div>
@@ -183,7 +193,7 @@ export function Settings() {
         <>
       {/* Error */}
       {error && (
-        <div className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 flex items-center gap-3">
+        <div role="alert" className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 flex items-center gap-3">
           <AlertCircle className="w-5 h-5 text-rose-400" />
           <p className="text-rose-400">{error}</p>
           <button
@@ -235,12 +245,14 @@ export function Settings() {
 
                 <div className="space-y-6">
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                    <label htmlFor="setting-instance-name" className="block text-sm font-medium text-gray-300 mb-2">
                       Instance Name
                     </label>
                     <input
+                      id="setting-instance-name"
                       type="text"
                       value={editedConfig.instance_name || ''}
+                      disabled={!known}
                       onChange={(e) => handleChange('instance_name', e.target.value)}
                       placeholder="AnubisWatch Production"
                       className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50 transition-colors"
@@ -255,6 +267,7 @@ export function Settings() {
                       <select
                         aria-label="Timezone"
                         value={editedConfig.timezone || ''}
+                        disabled={!known}
                         onChange={(e) => handleChange('timezone', e.target.value)}
                         className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
                       >
@@ -320,7 +333,7 @@ export function Settings() {
                           <p className="text-sm text-gray-500">{description}</p>
                         </div>
                         <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-700/50 text-gray-400'}`}>
-                          {enabled ? 'Enabled' : 'Disabled'}
+                          {!known ? 'Unknown' : enabled ? 'Enabled' : 'Disabled'}
                         </span>
                       </div>
                     ))}
@@ -354,7 +367,7 @@ export function Settings() {
                 </div>
               </div>
 
-              <ChangePasswordForm />
+              <ChangePasswordForm onChanged={signInAfterPasswordChange} />
             </div>
           )}
 
@@ -419,13 +432,14 @@ export function Settings() {
 
                 <div className="space-y-6">
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                    <label htmlFor="setting-retention" className="block text-sm font-medium text-gray-300 mb-2">
                       Data Retention (days)
                     </label>
                     <input
+                      id="setting-retention"
                       type="text"
                       readOnly
-                      value={editedConfig.retention_days ? String(editedConfig.retention_days) : 'Never pruned'}
+                      value={!known ? '—' : editedConfig.retention_days ? String(editedConfig.retention_days) : 'Never pruned'}
                       className="w-full bg-gray-950/50 border border-gray-700/50 rounded-xl px-4 py-3 text-gray-300 cursor-default focus:outline-none"
                     />
                     <p className="text-sm text-gray-500 mt-2">
@@ -434,10 +448,11 @@ export function Settings() {
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">
+                    <label htmlFor="setting-storage-path" className="block text-sm font-medium text-gray-300 mb-2">
                       Storage Path
                     </label>
                     <input
+                      id="setting-storage-path"
                       type="text"
                       readOnly
                       value={editedConfig.storage_path || ''}
@@ -447,26 +462,15 @@ export function Settings() {
                   </div>
 
                   <div className="pt-6 border-t border-gray-700/50">
-                    <h3 className="font-medium text-white mb-4">Storage Usage</h3>
+                    <h3 className="font-medium text-white mb-4">Stored data</h3>
                     <div className="space-y-4">
-                      <div>
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-sm text-gray-400">Today's Checks</span>
-                          <span className="text-sm text-white">{statsData?.judgments?.today || 0}</span>
-                        </div>
-                        <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
-                          <div className="w-3/4 h-full bg-amber-500 rounded-full" />
-                        </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm text-gray-400">Today's Checks</span>
+                        <span className="text-sm text-white">{statsData?.judgments?.today?.toLocaleString() ?? '—'}</span>
                       </div>
-
-                      <div>
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-sm text-gray-400">Monitors</span>
-                          <span className="text-sm text-white">{statsData?.souls?.total || 0}</span>
-                        </div>
-                        <div className="w-full h-2 bg-gray-800 rounded-full overflow-hidden">
-                          <div className="w-1/4 h-full bg-emerald-500 rounded-full" />
-                        </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm text-gray-400">Monitors</span>
+                        <span className="text-sm text-white">{statsData?.souls?.total?.toLocaleString() ?? '—'}</span>
                       </div>
                     </div>
                   </div>
@@ -486,10 +490,11 @@ export function Settings() {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">
+                      <label htmlFor="setting-mcp" className="block text-sm font-medium text-gray-300 mb-2">
                         MCP Server Endpoint
                       </label>
                       <input
+                        id="setting-mcp"
                         type="text"
                         value={`${window.location.origin}/api/v1/mcp`}
                         readOnly
@@ -498,10 +503,11 @@ export function Settings() {
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">
+                      <label htmlFor="setting-websocket" className="block text-sm font-medium text-gray-300 mb-2">
                         WebSocket Endpoint
                       </label>
                       <input
+                        id="setting-websocket"
                         type="text"
                         value={`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`}
                         readOnly

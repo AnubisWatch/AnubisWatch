@@ -21,7 +21,7 @@ interface HeaderProps {
 export function Header({ onMenuClick }: HeaderProps = {}) {
   const [scrolled, setScrolled] = useState(false)
   const [query, setQuery] = useState('')
-  const { incidents } = useIncidents()
+  const { incidents, loading, error } = useIncidents()
   const openIncidents = (incidents ?? []).filter((incident) => incident.status !== 'resolved').length
   const { theme, setTheme } = useThemeStore()
   const { user } = useAuth()
@@ -108,7 +108,7 @@ export function Header({ onMenuClick }: HeaderProps = {}) {
         <button
           onClick={() => navigate('/incidents')}
           className="relative p-2.5 text-gray-400 hover:text-[#F4D03F] hover:bg-[#D4AF37]/10 rounded-xl transition-all group border border-transparent hover:border-[#D4AF37]/20"
-          aria-label={openIncidents > 0 ? `${openIncidents} open incident${openIncidents === 1 ? '' : 's'}` : 'No open incidents'}
+          aria-label={openIncidents > 0 ? `${openIncidents} open incident${openIncidents === 1 ? '' : 's'}` : loading || error ? 'Incidents' : 'No open incidents'}
         >
           <Bell className="w-5 h-5 group-hover:animate-swing" />
           {openIncidents > 0 && (

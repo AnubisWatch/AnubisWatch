@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api/client'
-import { dispatchAuthSessionChanged } from '../api/authEvents'
+import { signInAfterPasswordChange } from '../api/authEvents'
 
 const inputClass =
   'w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50'
@@ -55,7 +55,7 @@ export function ChangePasswordForm({ onChanged, title = 'Change Password' }: { o
           <input id="confirm-password" type="password" required minLength={12} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputClass} />
         </div>
       </div>
-      {message && <p className={`text-sm ${message.ok ? 'text-emerald-400' : 'text-rose-400'}`}>{message.text}</p>}
+      {message && <p role={message.ok ? 'status' : 'alert'} className={`text-sm ${message.ok ? 'text-emerald-400' : 'text-rose-400'}`}>{message.text}</p>}
       <button type="submit" disabled={busy} className="px-5 py-2.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl transition-colors font-medium">
         {busy ? 'Saving...' : 'Change Password'}
       </button>
@@ -76,10 +76,7 @@ export function ForcedPasswordChange() {
         </p>
         <ChangePasswordForm
           title="Set your password"
-          onChanged={() => {
-            dispatchAuthSessionChanged({ state: 'anonymous' })
-            window.location.href = '/login'
-          }}
+          onChanged={signInAfterPasswordChange}
         />
       </div>
     </div>

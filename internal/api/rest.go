@@ -1595,6 +1595,9 @@ func (s *RESTServer) handleUpdateSoul(ctx *Context) error {
 	soul.CreatedAt = existing.CreatedAt
 	soul.UpdatedAt = time.Now()
 	mergeSoulSecrets(existing, &soul)
+	if key := redactedSoulKey(&soul); key != "" {
+		return ctx.Error(http.StatusBadRequest, "enter "+key+" again: stored values are not reused for another address, type or method")
+	}
 	soul.ApplyDefaults()
 
 	if err := soul.Validate(); err != nil {

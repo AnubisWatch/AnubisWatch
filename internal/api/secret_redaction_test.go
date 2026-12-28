@@ -132,8 +132,13 @@ func TestHandleUpdateSoul_DoesNotRebindSecretsToChangedTarget(t *testing.T) {
 		t.Fatalf("handleUpdateSoul failed: %v", err)
 	}
 	stored := storage.souls["soul-secret"]
-	if stored.HTTP.Headers["Authorization"] == "Bearer old-secret" || stored.HTTP.Body == "old-body" {
-		t.Fatalf("old endpoint secrets rebound to new target: %#v", stored.HTTP)
+	// The save is refused: neither the old secrets nor the placeholders may
+	// end up at the new target.
+	if code := ctx.Response.(*httptest.ResponseRecorder).Code; code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", code)
+	}
+	if stored.Target != "https://old.example.com" {
+		t.Fatalf("refused save changed the monitor: %s %#v", stored.Target, stored.HTTP)
 	}
 }
 

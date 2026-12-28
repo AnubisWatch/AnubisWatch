@@ -119,7 +119,7 @@ export function StatusPages() {
     deletePage
   } = useStatusPages()
 
-  const { souls } = useSouls()
+  const { souls, loading: soulsLoading, error: soulsError } = useSouls()
 
   const resetForm = () => {
     saveGeneration.current += 1
@@ -741,7 +741,7 @@ export function StatusPages() {
                 <label className="block text-sm font-medium text-gray-300 mb-2">Linked Services</label>
                 {souls.length === 0 ? (
                   <p className="text-sm text-gray-500 py-4 text-center border border-dashed border-gray-700/50 rounded-xl">
-                    No monitors yet. Add one first.
+                    {soulsLoading ? 'Loading monitors…' : soulsError ? `Monitors could not be loaded: ${soulsError}` : 'No monitors yet. Add one first.'}
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-48 overflow-y-auto">

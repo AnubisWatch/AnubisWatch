@@ -59,7 +59,7 @@ export function ForgotPassword() {
 				</p>
 			) : (
 				<form onSubmit={handleSubmit} className="space-y-5">
-					{error && <p className="text-sm text-[color:var(--danger)]">{error}</p>}
+					{error && <p role="alert" className="text-sm text-[color:var(--danger)]">{error}</p>}
 					<div>
 						<label htmlFor="forgot-email" className="mb-2 block text-sm font-medium text-[var(--text-secondary)]">
 							Email
@@ -138,7 +138,7 @@ export function ResetPassword() {
 				</p>
 			) : (
 				<form onSubmit={handleSubmit} className="space-y-5">
-					{error && <p className="text-sm text-[color:var(--danger)]">{error}</p>}
+					{error && <p role="alert" className="text-sm text-[color:var(--danger)]">{error}</p>}
 					{[
 						{ id: "reset-password", label: "New password", value: password, set: setPassword },
 						{ id: "reset-confirm", label: "Confirm new password", value: confirm, set: setConfirm },
@@ -230,7 +230,7 @@ export function AcceptInvite() {
 				</p>
 			) : (
 				<form onSubmit={handleSubmit} className="space-y-5">
-					{error && <p className="text-sm text-[color:var(--danger)]">{error}</p>}
+					{error && <p role="alert" className="text-sm text-[color:var(--danger)]">{error}</p>}
 					<div>
 						<label htmlFor="invite-name" className="mb-2 block text-sm font-medium text-[var(--text-secondary)]">
 							Name

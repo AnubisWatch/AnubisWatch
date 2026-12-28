@@ -61,7 +61,7 @@ export function Reports() {
   const [customTo, setCustomTo] = useState(() => dateInputValue(new Date()))
   const [targetInput, setTargetInput] = useState('99.9')
   const [target, setTarget] = useState<number | undefined>(99.9)
-  const [report, setReport] = useState<SLAResponse | null>(null)
+  const [loaded, setLoaded] = useState<{ period: ReportPeriod; target?: number; response: SLAResponse } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
@@ -74,7 +74,7 @@ export function Reports() {
     setError(null)
     fetchSLAReport(period, target)
       .then((resp) => {
-        if (seq === sequence.current) setReport(resp)
+        if (seq === sequence.current) setLoaded({ period, target, response: resp })
       })
       .catch((err: unknown) => {
         if (seq === sequence.current) setError(err instanceof Error ? err.message : 'Failed to load the SLA report')
@@ -84,7 +84,10 @@ export function Reports() {
       })
   }, [period, target])
 
-  const horizon = report?.retention_horizon ? new Date(report.retention_horizon) : null
+  // Numbers of another period or target must not stand below the chosen one.
+  const report = loaded && loaded.period === period && loaded.target === target ? loaded.response : null
+  const retentionHorizon = loaded?.response.retention_horizon
+  const horizon = retentionHorizon ? new Date(retentionHorizon) : null
 
   const choosePreset = (id: Exclude<ReportPreset, 'custom'>) => {
     setPreset(id)
