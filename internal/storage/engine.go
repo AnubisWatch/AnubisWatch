@@ -1398,22 +1398,6 @@ func (w *writeAheadLog) currentSize() int64 {
 	return w.size
 }
 
-// rewriteLocked atomically replaces the WAL with a fresh generation
-// containing only the supplied live entries (all PUTs), discarding superseded
-// values and tombstones. It writes a temp file, fsyncs it, then renames it
-// over the WAL (atomic on POSIX) and reopens the handle in append mode. A
-// crash before the rename leaves the old WAL intact; a crash after it leaves
-// the complete new WAL — recovery is consistent either way. The caller holds
-// w.mu and ensures no writes are in flight; recovery uses it while it owns
-// the WAL and B+Tree locks during replay.
-func (w *writeAheadLog) rewriteLocked(entries []walEntry) error {
-	tmpPath, total, err := w.writeCompact(entries)
-	if err != nil {
-		return err
-	}
-	return w.installCompactLocked(tmpPath, total, w.size)
-}
-
 // writeCompact writes entries to a fresh, fsynced temp file next to the WAL
 // and returns its path and size. It takes no WAL lock: the live WAL is not
 // touched, and the temp file belongs to the single checkpoint or recovery in

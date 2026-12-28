@@ -6582,7 +6582,7 @@ export interface components {
             /** @enum {string} */
             type: "consecutive_failures" | "threshold" | "percentage" | "anomaly" | "compound" | "status_change" | "status_for" | "failure_rate" | "degraded" | "recovery";
             threshold?: number;
-            /** @description For threshold: latency, latency_ms, duration, status_code or tls_expiry_days. For anomaly: the same without tls_expiry_days. */
+            /** @description For threshold: latency, latency_ms, duration, status_code or tls_expiry_days (also tls_days_until_expiry). For anomaly: latency, latency_ms, duration or status_code. For percentage: failure_rate, uptime_percent or packet_loss_percent. */
             metric?: string;
             /** @description Comparison such as >, <, ==, >=, <=, !=. */
             operator?: string;

@@ -4552,7 +4552,9 @@ components:
           type: string
           description: >-
             For threshold: latency, latency_ms, duration, status_code or
-            tls_expiry_days. For anomaly: the same without tls_expiry_days.
+            tls_expiry_days (also tls_days_until_expiry). For anomaly:
+            latency, latency_ms, duration or status_code. For percentage:
+            failure_rate, uptime_percent or packet_loss_percent.
         operator:
           type: string
           description: Comparison such as >, <, ==, >=, <=, !=.
