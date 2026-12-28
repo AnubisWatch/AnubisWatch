@@ -36,6 +36,8 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
               value={formData.httpValidStatus}
               onChange={(e) => setFormData({ ...formData, httpValidStatus: e.target.value })}
               placeholder="200, 204"
+              pattern="\s*(\d{3}([,\s]+\d{3})*[,\s]*)?"
+              title="Three-digit codes separated by commas, such as 200, 204. Ranges are not supported."
               className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-600 focus:outline-none focus:border-amber-500/50"
             />
           </div>
@@ -288,6 +290,21 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
             placeholder="Optional health service"
             className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-600 focus:outline-none focus:border-amber-500/50"
           />
+          <label className="mt-4 flex items-center gap-3 text-sm text-gray-300">
+            <input
+              type="checkbox"
+              checked={formData.grpcTLS}
+              onChange={(e) => setFormData({ ...formData, grpcTLS: e.target.checked })}
+              aria-describedby="grpc-tls-hint"
+              className="w-4 h-4 rounded border-gray-600 text-amber-500 focus:ring-amber-500/20"
+            />
+            Connect with TLS
+          </label>
+          <p id="grpc-tls-hint" className="mt-1 text-xs text-gray-400">
+            {formData.grpcTLS
+              ? 'The connection is encrypted and the certificate is checked.'
+              : 'The connection is not encrypted. A server that expects TLS, usual on port 443, then counts as down.'}
+          </p>
         </div>
       )}
 

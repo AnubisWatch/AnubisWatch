@@ -44,11 +44,16 @@ func (m *Manager) escalateIncident(incident *core.Incident, rule *core.AlertRule
 		SoulName:    target.SoulName,
 		SoulType:    target.SoulType,
 		WorkspaceID: workspace,
-		Status:      core.SoulDead, // Escalations are for critical incidents
+		Status:      core.SoulDead,
 		PrevStatus:  core.SoulDead,
 		Message:     fmt.Sprintf("[ESCALATED Level %d] %s", level+1, target.SoulName),
 		Severity:    core.SeverityCritical,
 		Timestamp:   now,
+	}
+	// A slow or degraded monitor is not down.
+	if n := len(target.Events); n > 0 {
+		last := target.Events[n-1]
+		event.Status, event.PrevStatus, event.Breach = last.Status, last.Status, last.Status == core.SoulAlive
 	}
 	var channels []*core.AlertChannel
 	var records []*core.PendingAlertDelivery
@@ -117,6 +122,25 @@ func (m *Manager) escalateIncident(incident *core.Incident, rule *core.AlertRule
 	}
 	notify()
 	m.logger.Info("Incident escalated", "incident_id", updated.ID, "level", updated.EscalationLevel, "channels", len(channels))
+}
+
+// escalatedChannels returns the channels of the stages an incident has reached.
+func escalatedChannels(rule *core.AlertRule, incident *core.Incident) []string {
+	if rule.Escalation == nil {
+		return nil
+	}
+	stages := rule.Escalation.Stages
+	var ids []string
+	for _, stage := range stages[:min(max(incident.EscalationLevel, 0), len(stages))] {
+		ids = append(ids, stage.Channels...)
+	}
+	return ids
+}
+
+// wantsEvent applies a channel's filters. An escalation ignores them, so the
+// recovery that ends it does too.
+func wantsEvent(ch *core.AlertChannel, event *core.AlertEvent) bool {
+	return ch.ShouldNotify(event) || (ch.Enabled && slices.Contains(event.AlsoNotify, ch.ID))
 }
 
 // saveEscalation stores the stage reached. The write is waited for where the

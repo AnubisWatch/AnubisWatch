@@ -330,7 +330,7 @@ window repeats daily, weekly or monthly at the time of its first occurrence.
 journalctl -u anubis -f
 
 # Verify configuration
-anubis init --dry-run
+anubis config validate
 
 # Check port availability
 netstat -tlnp | grep 8080

@@ -101,8 +101,20 @@ func (m *Manager) Resync() {
 		m.logger.Warn("Failed to reload rules", "error", ruleErr)
 	}
 	if incErr == nil {
+		active := make(map[string]bool, len(incidents))
 		for _, incident := range incidents {
+			active[incident.ID] = true
 			m.incidents[incident.ID] = incident
+		}
+		// Those resolved while this node was behind. One that storage does not
+		// know is this node's own, on its way there.
+		for id, incident := range m.incidents {
+			if active[id] || incident.Status == core.IncidentResolved {
+				continue
+			}
+			if stored, err := m.storage.GetIncident(id); err == nil && stored != nil && stored.Status == core.IncidentResolved {
+				m.incidents[id] = stored
+			}
 		}
 	} else {
 		m.logger.Warn("Failed to reload active incidents", "error", incErr)
@@ -257,6 +269,7 @@ func (m *Manager) seedFromJudgments(soulID string, judgments []*core.Judgment, r
 	defer m.mu.Unlock()
 	if replace {
 		delete(m.statusSince, soulID)
+		delete(m.maintenanceBaselines, soulID)
 		for ruleID := range m.rules {
 			delete(m.failureStreak, ruleID+":"+soulID)
 		}

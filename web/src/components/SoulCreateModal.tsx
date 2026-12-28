@@ -57,8 +57,10 @@ export function SoulCreateModal({
           <div className="p-6 space-y-5 overflow-y-auto">
           {/* Name */}
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Name</label>
+            <label htmlFor="soul-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
             <input
+              id="soul-name"
+              autoFocus
               type="text"
               required
               value={formData.name}
@@ -124,21 +126,23 @@ export function SoulCreateModal({
           {/* Interval & Timeout */}
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">{formData.type === 'heartbeat' ? (formData.agentEnabled ? 'Sample Interval (seconds)' : 'Expected Every (seconds)') : 'Interval (seconds)'}</label>
+              <label htmlFor="soul-interval" className="block text-sm font-medium text-gray-300 mb-2">{formData.type === 'heartbeat' ? (formData.agentEnabled ? 'Sample Interval (seconds)' : 'Expected Every (seconds)') : 'Interval (seconds)'}</label>
               <input
+                id="soul-interval"
                 type="number"
                 min="10"
-                value={formData.weight}
+                value={Number.isNaN(formData.weight) ? '' : formData.weight}
                 onChange={(e) => setFormData({ ...formData, weight: parseInt(e.target.value) })}
                 className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">Timeout (seconds)</label>
+              <label htmlFor="soul-timeout" className="block text-sm font-medium text-gray-300 mb-2">Timeout (seconds)</label>
               <input
+                id="soul-timeout"
                 type="number"
                 min="1"
-                value={formData.timeout}
+                value={Number.isNaN(formData.timeout) ? '' : formData.timeout}
                 onChange={(e) => setFormData({ ...formData, timeout: parseInt(e.target.value) })}
                 className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
               />

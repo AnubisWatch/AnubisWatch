@@ -4486,7 +4486,7 @@ func TestMCPServer_handleReadResource_Direct(t *testing.T) {
 		Method: "resources/read",
 		Params: json.RawMessage(`{"uri": "anubiswatch://stats"}`),
 	}
-	resp := server.handleReadResource(req)
+	resp := server.handleReadResource(context.Background(), req)
 	if resp == nil {
 		t.Fatal("Expected non-nil response")
 	}
@@ -4566,7 +4566,7 @@ func TestMCPServer_resourceCurrentStatus(t *testing.T) {
 
 	server := NewMCPServer(store, probe, alert, logger)
 
-	result, err := server.resourceCurrentStatus()
+	result, err := server.resourceCurrentStatus(context.Background())
 	if err != nil {
 		t.Fatalf("resourceCurrentStatus failed: %v", err)
 	}

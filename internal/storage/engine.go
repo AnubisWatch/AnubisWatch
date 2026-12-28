@@ -1398,22 +1398,6 @@ func (w *writeAheadLog) currentSize() int64 {
 	return w.size
 }
 
-// rewriteLocked atomically replaces the WAL with a fresh generation
-// containing only the supplied live entries (all PUTs), discarding superseded
-// values and tombstones. It writes a temp file, fsyncs it, then renames it
-// over the WAL (atomic on POSIX) and reopens the handle in append mode. A
-// crash before the rename leaves the old WAL intact; a crash after it leaves
-// the complete new WAL — recovery is consistent either way. The caller holds
-// w.mu and ensures no writes are in flight; recovery uses it while it owns
-// the WAL and B+Tree locks during replay.
-func (w *writeAheadLog) rewriteLocked(entries []walEntry) error {
-	tmpPath, total, err := w.writeCompact(entries)
-	if err != nil {
-		return err
-	}
-	return w.installCompactLocked(tmpPath, total, w.size)
-}
-
 // writeCompact writes entries to a fresh, fsynced temp file next to the WAL
 // and returns its path and size. It takes no WAL lock: the live WAL is not
 // touched, and the temp file belongs to the single checkpoint or recovery in
@@ -1820,7 +1804,24 @@ func (db *CobaltDB) recoverFromWAL() error {
 		}
 		node = node.next
 	}
-	if err := db.wal.rewriteLocked(recovered); err != nil {
+	tmpPath, total, err := db.wal.writeCompact(recovered)
+	if err != nil {
+		if skipped {
+			return fmt.Errorf("failed to checkpoint recovered WAL: %w", err)
+		}
+		// A full disk must not keep an intact log from being used: everything
+		// up to offset was replayed. Only a torn tail has to go, or entries
+		// appended after it would be lost on the next start.
+		if offset < fileSize {
+			if terr := db.wal.file.Truncate(offset); terr != nil {
+				return fmt.Errorf("failed to checkpoint recovered WAL: %w (truncating the torn tail: %v)", err, terr)
+			}
+		}
+		db.wal.size = offset
+		db.logger.Error("WAL could not be compacted, continuing with the existing file; check the free disk space", "err", err)
+		return nil
+	}
+	if err := db.wal.installCompactLocked(tmpPath, total, db.wal.size); err != nil {
 		return fmt.Errorf("failed to checkpoint recovered WAL: %w", err)
 	}
 
@@ -1924,55 +1925,49 @@ func (db *CobaltDB) DeleteSoul(ctx context.Context, workspaceID, soulID string) 
 // Stats operations
 
 // GetStats returns statistics for a workspace
+// A soul without a check in the period is in TotalSouls only: it is not known
+// to be down.
 func (db *CobaltDB) GetStats(ctx context.Context, workspaceID string, start, end time.Time) (*core.Stats, error) {
 	workspaceID = defaultWorkspace(workspaceID)
 	ctx = core.ContextWithWorkspaceID(ctx, workspaceID)
 
-	// Count souls
-	souls, err := db.ListSouls(ctx, workspaceID, 0, 1000)
+	souls, err := db.ListSouls(ctx, workspaceID, 0, 0)
 	if err != nil {
 		return nil, err
 	}
 
-	// Calculate soul status counts
-	aliveCount := 0
-	deadCount := 0
-	degradedCount := 0
-
+	stats := &core.Stats{TotalSouls: len(souls)}
+	up, latencySumMs := 0, 0.0
 	for _, soul := range souls {
-		// Get latest judgment for each soul
 		judgments, err := db.ListJudgments(ctx, soul.ID, start, end, 1)
-		if err != nil || len(judgments) == 0 {
-			deadCount++
+		if err != nil {
+			return nil, err
+		}
+		if len(judgments) == 0 {
 			continue
 		}
 		switch judgments[0].Status {
 		case core.SoulAlive:
-			aliveCount++
+			stats.AliveSouls++
 		case core.SoulDead:
-			deadCount++
+			stats.DeadSouls++
 		case core.SoulDegraded:
-			degradedCount++
+			stats.DegradedSouls++
 		}
-	}
-
-	// Count total judgments
-	judgmentCount := int64(0)
-	for _, soul := range souls {
-		judgments, err := db.ListJudgments(ctx, soul.ID, start, end, 1000)
+		tallies, err := db.TallyChecks(soul.ID, []core.TimeRange{{Start: start, End: end}})
 		if err != nil {
-			continue
+			return nil, err
 		}
-		judgmentCount += int64(len(judgments))
+		stats.TotalJudgments += int64(tallies[0].Checks)
+		up += tallies[0].Up
+		latencySumMs += tallies[0].LatencySumMs
 	}
-
-	return &core.Stats{
-		TotalSouls:     len(souls),
-		AliveSouls:     aliveCount,
-		DeadSouls:      deadCount,
-		DegradedSouls:  degradedCount,
-		TotalJudgments: judgmentCount,
-	}, nil
+	if stats.TotalJudgments > 0 {
+		checks := float64(stats.TotalJudgments)
+		stats.UptimePercent = 100 * float64(up) / checks
+		stats.AvgResponseTime = core.Duration{Duration: time.Duration(latencySumMs / checks * float64(time.Millisecond))}
+	}
+	return stats, nil
 }
 
 // Workspace operations

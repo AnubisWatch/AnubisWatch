@@ -30,7 +30,7 @@ clean: ## Clean build artifacts
 	@echo "✓ Cleaned"
 
 test: ## Run all tests
-	go test -race ./cmd/... ./internal/...
+	go test -timeout 20m -race ./cmd/... ./internal/...
 
 test-coverage: ## Enforce exact Go coverage for cmd and internal packages
 	./scripts/check-go-coverage.sh

@@ -30,6 +30,7 @@ export type SoulFormData = {
   imapUsername: string
   imapPassword: string
   grpcService: string
+  grpcTLS: boolean
   websocketPingCheck: boolean
   websocketSend: string
   websocketExpectContains: string
@@ -93,6 +94,7 @@ export const defaultSoulFormData: SoulFormData = {
   imapUsername: '',
   imapPassword: '',
   grpcService: '',
+  grpcTLS: false,
   websocketPingCheck: true,
   websocketSend: '',
   websocketExpectContains: '',
@@ -270,8 +272,8 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     type: soul.type || 'http',
     target: soul.target || '',
     enabled: soul.enabled ?? true,
-    weight: typeof soul.weight === 'number' ? soul.weight : 60,
-    timeout: typeof soul.timeout === 'number' ? soul.timeout : 10,
+    weight: typeof soul.weight === 'number' && soul.weight > 0 ? soul.weight : 60,
+    timeout: typeof soul.timeout === 'number' && soul.timeout > 0 ? soul.timeout : 10,
     tags: soul.tags || [],
     httpMethod: http?.method || 'GET',
     httpValidStatus: http?.valid_status?.join(', ') || '200',
@@ -294,6 +296,7 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     imapUsername: soul.imap?.auth?.username || '',
     imapPassword: soul.imap?.auth?.password || '',
     grpcService: soul.grpc?.service || '',
+    grpcTLS: soul.grpc?.tls ?? false,
     websocketPingCheck: soul.websocket?.ping_check ?? true,
     websocketSend: soul.websocket?.send || '',
     websocketExpectContains: soul.websocket?.expect_contains || '',
@@ -394,6 +397,7 @@ export function buildSoulPayload(
     case 'grpc':
       payload.grpc = {
         service: formData.grpcService || undefined,
+        tls: formData.grpcTLS,
         metadata: {},
       }
       break
@@ -527,6 +531,12 @@ export function mergeSoulEdit(
       if (isRecord(incoming) && Object.keys(incoming).length === 0 && isRecord(previous[mapKey])) {
         block[mapKey] = previous[mapKey]
       }
+    }
+    // A TXT value may contain commas, which the form's list cannot show apart.
+    // Untouched text means the stored values.
+    const stored = previous.expected
+    if (key === 'dns' && Array.isArray(stored) && parseStringList(stored.join(', ')).join() === parseStringList(payload.dns?.expected?.join(', ') ?? '').join()) {
+      block.expected = stored
     }
     merged[key] = block
   }

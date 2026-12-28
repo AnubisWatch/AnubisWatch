@@ -80,7 +80,8 @@ func dataDirForConfig(cfg *core.Config) string {
 	if cfg != nil && cfg.Storage.Path != "" {
 		return cfg.Storage.Path
 	}
-	return defaultDataDirForOS(runtime.GOOS)
+	// Without a config file, the directory the server uses then.
+	return core.GenerateDefaultConfig().Storage.Path
 }
 
 // loadCLIConfig loads the config file the server would pick up (see
@@ -114,16 +115,6 @@ func loadLocalCLIConfig() (*core.Config, error) {
 		return nil, fmt.Errorf("cannot load config %q: %w", path, err)
 	}
 	return cfg, nil
-}
-
-// defaultDataDirForOS returns the platform-specific data directory.
-func defaultDataDirForOS(goos string) string {
-	switch goos {
-	case "windows":
-		return filepath.Join(os.Getenv("APPDATA"), "anubis")
-	default:
-		return filepath.Join("/var", "lib", "anubis")
-	}
 }
 
 // Helper functions for API calls

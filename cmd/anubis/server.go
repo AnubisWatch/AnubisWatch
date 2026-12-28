@@ -139,7 +139,9 @@ func (s *Server) Start(ctx context.Context) error {
 		seen := make(map[string]struct{}, len(cfg.Souls))
 		for i := range cfg.Souls {
 			soul := &cfg.Souls[i]
-			soulPtrs = append(soulPtrs, soul)
+			if soul.Enabled {
+				soulPtrs = append(soulPtrs, soul)
+			}
 			if soul.ID != "" {
 				seen[soul.ID] = struct{}{}
 			}
@@ -160,7 +162,9 @@ func (s *Server) Start(ctx context.Context) error {
 				if _, exists := seen[soul.ID]; exists && soul.ID != "" {
 					continue
 				}
-				soulPtrs = append(soulPtrs, soul)
+				if soul.Enabled { // a paused monitor stays paused over a restart
+					soulPtrs = append(soulPtrs, soul)
+				}
 				if soul.ID != "" {
 					seen[soul.ID] = struct{}{}
 				}
@@ -517,7 +521,13 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	}
 
 	var cfg *core.Config
-	if _, statErr := os.Stat(configPath); statErr == nil {
+	_, statErr := os.Stat(configPath)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		// It may well exist: starting with defaults would be a different,
+		// empty instance.
+		return nil, fmt.Errorf("cannot read config %s: %w", configPath, statErr)
+	}
+	if statErr == nil {
 		var err error
 		cfg, err = core.LoadConfig(configPath)
 		if err != nil {
@@ -525,12 +535,14 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		}
 		logger.Info("config loaded", "path", configPath)
 		warnUnimplementedConfig(cfg, logger)
+		if unknown, err := core.UnknownConfigKeys(configPath); err == nil && len(unknown) > 0 {
+			logger.Warn("the config file has unknown keys, which are ignored; check their spelling", "path", configPath, "keys", unknown)
+		}
 	} else {
 		logger.Info("no config file found, using defaults", "path", configPath)
-		cfg = core.GenerateDefaultConfig()
-		// Check environment variable for data dir override (for CI/tests)
-		if envDir := os.Getenv("ANUBIS_DATA_DIR"); envDir != "" {
-			cfg.Storage.Path = envDir
+		var err error
+		if cfg, err = core.DefaultConfigFromEnv(); err != nil {
+			return nil, err
 		}
 	}
 	applyServerOptionOverrides(cfg, opts)
@@ -689,7 +701,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	// In cluster mode monitoring work is shared: each soul is probed by its
 	// owner only, and judgments and alert records replicate through Raft.
 	var work *clusterWork
-	assignConfigHeartbeatIDs(cfg)
+	assignConfigIDs(cfg)
 	if clusterMgr != nil && clusterMgr.IsClustered() {
 		work = newClusterWork(clusterMgr, cfg, store, timeSeries, logger)
 	}

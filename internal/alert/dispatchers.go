@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -166,19 +167,23 @@ func (d *SlackDispatcher) Send(ctx context.Context, event *core.AlertEvent, chan
 
 	// Build Slack message
 	color := d.getColor(event.Severity, event.Status)
-	emoji := d.getEmoji(event.Status)
-	title := fmt.Sprintf("%s %s: %s", emoji, statusLabel(event.Status), event.SoulName)
+	if event.Breach && color == "good" {
+		color = "warning"
+	}
+	emoji := eventEmoji(event, d.getEmoji)
+	name := slackEscaper.Replace(event.SoulName)
+	title := fmt.Sprintf("%s %s: %s", emoji, eventLabel(event), name)
 
 	fields := []slackField{
-		{Title: subjectLabel(event), Value: event.SoulName, Short: true},
-		{Title: "Status", Value: statusLabel(event.Status), Short: true},
+		{Title: subjectLabel(event), Value: name, Short: true},
+		{Title: "Status", Value: eventLabel(event), Short: true},
 		{Title: "Time", Value: event.Timestamp.Format(time.RFC3339), Short: true},
 	}
 
 	for key, value := range event.Details {
 		fields = append(fields, slackField{
 			Title: key,
-			Value: value,
+			Value: slackEscaper.Replace(value),
 			Short: true,
 		})
 	}
@@ -186,16 +191,23 @@ func (d *SlackDispatcher) Send(ctx context.Context, event *core.AlertEvent, chan
 	attachment := slackAttachment{
 		Color:     color,
 		Title:     title,
-		Text:      event.Message,
+		Text:      slackEscaper.Replace(event.Message),
 		Fields:    fields,
 		Timestamp: event.Timestamp.Unix(),
 		Footer:    "AnubisWatch",
 	}
 
 	payload := slackPayload{
-		Text:        fmt.Sprintf("%s: %s", event.SoulName, statusLabel(event.Status)),
+		Text:        fmt.Sprintf("%s: %s", name, eventLabel(event)),
 		Attachments: []slackAttachment{attachment},
 	}
+	if event.Severity == core.SeverityCritical && !event.IsRecovery() {
+		if mentions := slackMentions(channel.Config); mentions != "" {
+			payload.Text = mentions + " " + payload.Text
+			payload.LinkNames = 1
+		}
+	}
+	payload.Channel, _ = channel.Config["channel"].(string)
 
 	if username, ok := channel.Config["username"].(string); ok {
 		payload.Username = username
@@ -271,6 +283,8 @@ func (d *SlackDispatcher) getEmoji(status core.SoulStatus) string {
 
 type slackPayload struct {
 	Text        string            `json:"text"`
+	Channel     string            `json:"channel,omitempty"`
+	LinkNames   int               `json:"link_names,omitempty"`
 	Username    string            `json:"username,omitempty"`
 	IconEmoji   string            `json:"icon_emoji,omitempty"`
 	Attachments []slackAttachment `json:"attachments"`
@@ -305,24 +319,29 @@ func (d *DiscordDispatcher) Send(ctx context.Context, event *core.AlertEvent, ch
 
 	// Build Discord embed
 	color := d.getColor(event.Severity, event.Status)
-	title := fmt.Sprintf("%s: %s", event.SoulName, statusLabel(event.Status))
+	if event.Breach && color == 0x00FF00 {
+		color = 0xFFA500
+	}
+	// Discord refuses the whole message over an empty field or a long text.
+	name := orDash(truncate(event.SoulName, 200))
+	title := fmt.Sprintf("%s: %s", name, eventLabel(event))
 
 	fields := []discordField{
-		{Name: subjectLabel(event), Value: event.SoulName, Inline: true},
-		{Name: "Status", Value: statusLabel(event.Status), Inline: true},
+		{Name: subjectLabel(event), Value: name, Inline: true},
+		{Name: "Status", Value: eventLabel(event), Inline: true},
 	}
 
 	for key, value := range event.Details {
 		fields = append(fields, discordField{
-			Name:   key,
-			Value:  value,
+			Name:   orDash(truncate(key, 256)),
+			Value:  orDash(truncate(value, 500)),
 			Inline: true,
 		})
 	}
 
 	embed := discordEmbed{
 		Title:       title,
-		Description: event.Message,
+		Description: truncate(event.Message, 3000),
 		Color:       color,
 		Fields:      fields,
 		Timestamp:   event.Timestamp.Format(time.RFC3339),
@@ -332,7 +351,7 @@ func (d *DiscordDispatcher) Send(ctx context.Context, event *core.AlertEvent, ch
 	}
 
 	payload := discordPayload{
-		Content: fmt.Sprintf("%s: **%s**", event.SoulName, statusLabel(event.Status)),
+		Content: fmt.Sprintf("%s: **%s**", name, eventLabel(event)),
 		Embeds:  []discordEmbed{embed},
 	}
 
@@ -473,16 +492,7 @@ func (d *EmailDispatcher) Send(ctx context.Context, event *core.AlertEvent, chan
 	from, _ := channel.Config["from"].(string)
 	tlsMode, _ := channel.Config["tls"].(string)
 
-	toList, ok := channel.Config["to"].([]any)
-	if !ok || len(toList) == 0 {
-		return fmt.Errorf("no recipients configured")
-	}
-	recipients := make([]string, 0, len(toList))
-	for _, r := range toList {
-		if email, ok := r.(string); ok && strings.TrimSpace(email) != "" {
-			recipients = append(recipients, strings.TrimSpace(email))
-		}
-	}
+	recipients := recipients(channel.Config)
 	if len(recipients) == 0 {
 		return fmt.Errorf("no recipients configured")
 	}
@@ -495,7 +505,10 @@ func (d *EmailDispatcher) Send(ctx context.Context, event *core.AlertEvent, chan
 		}
 	}
 
-	subject := fmt.Sprintf("[%s] %s - %s", statusLabel(event.Status), event.SoulName, event.Severity)
+	subject := fmt.Sprintf("[%s] %s - %s", eventLabel(event), event.SoulName, event.Severity)
+	if template, _ := channel.Config["subject_template"].(string); strings.TrimSpace(template) != "" {
+		subject = renderTemplate(template, event, eventState(event), nil)
+	}
 	msg := buildEmailMessage(from, recipients, subject, d.buildEmailBody(event), time.Now())
 
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -504,6 +517,11 @@ func (d *EmailDispatcher) Send(ctx context.Context, event *core.AlertEvent, chan
 		defer cancel()
 	}
 	if err := sendSMTP(ctx, smtpHost, smtpPort, tlsMode, username, password, from, recipients, msg); err != nil {
+		var partial *mail.PartialError
+		if errors.As(err, &partial) {
+			d.logger.Warn("Some recipients of an alert email were refused", "channel", channel.ID, "delivered", partial.Accepted, "error", partial.Err)
+			return nil
+		}
 		return fmt.Errorf("failed to send email: %w", err)
 	}
 	return nil
@@ -562,12 +580,14 @@ func (d *EmailDispatcher) Validate(config map[string]any) error {
 
 func (d *EmailDispatcher) buildEmailBody(event *core.AlertEvent) string {
 	var statusColor string
-	switch event.Status {
-	case core.SoulAlive:
+	switch status := event.Status; {
+	case event.Breach:
+		statusColor = "#ffc107"
+	case status == core.SoulAlive:
 		statusColor = "#28a745"
-	case core.SoulDead:
+	case status == core.SoulDead:
 		statusColor = "#dc3545"
-	case core.SoulDegraded:
+	case status == core.SoulDegraded:
 		statusColor = "#ffc107"
 	default:
 		statusColor = "#6c757d"
@@ -584,7 +604,7 @@ func (d *EmailDispatcher) buildEmailBody(event *core.AlertEvent) string {
 <p><strong>Time:</strong> %s</p>
 <p><strong>Message:</strong> %s</p>
 <h3>Details:</h3>
-<ul>`, statusColor, statusLabel(event.Status), subjectLabel(event), html.EscapeString(event.SoulName), statusLabel(event.Status), event.Timestamp.UTC().Format("2006-01-02 15:04:05 UTC"), html.EscapeString(event.Message))
+<ul>`, statusColor, eventLabel(event), subjectLabel(event), html.EscapeString(event.SoulName), eventLabel(event), event.Timestamp.UTC().Format("2006-01-02 15:04:05 UTC"), html.EscapeString(event.Message))
 
 	for _, key := range slices.Sorted(maps.Keys(event.Details)) {
 		value := event.Details[key]
@@ -618,10 +638,12 @@ func (d *PagerDutyDispatcher) Send(ctx context.Context, event *core.AlertEvent, 
 
 	// Build PagerDuty event
 	severity := d.mapSeverity(event.Severity)
+	switch custom := strings.ToLower(mapped(channel.Config, "severity_map", event.Severity)); custom {
+	case "critical", "error", "warning", "info": // all that PagerDuty knows
+		severity = custom
+	}
 	action := "trigger"
-	// A "flapping started" notice is a problem even if the soul happens to
-	// be alive at that instant; it must not resolve the open incident.
-	if event.Status == core.SoulAlive && event.Kind != core.AlertKindFlappingStarted {
+	if event.IsRecovery() {
 		action = "resolve"
 	}
 
@@ -630,7 +652,7 @@ func (d *PagerDutyDispatcher) Send(ctx context.Context, event *core.AlertEvent, 
 		EventAction: action,
 		DedupKey:    fmt.Sprintf("anubis-%s", event.SoulID),
 		Payload: pagerDutyEventPayload{
-			Summary:   fmt.Sprintf("%s: %s", event.SoulName, event.Message),
+			Summary:   truncate(fmt.Sprintf("%s: %s", event.SoulName, event.Message), 1024),
 			Severity:  severity,
 			Source:    "anubiswatch",
 			Component: event.SoulName,
@@ -736,19 +758,22 @@ func (d *OpsGenieDispatcher) Send(ctx context.Context, event *core.AlertEvent, c
 	case core.SeverityWarning:
 		priority = "P2"
 	}
+	switch custom := strings.ToUpper(mapped(channel.Config, "priority_map", event.Severity)); custom {
+	case "P1", "P2", "P3", "P4", "P5":
+		priority = custom
+	}
 
 	payload := opsGeniePayload{
-		Message:     fmt.Sprintf("%s: %s", event.SoulName, event.Message),
-		Description: event.Message,
+		Message:     truncate(fmt.Sprintf("%s: %s", event.SoulName, event.Message), 130),
+		Description: truncate(event.Message, 15000),
 		Priority:    priority,
 		Alias:       fmt.Sprintf("anubis-%s", event.SoulID),
 		Details:     event.Details,
-		Entity:      event.SoulName,
-		Tags:        []string{string(event.Status), string(event.Severity)},
+		Entity:      truncate(event.SoulName, 512),
+		Tags:        []string{eventState(event), string(event.Severity)},
 	}
 
-	// Close alert on recovery (a "flapping started" notice is not one).
-	if event.Status == core.SoulAlive && event.Kind != core.AlertKindFlappingStarted {
+	if event.IsRecovery() {
 		return d.closeAlert(ctx, host, apiKey, payload.Alias)
 	}
 
@@ -769,7 +794,8 @@ func (d *OpsGenieDispatcher) Send(ctx context.Context, event *core.AlertEvent, c
 	}
 	defer closeResponseBody(resp)
 
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+	// Opsgenie works through alerts later and answers 202 Accepted.
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
 	}
 
@@ -840,6 +866,9 @@ func (d *NtfyDispatcher) Send(ctx context.Context, event *core.AlertEvent, chann
 	case core.SeverityWarning:
 		priority = "high"
 	}
+	if custom := mapped(channel.Config, "priority_map", event.Severity); custom != "" {
+		priority = custom
+	}
 
 	message := fmt.Sprintf("%s: %s", event.SoulName, event.Message)
 	url := fmt.Sprintf("%s/%s", server, topic)
@@ -849,9 +878,9 @@ func (d *NtfyDispatcher) Send(ctx context.Context, event *core.AlertEvent, chann
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 
-	req.Header.Set("Title", fmt.Sprintf("AnubisWatch - %s", event.Status))
+	req.Header.Set("Title", fmt.Sprintf("AnubisWatch - %s", eventState(event)))
 	req.Header.Set("Priority", priority)
-	req.Header.Set("Tags", fmt.Sprintf("anubiswatch,%s", event.Status))
+	req.Header.Set("Tags", fmt.Sprintf("anubiswatch,%s", eventState(event)))
 
 	if clickURL, ok := channel.Config["click_url"].(string); ok {
 		req.Header.Set("Click", clickURL)
@@ -911,23 +940,23 @@ func (d *TelegramDispatcher) Send(ctx context.Context, event *core.AlertEvent, c
 	}
 
 	// Build message
-	emoji := d.getEmoji(event.Status)
+	emoji := eventEmoji(event, d.getEmoji)
 	message := fmt.Sprintf("%s *%s*\n\n*%s:* %s\n*Status:* %s\n*Severity:* %s\n*Time:* %s\n\n*Message:*\n%s",
 		emoji,
-		statusLabel(event.Status),
+		eventLabel(event),
 		subjectLabel(event),
-		escapeTelegramMarkdown(event.SoulName),
-		statusLabel(event.Status),
+		escapeTelegramMarkdown(truncate(event.SoulName, 200)),
+		eventLabel(event),
 		event.Severity,
 		event.Timestamp.Format(time.RFC3339),
-		escapeTelegramMarkdown(event.Message))
+		escapeTelegramMarkdown(truncate(event.Message, 2500))) // a message may have 4096 characters
 
 	// Add details
 	if len(event.Details) > 0 {
 		var detailsBuilder strings.Builder
 		detailsBuilder.WriteString("\n\n*Details:*\n")
 		for key, value := range event.Details {
-			fmt.Fprintf(&detailsBuilder, "• *%s:* %s\n", escapeTelegramMarkdown(key), escapeTelegramMarkdown(value))
+			fmt.Fprintf(&detailsBuilder, "• *%s:* %s\n", escapeTelegramMarkdown(key), escapeTelegramMarkdown(truncate(value, 150)))
 		}
 		message += detailsBuilder.String()
 	}
@@ -1035,8 +1064,8 @@ func (d *SMSDispatcher) sendTwilio(ctx context.Context, event *core.AlertEvent, 
 		return fmt.Errorf("missing twilio credentials")
 	}
 
-	toList, ok := channel.Config["to"].([]any)
-	if !ok || len(toList) == 0 {
+	toList := recipients(channel.Config)
+	if len(toList) == 0 {
 		return fmt.Errorf("no recipients configured")
 	}
 
@@ -1045,25 +1074,43 @@ func (d *SMSDispatcher) sendTwilio(ctx context.Context, event *core.AlertEvent, 
 		template = "AnubisWatch: {{.SoulName}} is {{.Status}} - {{.Message}}"
 	}
 
-	// Simple template replacement
-	message := template
-	message = strings.ReplaceAll(message, "{{.SoulName}}", event.SoulName)
-	message = strings.ReplaceAll(message, "{{.Status}}", string(event.Status))
-	message = strings.ReplaceAll(message, "{{.Message}}", event.Message)
-	message = strings.ReplaceAll(message, "{{.Severity}}", string(event.Severity))
-	message = strings.ReplaceAll(message, "{{.Time}}", event.Timestamp.Format(time.RFC3339))
+	message := truncate(renderTemplate(template, event, eventState(event), nil), maxSMSLength)
 
 	twilioURL := fmt.Sprintf("https://api.twilio.com/2010-04-01/Accounts/%s/Messages.json", accountSID)
 
-	data := make(url.Values)
-	data.Set("From", from)
-	data.Set("Body", message)
-	for _, r := range toList {
-		if to, ok := r.(string); ok {
-			data.Add("To", to)
-		}
-	}
+	// One request sends one message to one number.
+	return d.sendToEach(channel, toList, func(to string) error {
+		data := url.Values{"From": {from}, "Body": {message}, "To": {to}}
+		return d.postTwilio(ctx, twilioURL, accountSID, authToken, data)
+	})
+}
 
+// maxSMSLength is the longest text Twilio takes; it splits it into parts.
+const maxSMSLength = 1600
+
+// sendToEach sends to one number after the other. A number that is refused
+// must not keep the alert from the others, nor make them get it again with
+// every retry: only if nobody was reached has the send failed.
+func (d *SMSDispatcher) sendToEach(channel *core.AlertChannel, numbers []string, send func(to string) error) error {
+	reached := 0
+	var failure error
+	for _, to := range numbers {
+		if err := send(to); err != nil {
+			failure = err
+			continue
+		}
+		reached++
+	}
+	if reached == 0 {
+		return failure
+	}
+	if failure != nil {
+		d.logger.Warn("Some recipients of an alert SMS were not reached", "channel", channel.ID, "reached", reached, "recipients", len(numbers), "error", failure)
+	}
+	return nil
+}
+
+func (d *SMSDispatcher) postTwilio(ctx context.Context, twilioURL, accountSID, authToken string, data url.Values) error {
 	req, err := http.NewRequestWithContext(ctx, "POST", twilioURL, strings.NewReader(data.Encode()))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
@@ -1095,8 +1142,8 @@ func (d *SMSDispatcher) sendVonage(ctx context.Context, event *core.AlertEvent, 
 		return fmt.Errorf("missing vonage credentials")
 	}
 
-	toList, ok := channel.Config["to"].([]any)
-	if !ok || len(toList) == 0 {
+	toList := recipients(channel.Config)
+	if len(toList) == 0 {
 		return fmt.Errorf("no recipients configured")
 	}
 
@@ -1105,39 +1152,56 @@ func (d *SMSDispatcher) sendVonage(ctx context.Context, event *core.AlertEvent, 
 		template = "AnubisWatch: {{.SoulName}} is {{.Status}} - {{.Message}}"
 	}
 
-	message := template
-	message = strings.ReplaceAll(message, "{{.SoulName}}", event.SoulName)
-	message = strings.ReplaceAll(message, "{{.Status}}", string(event.Status))
-	message = strings.ReplaceAll(message, "{{.Message}}", event.Message)
+	message := truncate(renderTemplate(template, event, eventState(event), nil), maxSMSLength)
 
-	url := "https://rest.nexmo.com/sms/json"
+	return d.sendToEach(channel, toList, func(to string) error {
+		payload := map[string]string{
+			"api_key":    apiKey,
+			"api_secret": apiSecret,
+			"from":       from,
+			"to":         to,
+			"text":       message,
+		}
+		// Without it, characters outside the GSM alphabet such as ş, ğ and ı
+		// arrive as question marks.
+		if strings.ContainsFunc(message, func(r rune) bool { return r > 127 }) {
+			payload["type"] = "unicode"
+		}
+		return postVonage(ctx, payload)
+	})
+}
 
-	for _, r := range toList {
-		if to, ok := r.(string); ok {
-			payload := map[string]string{
-				"api_key":    apiKey,
-				"api_secret": apiSecret,
-				"from":       from,
-				"to":         to,
-				"text":       message,
-			}
+func postVonage(ctx context.Context, payload map[string]string) error {
+	data, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, "POST", "https://rest.nexmo.com/sms/json", bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
 
-			data, _ := json.Marshal(payload)
-			req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(data))
-			req.Header.Set("Content-Type", "application/json")
-
-			client := getHTTPClient()
-			resp, err := client.Do(req)
-			if err != nil {
-				return err
-			}
-			defer closeResponseBody(resp)
-			if resp.StatusCode >= 400 {
-				return fmt.Errorf("unexpected status: %d", resp.StatusCode)
-			}
+	resp, err := getHTTPClient().Do(req)
+	if err != nil {
+		return redactedRequestError(err, req)
+	}
+	defer closeResponseBody(resp)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+	}
+	// A refused message is reported in the body of a 200.
+	var answer struct {
+		Messages []struct {
+			Status string `json:"status"`
+			Error  string `json:"error-text"`
+		} `json:"messages"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&answer); err != nil {
+		return fmt.Errorf("vonage: unreadable answer: %w", err)
+	}
+	for _, message := range answer.Messages {
+		if message.Status != "0" {
+			return fmt.Errorf("vonage refused the message: status %s: %s", message.Status, message.Error)
 		}
 	}
-
 	return nil
 }
 
@@ -1205,18 +1269,20 @@ func (d *WebHookDispatcher) Send(ctx context.Context, event *core.AlertEvent, ch
 		"message":     event.Message,
 		"details":     event.Details,
 		"timestamp":   event.Timestamp,
+		// status alone does not tell a slow monitor that is up from one that
+		// is back.
+		"firing": !event.IsRecovery(),
 	}
 
 	data, _ := json.Marshal(payload)
 
 	// Apply template if provided
-	if template, ok := channel.Config["template"].(string); ok && template != "" {
-		// Simple template replacement
-		templated := template
-		templated = strings.ReplaceAll(templated, "{{.SoulName}}", event.SoulName)
-		templated = strings.ReplaceAll(templated, "{{.Status}}", string(event.Status))
-		templated = strings.ReplaceAll(templated, "{{.Message}}", event.Message)
-		data = []byte(templated)
+	template, _ := channel.Config["template"].(string)
+	if template == "" {
+		template, _ = channel.Config["body_template"].(string)
+	}
+	if template != "" {
+		data = []byte(renderBody(template, event))
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, webhookURL, bytes.NewReader(data))
@@ -1249,7 +1315,8 @@ func (d *WebHookDispatcher) Send(ctx context.Context, event *core.AlertEvent, ch
 	}
 	defer closeResponseBody(resp)
 
-	if resp.StatusCode >= 400 {
+	// A redirect is not followed: the alert has not arrived anywhere.
+	if resp.StatusCode >= 300 {
 		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
 	}
 

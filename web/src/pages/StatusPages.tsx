@@ -234,8 +234,17 @@ export function StatusPages() {
     later(() => setRefreshing(false), 500)
   }
 
+  const [actionError, setActionError] = useState<string | null>(null)
+
   const handleCopyUrl = async (url: string, id: string) => {
-    await navigator.clipboard.writeText(url)
+    setActionError(null)
+    try {
+      await navigator.clipboard.writeText(url)
+    } catch {
+      // Browsers offer no clipboard over plain http.
+      setActionError(`The browser does not allow copying here. The address is ${url}`)
+      return
+    }
     setCopiedId(id)
     later(() => setCopiedId(null), 2000)
   }
@@ -263,7 +272,12 @@ export function StatusPages() {
    if (!deletingPage) return
    const id = deletingPage
    setDeletingPage(null)
-   await deletePage(id)
+   setActionError(null)
+   try {
+     await deletePage(id)
+   } catch (err) {
+     setActionError(`Could not delete the status page: ${err instanceof Error ? err.message : 'Unknown error'}`)
+   }
   }
 
   const filteredPages = pages.filter(page => {
@@ -391,6 +405,10 @@ export function StatusPages() {
           </div>
         </div>
       </div>
+
+      {actionError && (
+        <p role="alert" className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 text-sm text-rose-400 break-words">{actionError}</p>
+      )}
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
@@ -612,6 +630,7 @@ export function StatusPages() {
                 <label htmlFor="status-page-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                 <input
                   id="status-page-name"
+                  autoFocus
                   type="text"
                   value={formName}
                   onChange={(e) => { setFormName(e.target.value); if (!slugEdited) setFormSlug(slugFromName(e.target.value)) }}
@@ -732,6 +751,7 @@ export function StatusPages() {
                         <button
                           key={soul.id}
                           onClick={() => toggleSoul(soul.id)}
+                          aria-pressed={selected}
                           className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all text-left ${
                             selected
                               ? 'bg-amber-500/10 border border-amber-500/30'

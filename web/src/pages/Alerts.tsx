@@ -365,8 +365,19 @@ export function Alerts() {
     }
   }
 
+  // A change the server refused must not look as if it had worked.
+  const [actionError, setActionError] = useState<string | null>(null)
+  const act = async (failed: string, action: () => Promise<unknown>) => {
+    setActionError(null)
+    try {
+      await action()
+    } catch (err) {
+      setActionError(`${failed}: ${err instanceof Error ? err.message : 'Unknown error'}`)
+    }
+  }
+
   const handleToggleRule = async (id: string, enabled: boolean) => {
-    await updateRule(id, { enabled: !enabled })
+    await act('Could not change the rule', () => updateRule(id, { enabled: !enabled }))
   }
 
   const [deletingChannelId, setDeletingChannelId] = useState<string | null>(null)
@@ -380,7 +391,7 @@ export function Alerts() {
    if (!deletingChannelId) return
    const id = deletingChannelId
    setDeletingChannelId(null)
-   await deleteChannel(id)
+   await act('Could not delete the channel', () => deleteChannel(id))
   }
 
   const handleDeleteRule = async (id: string) => {
@@ -391,7 +402,7 @@ export function Alerts() {
    if (!deletingRuleId) return
    const id = deletingRuleId
    setDeletingRuleId(null)
-   await deleteRule(id)
+   await act('Could not delete the rule', () => deleteRule(id))
   }
 
   const handleSaveChannel = async () => {
@@ -692,6 +703,10 @@ export function Alerts() {
         ))}
       </div>
 
+      {actionError && (
+        <p role="alert" className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 text-sm text-rose-400">{actionError}</p>
+      )}
+
       {/* Error State */}
       {error && (
         <div className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-6 text-center">
@@ -739,7 +754,9 @@ export function Alerts() {
       {/* Content */}
       {activeTab === 'rules' && (
         <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-x-auto" role="tabpanel" id="alerts-panel-rules" aria-labelledby="alerts-tab-rules">
-          {filteredRules.length === 0 ? (
+          {rules.length === 0 && (rulesLoading || rulesError) ? (
+            <p className="text-center py-16 text-gray-400">{rulesLoading ? 'Loading alert rules…' : 'The alert rules could not be loaded.'}</p>
+          ) : filteredRules.length === 0 ? (
             <div className="text-center py-16">
               <Settings className="w-12 h-12 text-gray-600 mx-auto mb-4" />
               <h3 className="text-lg font-semibold text-white mb-2">{rules.length > 0 ? 'No rules match your search' : 'No alert rules yet'}</h3>
@@ -1025,7 +1042,7 @@ export function Alerts() {
                       <div className="flex items-center justify-end gap-2">
                         {alert.status === 'open' && (
                           <button
-                            onClick={() => acknowledgeIncident(alert.id)}
+                            onClick={() => void act('Could not acknowledge the incident', () => acknowledgeIncident(alert.id))}
                             hidden={!can('rules:write')}
                             className="flex items-center gap-2 px-3 py-1.5 bg-emerald-500/10 text-emerald-400 rounded-lg text-sm font-medium hover:bg-emerald-500/20 transition-colors"
                           >
@@ -1065,8 +1082,10 @@ export function Alerts() {
 
             <div className="p-6 space-y-5">
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Name</label>
+                <label htmlFor="channel-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                 <input
+                  id="channel-name"
+                  autoFocus
                   type="text"
                   value={channelName}
                   onChange={(e) => setChannelName(e.target.value)}
@@ -1092,6 +1111,7 @@ export function Alerts() {
                     <button
                       key={t.value}
                       onClick={() => { setChannelType(t.value); setChannelFormError(null) }}
+                      aria-pressed={channelType === t.value}
                       className={`p-3 rounded-xl text-sm font-medium transition-all ${
                         channelType === t.value
                           ? 'bg-amber-500/10 border-2 border-amber-500 text-amber-400'
@@ -1106,8 +1126,9 @@ export function Alerts() {
 
               {channelType === 'webhook' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Webhook URL</label>
+                  <label htmlFor="channel-webhook-url" className="block text-sm font-medium text-gray-300 mb-2">Webhook URL</label>
                   <input
+                    id="channel-webhook-url"
                     type="url"
                     value={channelWebhookUrl}
                     onChange={(e) => setChannelWebhookUrl(e.target.value)}
@@ -1119,8 +1140,9 @@ export function Alerts() {
 
               {channelType === 'slack' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Slack Webhook URL</label>
+                  <label htmlFor="channel-slack-url" className="block text-sm font-medium text-gray-300 mb-2">Slack Webhook URL</label>
                   <input
+                    id="channel-slack-url"
                     type="url"
                     value={channelSlackUrl}
                     onChange={(e) => setChannelSlackUrl(e.target.value)}
@@ -1133,8 +1155,9 @@ export function Alerts() {
               {channelType === 'email' && (
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">SMTP Host</label>
+                    <label htmlFor="channel-smtp-host" className="block text-sm font-medium text-gray-300 mb-2">SMTP Host</label>
                     <input
+                      id="channel-smtp-host"
                       type="text"
                       value={channelSmtpHost}
                       onChange={(e) => setChannelSmtpHost(e.target.value)}
@@ -1144,8 +1167,9 @@ export function Alerts() {
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">SMTP Port</label>
+                      <label htmlFor="channel-smtp-port" className="block text-sm font-medium text-gray-300 mb-2">SMTP Port</label>
                       <input
+                        id="channel-smtp-port"
                         type="number"
                         value={channelSmtpPort}
                         onChange={(e) => setChannelSmtpPort(e.target.value)}
@@ -1154,8 +1178,9 @@ export function Alerts() {
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">From</label>
+                      <label htmlFor="channel-smtp-from" className="block text-sm font-medium text-gray-300 mb-2">From</label>
                       <input
+                        id="channel-smtp-from"
                         type="email"
                         value={channelSmtpFrom}
                         onChange={(e) => setChannelSmtpFrom(e.target.value)}
@@ -1165,8 +1190,9 @@ export function Alerts() {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">Recipients</label>
+                    <label htmlFor="channel-recipients" className="block text-sm font-medium text-gray-300 mb-2">Recipients</label>
                     <input
+                      id="channel-recipients"
                       type="text"
                       value={channelEmail}
                       onChange={(e) => setChannelEmail(e.target.value)}
@@ -1179,8 +1205,9 @@ export function Alerts() {
 
               {channelType === 'discord' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Discord Webhook URL</label>
+                  <label htmlFor="channel-discord-url" className="block text-sm font-medium text-gray-300 mb-2">Discord Webhook URL</label>
                   <input
+                    id="channel-discord-url"
                     type="url"
                     value={channelDiscordUrl}
                     onChange={(e) => setChannelDiscordUrl(e.target.value)}
@@ -1192,8 +1219,9 @@ export function Alerts() {
 
               {channelType === 'pagerduty' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Integration Key</label>
+                  <label htmlFor="channel-pagerduty-key" className="block text-sm font-medium text-gray-300 mb-2">Integration Key</label>
                   <input
+                    id="channel-pagerduty-key"
                     type="password"
                     value={channelPagerDutyKey}
                     onChange={(e) => setChannelPagerDutyKey(e.target.value)}
@@ -1306,6 +1334,7 @@ export function Alerts() {
                 <label htmlFor="rule-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                 <input
                   id="rule-name"
+                  autoFocus
                   type="text"
                   value={ruleName}
                   onChange={(e) => setRuleName(e.target.value)}
@@ -1369,6 +1398,7 @@ export function Alerts() {
                     <button
                       key={s.value}
                       onClick={() => setRuleSeverity(s.value)}
+                      aria-pressed={ruleSeverity === s.value}
                       className={`p-3 rounded-xl text-sm font-medium transition-all ${
                         ruleSeverity === s.value
                           ? `${s.color} border-2 border-current`

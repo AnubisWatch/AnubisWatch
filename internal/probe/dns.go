@@ -3,11 +3,18 @@ package probe
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
@@ -161,8 +168,16 @@ func dnsExtractInt(s, marker string) (int, bool) {
 // weight are not names and stay exact.
 func dnsRecordMatches(recordType, actual, expected string) bool {
 	switch recordType {
+	case "A", "AAAA":
+		// An IPv6 address has many spellings.
+		if got, want := net.ParseIP(actual), net.ParseIP(expected); got != nil && want != nil {
+			return got.Equal(want)
+		}
+		return actual == expected
 	case "CNAME", "NS", "PTR":
 		return dnsNamesEqual(actual, expected)
+	case "SOA":
+		return slices.EqualFunc(strings.Fields(actual), strings.Fields(expected), dnsNamesEqual)
 	case "MX":
 		if actual == expected {
 			return true
@@ -219,7 +234,7 @@ func (c *DNSChecker) Validate(soul *core.Soul) error {
 
 	// SSRF protection - validate target domain
 	// DNS targets are domain names, not URLs, so we check against blocked hosts
-	if err := ValidateAddress(soul.Target + ":53"); err != nil {
+	if err := ValidateAddress(net.JoinHostPort(soul.Target, "53")); err != nil {
 		return targetError("target", err)
 	}
 
@@ -543,14 +558,16 @@ func buildDNSQueryWithEDNS0(domain string, qtype uint16, doBit bool) []byte {
 	}
 
 	// EDNS0 OPT record
-	// NAME: root (0), TYPE: OPT(41), UDP: 4096, TTL: DO bit in upper 8 bits, RDLEN: 0
+	// NAME: root (0), TYPE: OPT(41), UDP: 4096, RDLEN: 0. The TTL field holds
+	// extended RCODE, version and 16 flag bits, of which DO is the first
+	// (RFC 6891 section 6.1.3).
 	edns0 := []byte{
 		0x00,       // NAME: root
 		0x00, 0x29, // TYPE: OPT (41)
 		0x10, 0x00, // UDP payload: 4096
 	}
 	if doBit {
-		edns0 = append(edns0, 0x80, 0x00, 0x00, 0x00) // DO=1 (0x80 in first TTL byte), RCODE=0, VERSION=0
+		edns0 = append(edns0, 0x00, 0x00, 0x80, 0x00) // RCODE=0, VERSION=0, DO=1
 	} else {
 		edns0 = append(edns0, 0x00, 0x00, 0x00, 0x00)
 	}
@@ -828,8 +845,119 @@ func encodeDNSName(name string) []byte {
 	return result
 }
 
+// queryDNS asks nameserver one question and returns the answer records of that
+// type. It serves what net.Resolver cannot do: SOA records, the CNAME record
+// itself, and names that the resolver would answer from the hosts file.
+func queryDNS(ctx context.Context, dial dnsDialFunc, nameserver, domain string, qtype dnsmessage.Type) ([]dnsmessage.ResourceBody, error) {
+	reply, err := askDNS(ctx, dial, nameserver, domain, qtype)
+	if err != nil {
+		return nil, err
+	}
+	records := dnsAnswers(reply, qtype)
+	if len(records) == 0 {
+		return nil, fmt.Errorf("lookup %s on %s: no %s record", domain, nameserver, strings.TrimPrefix(qtype.String(), "Type"))
+	}
+	return records, nil
+}
+
+func dnsAnswers(reply *dnsmessage.Message, rtype dnsmessage.Type) []dnsmessage.ResourceBody {
+	var records []dnsmessage.ResourceBody
+	for _, answer := range reply.Answers {
+		if answer.Header.Type == rtype {
+			records = append(records, answer.Body)
+		}
+	}
+	return records
+}
+
+func askDNS(ctx context.Context, dial dnsDialFunc, nameserver, domain string, qtype dnsmessage.Type) (*dnsmessage.Message, error) {
+	name, err := dnsmessage.NewName(strings.TrimSuffix(domain, ".") + ".")
+	if err != nil {
+		return nil, fmt.Errorf("invalid domain name %q: %w", domain, err)
+	}
+	query := dnsmessage.Message{
+		Header:    dnsmessage.Header{ID: uint16(rand.Uint32()), RecursionDesired: true}, // #nosec G404 -- matched to a pinned nameserver, like net.Resolver
+		Questions: []dnsmessage.Question{{Name: name, Type: qtype, Class: dnsmessage.ClassINET}},
+	}
+	packed, err := query.Pack()
+	if err != nil {
+		return nil, err
+	}
+	reply, err := exchangeDNS(ctx, dial, "udp", nameserver, packed, query.ID)
+	if err == nil && reply.Truncated {
+		reply, err = exchangeDNS(ctx, dial, "tcp", nameserver, packed, query.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if reply.RCode != dnsmessage.RCodeSuccess {
+		return nil, fmt.Errorf("lookup %s on %s: %s", domain, nameserver, strings.TrimPrefix(reply.RCode.String(), "RCode"))
+	}
+	return reply, nil
+}
+
+// dnsDialFunc dials a network address under a context.
+type dnsDialFunc = func(ctx context.Context, network, address string) (net.Conn, error)
+
+// exchangeDNS sends one packed query and waits for the reply with its ID.
+func exchangeDNS(ctx context.Context, dial dnsDialFunc, network, nameserver string, query []byte, id uint16) (*dnsmessage.Message, error) {
+	conn, err := dial(ctx, network, nameserver)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	stopDeadline, err := bindConnDeadline(ctx, conn, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer stopDeadline()
+
+	if network == "tcp" {
+		query = append(binary.BigEndian.AppendUint16(nil, uint16(len(query))), query...)
+	}
+	if _, err := conn.Write(query); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 65535)
+	for {
+		var n int
+		if network == "tcp" {
+			var size [2]byte
+			if _, err := io.ReadFull(conn, size[:]); err != nil {
+				return nil, err
+			}
+			n, err = io.ReadFull(conn, buf[:binary.BigEndian.Uint16(size[:])])
+		} else {
+			n, err = conn.Read(buf)
+		}
+		if err != nil {
+			return nil, err
+		}
+		var reply dnsmessage.Message
+		if err := reply.Unpack(buf[:n]); err != nil {
+			return nil, fmt.Errorf("invalid reply from %s: %w", nameserver, err)
+		}
+		if reply.ID == id && reply.Response {
+			return &reply, nil
+		}
+	}
+}
+
 // resolve performs DNS resolution using a custom resolver
 func (c *DNSChecker) resolve(ctx context.Context, domain, recordType, nameserver string) ([]string, error) {
+	records, err := c.lookup(ctx, domain, recordType, nameserver)
+	// net.Resolver names the system's nameserver in its errors, not the one
+	// this check dialed.
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.Server != "" {
+		named := *dnsErr
+		named.Server = nameserver
+		return records, &named
+	}
+	return records, err
+}
+
+func (c *DNSChecker) lookup(ctx context.Context, domain, recordType, nameserver string) ([]string, error) {
 	nameserver, err := normalizeNameserverAddress(nameserver)
 	if err != nil {
 		return nil, err
@@ -839,9 +967,11 @@ func (c *DNSChecker) resolve(ctx context.Context, domain, recordType, nameserver
 	// Create resolver with custom nameserver. Preserve the resolver-requested
 	// network so UDP truncation can fall back to TCP while still pinning the
 	// configured nameserver to a validated literal IP.
+	var asked atomic.Bool
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			asked.Store(true)
 			return dnsDial(ctx, network, nameserver)
 		},
 	}
@@ -856,6 +986,27 @@ func (c *DNSChecker) resolve(ctx context.Context, domain, recordType, nameserver
 		if err != nil {
 			return nil, err
 		}
+		if !asked.Load() && net.ParseIP(domain) == nil {
+			// The answer came from this machine's hosts file, which says
+			// nothing about the nameserver.
+			qtype := dnsmessage.TypeA
+			if recordType == "AAAA" {
+				qtype = dnsmessage.TypeAAAA
+			}
+			records, err := queryDNS(ctx, dnsDial, nameserver, domain, qtype)
+			if err != nil {
+				return nil, err
+			}
+			ips = ips[:0]
+			for _, record := range records {
+				switch r := record.(type) {
+				case *dnsmessage.AResource:
+					ips = append(ips, net.IP(r.A[:]))
+				case *dnsmessage.AAAAResource:
+					ips = append(ips, net.IP(r.AAAA[:]))
+				}
+			}
+		}
 		results := make([]string, len(ips))
 		for i, ip := range ips {
 			results[i] = ip.String()
@@ -863,11 +1014,38 @@ func (c *DNSChecker) resolve(ctx context.Context, domain, recordType, nameserver
 		return results, nil
 
 	case "CNAME":
-		cname, err := resolver.LookupCNAME(ctx, domain)
+		// Resolver.LookupCNAME reports the name itself when it has no CNAME at
+		// all, and either end of a longer chain, so ask for the record.
+		records, err := queryDNS(ctx, dnsDial, nameserver, domain, dnsmessage.TypeCNAME)
 		if err != nil {
 			return nil, err
 		}
-		return []string{cname}, nil
+		// Any later hop of a chain is accepted as an expected value too. The
+		// target may have no address, as with DKIM and ACME delegations.
+		if reply, err := askDNS(ctx, dnsDial, nameserver, domain, dnsmessage.TypeA); err == nil {
+			records = append(records, dnsAnswers(reply, dnsmessage.TypeCNAME)...)
+		}
+		var results []string
+		for _, record := range records {
+			if r, ok := record.(*dnsmessage.CNAMEResource); ok && !slices.Contains(results, r.CNAME.String()) {
+				results = append(results, r.CNAME.String())
+			}
+		}
+		return results, nil
+
+	case "SOA":
+		records, err := queryDNS(ctx, dnsDial, nameserver, domain, dnsmessage.TypeSOA)
+		if err != nil {
+			return nil, err
+		}
+		results := make([]string, 0, len(records))
+		for _, record := range records {
+			if soa, ok := record.(*dnsmessage.SOAResource); ok {
+				results = append(results, fmt.Sprintf("%s %s %d %d %d %d %d",
+					soa.NS, soa.MBox, soa.Serial, soa.Refresh, soa.Retry, soa.Expire, soa.MinTTL))
+			}
+		}
+		return results, nil
 
 	case "MX":
 		mxs, err := resolver.LookupMX(ctx, domain)

@@ -104,19 +104,7 @@ func newClusterWork(mgr *cluster.Manager, cfg *core.Config, store *storage.Cobal
 		stopCh:   make(chan struct{}),
 	}
 	w.journeyCtx, w.cancelJourney = context.WithCancel(context.Background())
-	// A configured soul without an ID gets a stable one derived from its name,
-	// so every node plans it under the same key. Done once, before any pass
-	// reads cfg.Souls.
-	for i := range cfg.Souls {
-		if cfg.Souls[i].ID == "" {
-			cfg.Souls[i].ID = configEntityID("config-soul-", cfg.Souls[i].Name)
-		}
-	}
-	for i := range cfg.Journeys {
-		if cfg.Journeys[i].ID == "" {
-			cfg.Journeys[i].ID = configEntityID("config-journey-", cfg.Journeys[i].Name)
-		}
-	}
+	assignConfigIDs(cfg) // before any pass reads cfg.Souls
 	w.batcher = cluster.NewBatcher(mgr.ApplyMutation, 0, logger)
 	mgr.SetCommandHandler(judgmentTable, w.applyJudgment)
 	mgr.SetBatchCommandHandler(judgmentTable, w.applyJudgments)

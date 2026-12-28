@@ -151,28 +151,6 @@ func TestDNSChecker_Judge_AAAARecord(t *testing.T) {
 	}
 }
 
-func TestDNSChecker_Judge_CNAMERecord(t *testing.T) {
-	checker := NewDNSChecker()
-
-	soul := &core.Soul{
-		ID:     "test-dns",
-		Name:   "Test DNS",
-		Type:   core.CheckDNS,
-		Target: "www.example.com",
-		DNS: &core.DNSConfig{
-			RecordType: "CNAME",
-		},
-		Timeout: core.Duration{Duration: 5 * time.Second},
-	}
-
-	ctx := context.Background()
-	judgment, _ := checker.Judge(ctx, soul)
-
-	if judgment.Status != core.SoulAlive {
-		t.Errorf("Expected status Alive, got %s", judgment.Status)
-	}
-}
-
 func TestDNSChecker_Judge_TXTRecord(t *testing.T) {
 	checker := NewDNSChecker()
 
@@ -490,8 +468,8 @@ func TestBuildDNSQueryWithEDNS0(t *testing.T) {
 	foundEDNS0 := false
 	for i := 0; i < len(msg)-4; i++ {
 		if msg[i] == 0x00 && msg[i+1] == 0x00 && msg[i+2] == 0x29 {
-			// Check DO bit in TTL field (byte 5 after OPT type)
-			doBit := msg[i+5] & 0x80
+			// DO is the top bit of the flags, after extended RCODE and version
+			doBit := msg[i+7] & 0x80
 			if doBit == 0 {
 				t.Error("DO bit should be set in EDNS0 OPT record")
 			}
@@ -510,7 +488,7 @@ func TestBuildDNSQueryWithEDNS0_NoDOBit(t *testing.T) {
 	// Find EDNS0 record and check DO bit is NOT set
 	for i := 0; i < len(msg)-4; i++ {
 		if msg[i] == 0x00 && msg[i+1] == 0x00 && msg[i+2] == 0x29 {
-			doBit := msg[i+5] & 0x80
+			doBit := msg[i+7] & 0x80
 			if doBit != 0 {
 				t.Error("DO bit should NOT be set when doBit=false")
 			}

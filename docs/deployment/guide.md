@@ -112,6 +112,7 @@ previous binary back but keeps its data: a voter must not go back in time.
 docker run -d \
   --name anubis \
   -p 8080:8080 \
+  -e ANUBIS_ADMIN_PASSWORD='<choose-a-strong-password>' \
   -v anubis-data:/data \
   ghcr.io/anubiswatch/anubiswatch:latest \
   serve --single

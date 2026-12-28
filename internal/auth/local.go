@@ -174,7 +174,9 @@ func NewLocalAuthenticator(sessionPath, adminEmail, adminPassword string) (*Loca
 	// keyed by (internal/api/rest.go canAccessWorkspace), so it must win over a
 	// freshly minted identity.
 	if sessionPath != "" {
-		a.loadSessions()
+		if err := a.loadSessions(); err != nil {
+			return nil, err
+		}
 	}
 	a.configPassword = ""
 
@@ -208,22 +210,31 @@ func NewLocalAuthenticator(sessionPath, adminEmail, adminPassword string) (*Loca
 	return a, nil
 }
 
-// loadSessions loads sessions and users from disk
-func (a *LocalAuthenticator) loadSessions() {
+// loadSessions loads sessions and users from disk. The next save replaces the
+// file, so one that exists but cannot be read is an error: starting without it
+// would delete every account.
+func (a *LocalAuthenticator) loadSessions() error {
 	if a.sessionPath == "" {
-		return
+		return nil
 	}
 
 	data, err := os.ReadFile(a.sessionPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // first start
+	}
 	if err != nil {
-		// File doesn't exist yet, start fresh
-		return
+		return fmt.Errorf("read the user accounts (check the file's owner): %w", err)
 	}
 
 	var sessionData sessionData
 	if err := json.Unmarshal(data, &sessionData); err != nil {
-		// Corrupted file, start fresh
-		return
+		// Corrupted file: start fresh, but keep it for the operator.
+		kept := fmt.Sprintf("%s.corrupt-%d", a.sessionPath, time.Now().Unix())
+		if rerr := os.Rename(a.sessionPath, kept); rerr != nil {
+			return fmt.Errorf("the user accounts in %s are damaged (%w) and could not be set aside: %w", a.sessionPath, err, rerr)
+		}
+		slog.Error("the user accounts file is damaged; starting without the accounts in it", "err", err, "kept_as", kept)
+		return nil
 	}
 
 	// A password changed at runtime survives restarts, but only while the
@@ -314,6 +325,7 @@ func (a *LocalAuthenticator) loadSessions() {
 		}
 	}
 	a.attemptsMu.Unlock()
+	return nil
 }
 
 // configPasswordMatchesSeed reports whether the configured password is the

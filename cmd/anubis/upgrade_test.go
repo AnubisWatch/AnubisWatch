@@ -38,6 +38,7 @@ type upgradeRig struct {
 
 func newUpgradeRig(t *testing.T, installed, released string) *upgradeRig {
 	t.Helper()
+	t.Setenv("ANUBIS_DATA_DIR", os.Getenv("ANUBIS_DATA_DIR")) // the upgrade takes over the unit's; restore it
 	dir := t.TempDir()
 	r := &upgradeRig{target: filepath.Join(dir, "anubis"), data: filepath.Join(dir, "data"), running: true, exec: "anubis serve"}
 	if err := os.WriteFile(r.target, fakeBinary(installed), 0o755); err != nil {

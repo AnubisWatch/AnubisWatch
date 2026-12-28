@@ -89,7 +89,7 @@ function SoulPicker({ souls, selected, onChange, idPrefix }: { souls: SoulOption
   )
 }
 
-function UpdateForm({ incident, onPost }: { incident: StatusPageIncident; onPost: (message: string, status: IncidentStatus) => Promise<void> }) {
+function UpdateForm({ incident, onPost }: { incident: StatusPageIncident; onPost: (message: string, status: IncidentStatus) => Promise<boolean> }) {
   const [message, setMessage] = useState('')
   const [status, setStatus] = useState<IncidentStatus>(
     STATUSES.includes(incident.status as IncidentStatus) && incident.status !== 'resolved' ? (incident.status as IncidentStatus) : 'monitoring'
@@ -102,7 +102,7 @@ function UpdateForm({ incident, onPost }: { incident: StatusPageIncident; onPost
         e.preventDefault()
         if (!message.trim()) return
         setBusy(true)
-        void onPost(message, status).then(() => setMessage('')).finally(() => setBusy(false))
+        void onPost(message, status).then((posted) => { if (posted) setMessage('') }).finally(() => setBusy(false))
       }}
     >
       <label className="sr-only" htmlFor={`update-${incident.id}`}>Update message for {incident.title}</label>
@@ -190,7 +190,11 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
     return () => { live = false }
   }, [canWrite])
 
+  // One change at a time: a second click must not post the same thing twice.
+  const running = useRef(false)
   const run = async (fn: () => Promise<unknown>) => {
+    if (running.current) return false
+    running.current = true
     try {
       await fn()
       setError('')
@@ -199,6 +203,8 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
     } catch (err) {
       setError(errorText(err))
       return false
+    } finally {
+      running.current = false
     }
   }
 
@@ -361,7 +367,7 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
                             <UpdateForm
                               incident={inc}
                               onPost={async (msg, st) => {
-                                await run(() => api.post(`${base}/incidents/${encodeURIComponent(inc.id)}/updates`, { message: msg, status: st }))
+                                return run(() => api.post(`${base}/incidents/${encodeURIComponent(inc.id)}/updates`, { message: msg, status: st }))
                               }}
                             />
                           )}

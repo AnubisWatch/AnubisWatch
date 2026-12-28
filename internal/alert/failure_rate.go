@@ -195,9 +195,6 @@ func (m *Manager) percentageCondition(cond core.AlertCondition, judgment *core.J
 	default:
 		return false
 	}
-	threshold, _ := cond.Value.(float64)
-	if threshold == 0 {
-		threshold = float64(cond.Threshold)
-	}
-	return m.compareFloatValue(value, cond.Operator, threshold)
+	threshold, ok := cond.NumericValue()
+	return ok && m.compareFloatValue(value, cond.Operator, threshold)
 }

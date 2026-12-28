@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -79,7 +80,7 @@ func (m *Manager) prepareDeliveries(rule *core.AlertRule, event *core.AlertEvent
 	seen := make(map[string]bool)
 	var records []*core.PendingAlertDelivery
 	var filtered uint64
-	for _, id := range rule.Channels {
+	for _, id := range slices.Concat(rule.Channels, event.AlsoNotify) {
 		if seen[id] {
 			continue
 		}
@@ -90,7 +91,7 @@ func (m *Manager) prepareDeliveries(rule *core.AlertRule, event *core.AlertEvent
 		}
 		channelEvent := eventCopy
 		channelEvent.ChannelID, channelEvent.ChannelType = ch.ID, ch.Type
-		if !ch.ShouldNotify(&channelEvent) {
+		if !wantsEvent(ch, &channelEvent) {
 			filtered++
 			continue
 		}
@@ -220,9 +221,11 @@ func (m *Manager) recordIncidentWithOutbox(rule *core.AlertRule, soul *core.Soul
 func (m *Manager) resolveWithOutbox(rule *core.AlertRule, soul *core.Soul, previous core.SoulStatus, judgment *core.Judgment) {
 	m.mu.RLock()
 	hasOpenIncident := false
+	var escalated []string
 	for _, incident := range m.incidents {
 		if incident.RuleID == rule.ID && incident.SoulID == soul.ID && workspaceOrDefault(incident.WorkspaceID) == defaultWorkspace(soul.WorkspaceID) && incident.Status != core.IncidentResolved {
 			hasOpenIncident = true
+			escalated = escalatedChannels(rule, incident)
 			break
 		}
 	}
@@ -235,7 +238,7 @@ func (m *Manager) resolveWithOutbox(rule *core.AlertRule, soul *core.Soul, previ
 		SoulName: soul.Name, SoulType: soul.Type, WorkspaceID: defaultWorkspace(soul.WorkspaceID),
 		Status: core.SoulAlive, PrevStatus: previous, Judgment: judgment,
 		Message: judgment.Message, Details: m.extractDetails(judgment),
-		Severity: core.SeverityInfo, Timestamp: time.Now().UTC(),
+		Severity: core.SeverityInfo, Timestamp: time.Now().UTC(), AlsoNotify: escalated,
 	}
 	records, err := m.prepareDeliveries(rule, event)
 	if err != nil {

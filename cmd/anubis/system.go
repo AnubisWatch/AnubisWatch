@@ -12,9 +12,11 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -339,7 +341,7 @@ func exportCommand() {
 
 	case "config":
 		// Try to find and export config
-		configPath := findConfig()
+		configPath := findConfigFromArgs(os.Args)
 		if _, err := os.Stat(configPath); os.IsNotExist(err) {
 			fmt.Fprintf(os.Stderr, "No configuration file found\n")
 			os.Exit(1)
@@ -370,8 +372,12 @@ func logsCommand() {
 		switch os.Args[i] {
 		case "-n", "--lines":
 			if i+1 < len(os.Args) {
-				// Unparseable input leaves lines at 0; the default below applies.
-				_, _ = fmt.Sscanf(os.Args[i+1], "%d", &lines)
+				n, err := strconv.Atoi(os.Args[i+1])
+				if err != nil || n < 0 {
+					fmt.Fprintf(os.Stderr, "Error: %s needs a number of lines, not %q\n", os.Args[i], os.Args[i+1])
+					os.Exit(1)
+				}
+				lines = n
 				i++
 			}
 		case "-f", "--follow":
@@ -561,6 +567,13 @@ func configCommand() {
 		fmt.Printf("Server:   %s:%d\n", cfg.Server.Host, cfg.Server.Port)
 		fmt.Printf("Data Dir: %s\n", cfg.Storage.Path)
 		fmt.Printf("Log Level: %s\n", cfg.Logging.Level)
+		if unknown, err := core.UnknownConfigKeys(configPath); err == nil && len(unknown) > 0 {
+			fmt.Println()
+			fmt.Println("⚠️  Unknown keys, which are ignored; check their spelling:")
+			for _, key := range unknown {
+				fmt.Printf("  %s\n", key)
+			}
+		}
 
 	case "show":
 		configPath := findConfigFromArgs(os.Args)
@@ -608,7 +621,8 @@ func configCommand() {
 		}
 
 	case "set":
-		if len(os.Args) < 5 {
+		args := withoutConfigFlag(os.Args[3:])
+		if len(args) != 2 {
 			fmt.Fprintf(os.Stderr, "Usage: anubis config set <key> <value>\n")
 			fmt.Println()
 			fmt.Println("Supported keys:")
@@ -617,7 +631,9 @@ func configCommand() {
 			fmt.Println("  server.tls.enabled   Enable TLS (true/false)")
 			fmt.Println("  logging.level        Log level (debug/info/warn/error)")
 			fmt.Println("  storage.path         Data directory path")
-			fmt.Println("  probe.workers        Number of probe workers")
+			fmt.Println("  dashboard.enabled    Serve the dashboard (true/false)")
+			fmt.Println("  security.allow_private_targets  Monitor private addresses (true/false)")
+			fmt.Println("  ... and every other key of a section the file has; see docs/CONFIGURATION.md")
 			fmt.Println()
 			fmt.Println("Examples:")
 			fmt.Println(`  anubis config set server.port 9443`)
@@ -626,8 +642,7 @@ func configCommand() {
 			os.Exit(1)
 		}
 
-		key := os.Args[3]
-		value := os.Args[4]
+		key, value := args[0], args[1]
 
 		configPath := findConfigFromArgs(os.Args)
 		if configPath == "" {
@@ -639,6 +654,10 @@ func configCommand() {
 		data, err := os.ReadFile(configPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "✗ Error reading config: %v\n", err)
+			os.Exit(1)
+		}
+		if ext := filepath.Ext(configPath); ext == ".yaml" || ext == ".yml" {
+			fmt.Fprintf(os.Stderr, "✗ %s is YAML; config set changes JSON files only. Edit the file instead.\n", configPath)
 			os.Exit(1)
 		}
 
@@ -698,6 +717,11 @@ func configCommand() {
 			os.Exit(1)
 		}
 
+		incomplete, err := checkConfigChange(append(output, '\n'), key)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "✗ %v; the file was not changed\n", err)
+			os.Exit(1)
+		}
 		if err := os.WriteFile(configPath, append(output, '\n'), 0644); err != nil {
 			fmt.Fprintf(os.Stderr, "✗ Error writing config: %v\n", err)
 			os.Exit(1)
@@ -705,12 +729,57 @@ func configCommand() {
 
 		fmt.Printf("✓ Set %s = %v\n", key, value)
 		fmt.Println("  Note: Some changes may require a server restart.")
+		if incomplete != nil {
+			fmt.Printf("⚠️  The server does not start with this file yet: %v\n", incomplete)
+		}
 
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown config subcommand: %s\n", subcmd)
 		fmt.Println("Run 'anubis config' for usage information")
 		os.Exit(1)
 	}
+}
+
+// withoutConfigFlag drops --config and its value, which findConfigFromArgs reads.
+func withoutConfigFlag(args []string) []string {
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--config" || args[i] == "-c":
+			i++
+		case !strings.HasPrefix(args[i], "--config="):
+			rest = append(rest, args[i])
+		}
+	}
+	return rest
+}
+
+// checkConfigChange refuses new content for the config file that changed key to
+// something no setting takes. Content that parses but is not complete, such as
+// TLS turned on before its certificate is set, is only reported.
+func checkConfigChange(content []byte, key string) (incomplete, err error) {
+	dir, err := os.MkdirTemp("", "anubis-config-*") // 0700: the file holds secrets
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	candidate := filepath.Join(dir, "anubis.json")
+	if err := os.WriteFile(candidate, content, 0o600); err != nil {
+		return nil, err
+	}
+	if unknown, err := core.UnknownConfigKeys(candidate); err == nil {
+		for _, name := range unknown {
+			if key == name || strings.HasPrefix(key, name+".") {
+				return nil, fmt.Errorf("no setting is called %s", name)
+			}
+		}
+	}
+	_, err = core.LoadConfig(candidate)
+	var typeError *json.UnmarshalTypeError
+	if errors.As(err, &typeError) {
+		return nil, err
+	}
+	return err, nil
 }
 
 // configSecretPattern matches JSON or YAML keys that hold credentials, along

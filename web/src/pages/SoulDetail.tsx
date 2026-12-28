@@ -32,6 +32,7 @@ import {
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useSoul, useSoulJudgments, useSoulUptime } from '../api/hooks'
 import type { Judgment, UptimeRange } from '../api/client'
+import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import type { LucideIcon } from 'lucide-react'
 import { useCan } from '../utils/permissions'
 import { formatDate, formatInterval, formatTime, useDisplayTimeZone } from '../utils/date'
@@ -70,7 +71,7 @@ export function SoulDetail() {
     return () => { checkSequence.current += 1 }
   }, [id])
 
-  const { soul, loading: soulLoading, error: soulError, refetch, updateSoul, deleteSoul, forceCheck } = useSoul(id)
+  const { soul: loadedSoul, loading: soulLoading, error: soulError, refetch, updateSoul, deleteSoul, forceCheck } = useSoul(id)
   const {
     data: judgmentsData,
     loading: judgmentsLoading,
@@ -78,12 +79,28 @@ export function SoulDetail() {
     refetch: refetchJudgments,
   } = useSoulJudgments(id)
 
-  const judgments = useMemo(() => judgmentsData || [], [judgmentsData])
+  // A refresh keeps the page in view; another monitor's data never shows here.
+  const soul = loadedSoul?.id === id ? loadedSoul : null
+  const judgments = useMemo(
+    () => (judgmentsData ?? []).filter((j) => !j.soul_id || j.soul_id === id),
+    [judgmentsData, id]
+  )
 
   // Uptime comes from the server's 24h/7d/30d summary. The judgments list
   // only holds the latest results of the last day, so figures derived from it
   // could not cover 7 or 30 days. A period without checks is null, not 100%.
   const { data: uptime, refetch: refetchUptime } = useSoulUptime(id, timeRange)
+
+  useRealtimeRefresh(
+    ['soul_update', 'judgment', 'status'],
+    () => Promise.all([refetch(), refetchJudgments(), refetchUptime()]),
+    750,
+    (message) => {
+      const event = message.data as { id?: string; soul_id?: string } | undefined
+      const about = message.type === 'soul_update' ? event?.id : event?.soul_id
+      return !about || about === id
+    }
+  )
 
   const stats = useMemo(() => {
     const w24 = uptime?.windows?.['24h']
@@ -115,7 +132,16 @@ export function SoulDetail() {
 
   const handleToggleEnabled = async () => {
     if (!soul) return
-    await updateSoul({ enabled: !soul.enabled })
+    const sequence = checkSequence.current
+    try {
+      await updateSoul({ enabled: !soul.enabled })
+    } catch (err) {
+      if (sequence !== checkSequence.current) return
+      setCheckResult({
+        success: false,
+        message: `Could not ${soul.enabled ? 'pause' : 'resume'}: ${err instanceof Error ? err.message : 'Unknown error'}`,
+      })
+    }
   }
 
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
@@ -198,7 +224,7 @@ export function SoulDetail() {
     }
   }
 
-  if (soulLoading) {
+  if (soulLoading && !soul) {
     return (
       <div className="flex items-center justify-center py-32">
         <div className="w-10 h-10 border-2 border-amber-500/30 border-t-amber-500 rounded-full animate-spin" />
@@ -206,7 +232,7 @@ export function SoulDetail() {
     )
   }
 
-  if (soulError || !soul) {
+  if (!soul) {
     return (
       <div className="text-center py-16">
         <AlertTriangle className="w-12 h-12 text-rose-500 mx-auto mb-4" />
@@ -234,6 +260,12 @@ export function SoulDetail() {
         <ChevronRight className="w-4 h-4" />
         <span className="text-gray-300">{soul.name}</span>
       </div>
+
+      {soulError && (
+        <p role="alert" className="p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl text-sm text-rose-300">
+          Could not refresh, so this may be out of date: {soulError}
+        </p>
+      )}
 
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -280,7 +312,7 @@ export function SoulDetail() {
 
         <div className="flex items-center gap-2 flex-wrap">
           {checkResult && (
-            <span className={`text-sm px-3 py-1.5 rounded-lg ${
+            <span role="status" className={`text-sm px-3 py-1.5 rounded-lg ${
               checkResult.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'
             }`}>
               {checkResult.message}
@@ -429,7 +461,7 @@ export function SoulDetail() {
               </div>
               <JudgmentsList
                 judgments={judgments.slice(0, 5)}
-                loading={judgmentsLoading}
+                loading={judgmentsLoading && judgments.length === 0}
                 error={judgmentsError}
                 getStatusIcon={getStatusIcon}
                 getStatusTextColor={getStatusTextColor}
@@ -609,7 +641,7 @@ export function SoulDetail() {
             </div>
             <JudgmentsList
               judgments={judgments}
-              loading={judgmentsLoading}
+              loading={judgmentsLoading && judgments.length === 0}
               error={judgmentsError}
               getStatusIcon={getStatusIcon}
               getStatusTextColor={getStatusTextColor}

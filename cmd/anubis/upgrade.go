@@ -55,6 +55,9 @@ type upgrader struct {
 }
 
 func newUpgrader() *upgrader {
+	// Taken before serviceData adds the service's variables: this runs as root,
+	// and the service user must not decide how programs started here behave.
+	environ := os.Environ()
 	return &upgrader{
 		apiBase:      "https://api.github.com/repos/AnubisWatch/anubiswatch",
 		downloadBase: "https://github.com/AnubisWatch/anubiswatch/releases/download",
@@ -62,7 +65,9 @@ func newUpgrader() *upgrader {
 		systemctl: func(args ...string) (string, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
-			out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput() // #nosec G204 -- fixed program, unit name from the operator
+			cmd := exec.CommandContext(ctx, "systemctl", args...) // #nosec G204 -- fixed program, unit name from the operator
+			cmd.Env = environ
+			out, err := cmd.CombinedOutput()
 			return strings.TrimSpace(string(out)), err
 		},
 		serverUp:     localServerAnswers,
@@ -376,6 +381,18 @@ func (u *upgrader) serviceData(opts upgradeOptions) (dataDir string, clustered b
 	args, env, err := u.serviceProcess(opts.Service)
 	if err != nil {
 		return "", false, fmt.Errorf("read how %s was started: %w", opts.Service, err)
+	}
+	// The unit's own settings (/etc/anubis/anubis.env) decide which port the
+	// server answers on, and its config file may refer to any of them.
+	for key, value := range env {
+		if key == "PATH" {
+			continue // decides which systemctl runs
+		}
+		if _, set := os.LookupEnv(key); !set || strings.HasPrefix(key, "ANUBIS_") {
+			if err := os.Setenv(key, value); err != nil {
+				return "", false, err
+			}
+		}
 	}
 	configPath := env["ANUBIS_CONFIG"]
 	for i, arg := range args {

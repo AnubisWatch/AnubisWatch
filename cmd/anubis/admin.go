@@ -17,11 +17,12 @@ import (
 //	anubis admin reset-password [--email EMAIL] [--password-stdin] [--force]
 func adminCommand() {
 	if len(os.Args) < 3 || os.Args[2] != "reset-password" {
-		fmt.Println(`Usage: anubis admin reset-password [--email EMAIL] [--password-stdin] [--force]
+		fmt.Println(`Usage: anubis admin reset-password [--email EMAIL] [--password-stdin] [--force] [--config FILE]
 
 Sets the local admin password in the data directory. Stop the server first:
 a running server would overwrite the change. All sessions are revoked.
-The email defaults to auth.local.admin_email from the config file.
+The administrator is auth.local.admin_email from the config file; other
+members' passwords are changed in the dashboard.
 Cluster authentication uses replicated state; this local-file command refuses
 cluster configurations and stored consensus state. Restore quorum and use
 authenticated password rotation.`)
@@ -57,6 +58,9 @@ func adminResetPassword(args []string, stdin io.Reader) error {
 			fromStdin = true
 		case arg == "--force":
 			force = true
+		case arg == "--config" || arg == "-c": // read by loadLocalCLIConfig
+			i++
+		case strings.HasPrefix(arg, "--config="):
 		default:
 			return fmt.Errorf("unknown option %q", arg)
 		}
@@ -65,6 +69,16 @@ func adminResetPassword(args []string, stdin io.Reader) error {
 	cfg, err := loadLocalCLIConfig()
 	if err != nil {
 		return err
+	}
+	// The server applies the stored password to its configured administrator
+	// only. For any other address nothing would change, except that a password
+	// the administrator chose earlier is lost.
+	if cfg != nil && cfg.Auth.Local.AdminEmail != "" {
+		admin := cfg.Auth.Local.AdminEmail
+		if email != "" && !strings.EqualFold(strings.TrimSpace(email), admin) {
+			return fmt.Errorf("%s is not the administrator of this server, %s is (auth.local.admin_email in the config file)", email, admin)
+		}
+		email = admin
 	}
 	dataDir := dataDirForConfig(cfg)
 	sharedAuthorityError := fmt.Errorf("admin reset-password only supports standalone local authentication; cluster credentials use replicated state: restore quorum and use the authenticated change-password workflow")

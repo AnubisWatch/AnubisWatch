@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +28,20 @@ type MCPServer struct {
 	store Storage
 	probe ProbeEngine
 	alert AlertManager
+
+	// views gives tools the same monitor status and counts as the REST API.
+	views   *RESTServer
+	version string
+}
+
+// mcpUserKey is the context key of the calling user's ID.
+type mcpUserKey struct{}
+
+// mcpNoted is a tool result with a remark for the assistant, such as that the
+// list was cut.
+type mcpNoted struct {
+	value any
+	note  string
 }
 
 // MCPTool represents an MCP tool (function)
@@ -48,6 +65,8 @@ type MCPResource struct {
 	Description string                      `json:"description"`
 	MIMEType    string                      `json:"mimeType"`
 	Handler     func() (interface{}, error) `json:"-"`
+	// ContextHandler replaces Handler for content of the caller's workspace.
+	ContextHandler func(ctx context.Context) (interface{}, error) `json:"-"`
 }
 
 // MCPPrompt represents an MCP prompt
@@ -102,7 +121,9 @@ func NewMCPServer(store Storage, probe ProbeEngine, alert AlertManager, logger *
 		store:     store,
 		probe:     probe,
 		alert:     alert,
+		version:   "dev",
 	}
+	s.views = &RESTServer{store: store, alert: alert, logger: s.logger}
 
 	s.registerBuiltinTools()
 	s.registerBuiltinResources()
@@ -111,20 +132,26 @@ func NewMCPServer(store Storage, probe ProbeEngine, alert AlertManager, logger *
 	return s
 }
 
+func (s *MCPServer) setVersion(version string) {
+	s.mu.Lock()
+	s.version = version
+	s.mu.Unlock()
+}
+
 // registerBuiltinTools registers MCP tools
 func (s *MCPServer) registerBuiltinTools() {
 	// Tool: list_souls
 	s.tools["list_souls"] = MCPTool{
 		Name:           "list_souls",
-		Description:    "List all monitored souls (monitors)",
-		InputSchema:    json.RawMessage(`{"type":"object","properties":{"workspace":{"type":"string","description":"Filter by workspace"},"status":{"type":"string","description":"Filter by status (alive, dead, degraded)"}},"required":[]}`),
+		Description:    "List monitors (souls) with their current status",
+		InputSchema:    json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["alive","dead","degraded","unknown","embalmed"],"description":"Only monitors in this status; dead is down, unknown is not checked yet, embalmed is in maintenance"},"limit":{"type":"integer","description":"Max results (default and maximum 100)"},"offset":{"type":"integer","description":"Results to skip"}},"required":[]}`),
 		ContextHandler: s.handleListSouls,
 	}
 
 	// Tool: get_soul
 	s.tools["get_soul"] = MCPTool{
 		Name:           "get_soul",
-		Description:    "Get details of a specific soul",
+		Description:    "Get the settings and current status of a monitor (soul)",
 		InputSchema:    json.RawMessage(`{"type":"object","properties":{"soul_id":{"type":"string","description":"The soul ID"}},"required":["soul_id"]}`),
 		ContextHandler: s.handleGetSoul,
 	}
@@ -149,16 +176,16 @@ func (s *MCPServer) registerBuiltinTools() {
 	// Tool: list_incidents
 	s.tools["list_incidents"] = MCPTool{
 		Name:           "list_incidents",
-		Description:    "List active alert incidents",
-		InputSchema:    json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","description":"Filter by status (firing, acknowledged, resolved)"}},"required":[]}`),
+		Description:    "List alert incidents, newest first; without a status only those that are not resolved",
+		InputSchema:    json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["active","open","acknowledged","resolved","all"],"description":"active is open or acknowledged"}},"required":[]}`),
 		ContextHandler: s.handleListIncidents,
 	}
 
 	// Tool: get_stats
 	s.tools["get_stats"] = MCPTool{
 		Name:           "get_stats",
-		Description:    "Get monitoring statistics",
-		InputSchema:    json.RawMessage(`{"type":"object","properties":{"workspace":{"type":"string","description":"Filter by workspace"}},"required":[]}`),
+		Description:    "Count monitors by status, checks and failures of the last 24 hours, and alerts",
+		InputSchema:    json.RawMessage(`{"type":"object","properties":{},"required":[]}`),
 		ContextHandler: s.handleGetStats,
 	}
 
@@ -200,11 +227,11 @@ func (s *MCPServer) registerBuiltinResources() {
 	}
 
 	s.resources["anubis://status/current"] = MCPResource{
-		URI:         "anubis://status/current",
-		Name:        "Current Status",
-		Description: "Current system and soul status",
-		MIMEType:    "application/json",
-		Handler:     s.resourceCurrentStatus,
+		URI:            "anubis://status/current",
+		Name:           "Current Status",
+		Description:    "Monitors by status and open incidents right now",
+		MIMEType:       "application/json",
+		ContextHandler: s.resourceCurrentStatus,
 	}
 }
 
@@ -251,6 +278,13 @@ func (s *MCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Notifications get no answer; clients send one right after initialize and
+	// give up on an error.
+	if strings.HasPrefix(req.Method, "notifications/") {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+
 	resp := s.handleRequest(r.Context(), &req)
 
 	body, err := json.Marshal(resp)
@@ -271,6 +305,8 @@ func (s *MCPServer) handleRequest(ctx context.Context, req *MCPRequest) *MCPResp
 	switch req.Method {
 	case "initialize":
 		return s.handleInitialize(req)
+	case "ping":
+		return &MCPResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]interface{}{}}
 	case "tools/list":
 		return s.handleListTools(req)
 	case "tools/call":
@@ -278,7 +314,7 @@ func (s *MCPServer) handleRequest(ctx context.Context, req *MCPRequest) *MCPResp
 	case "resources/list":
 		return s.handleListResources(req)
 	case "resources/read":
-		return s.handleReadResource(req)
+		return s.handleReadResource(ctx, req)
 	case "prompts/list":
 		return s.handleListPrompts(req)
 	case "prompts/get":
@@ -290,6 +326,9 @@ func (s *MCPServer) handleRequest(ctx context.Context, req *MCPRequest) *MCPResp
 
 // handleInitialize handles MCP initialization
 func (s *MCPServer) handleInitialize(req *MCPRequest) *MCPResponse {
+	s.mu.RLock()
+	version := s.version
+	s.mu.RUnlock()
 	return &MCPResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,
@@ -302,7 +341,7 @@ func (s *MCPServer) handleInitialize(req *MCPRequest) *MCPResponse {
 			},
 			"serverInfo": map[string]string{
 				"name":    "anubiswatch",
-				"version": "0.1.0",
+				"version": version,
 			},
 		},
 	}
@@ -310,7 +349,17 @@ func (s *MCPServer) handleInitialize(req *MCPRequest) *MCPResponse {
 
 // handleListTools returns available tools
 func (s *MCPServer) handleListTools(req *MCPRequest) *MCPResponse {
+	return &MCPResponse{
+		JSONRPC: "2.0",
+		ID:      req.ID,
+		Result:  map[string]interface{}{"tools": s.listTools()},
+	}
+}
+
+// listTools returns the callable tools, sorted by name.
+func (s *MCPServer) listTools() []MCPTool {
 	s.mu.RLock()
+	defer s.mu.RUnlock()
 	tools := make([]MCPTool, 0, len(s.tools))
 	for _, tool := range s.tools {
 		tools = append(tools, MCPTool{
@@ -319,13 +368,8 @@ func (s *MCPServer) handleListTools(req *MCPRequest) *MCPResponse {
 			InputSchema: tool.InputSchema,
 		})
 	}
-	s.mu.RUnlock()
-
-	return &MCPResponse{
-		JSONRPC: "2.0",
-		ID:      req.ID,
-		Result:  map[string]interface{}{"tools": tools},
-	}
+	slices.SortFunc(tools, func(a, b MCPTool) int { return strings.Compare(a.Name, b.Name) })
+	return tools
 }
 
 // handleCallTool executes a tool
@@ -374,10 +418,18 @@ func (s *MCPServer) handleCallTool(ctx context.Context, req *MCPRequest) *MCPRes
 		return s.errorResponse(req.ID, -32603, err.Error())
 	}
 
+	note := ""
+	if noted, ok := result.(mcpNoted); ok {
+		result, note = noted.value, noted.note
+	}
+	content := []interface{}{map[string]string{"type": "text", "text": mcpTextResult(result)}}
+	if note != "" {
+		content = append(content, map[string]string{"type": "text", "text": note})
+	}
 	return &MCPResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,
-		Result:  map[string]interface{}{"content": []interface{}{map[string]string{"type": "text", "text": mcpTextResult(result)}}},
+		Result:  map[string]interface{}{"content": content},
 	}
 }
 
@@ -398,7 +450,7 @@ func (s *MCPServer) handleListResources(req *MCPRequest) *MCPResponse {
 }
 
 // handleReadResource returns resource content
-func (s *MCPServer) handleReadResource(req *MCPRequest) *MCPResponse {
+func (s *MCPServer) handleReadResource(ctx context.Context, req *MCPRequest) *MCPResponse {
 	var params struct {
 		URI string `json:"uri"`
 	}
@@ -414,15 +466,25 @@ func (s *MCPServer) handleReadResource(req *MCPRequest) *MCPResponse {
 		return s.errorResponse(req.ID, -32602, "Resource not found")
 	}
 
-	content, err := resource.Handler()
+	var content interface{}
+	var err error
+	if resource.ContextHandler != nil {
+		content, err = resource.ContextHandler(ctx)
+	} else {
+		content, err = resource.Handler()
+	}
 	if err != nil {
 		return s.errorResponse(req.ID, -32603, err.Error())
+	}
+	text, ok := content.(string) // the protocol allows only text here
+	if !ok {
+		text = mcpTextResult(content)
 	}
 
 	return &MCPResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,
-		Result:  map[string]interface{}{"contents": []interface{}{map[string]interface{}{"uri": params.URI, "mimeType": resource.MIMEType, "text": content}}},
+		Result:  map[string]interface{}{"contents": []interface{}{map[string]interface{}{"uri": params.URI, "mimeType": resource.MIMEType, "text": text}}},
 	}
 }
 
@@ -511,59 +573,74 @@ func (s *MCPServer) writeError(w http.ResponseWriter, id interface{}, code int, 
 
 // Tool handlers
 
+// mcpPage is the most items one tool answer lists.
+const mcpPage = 100
+
 func (s *MCPServer) handleListSouls(ctx context.Context, args json.RawMessage) (interface{}, error) {
 	var params struct {
-		Workspace string `json:"workspace"`
-		Status    string `json:"status"`
+		Status string `json:"status"`
+		Limit  int    `json:"limit"`
+		Offset int    `json:"offset"`
 	}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &params); err != nil {
 			return nil, fmt.Errorf("invalid arguments: %w", err)
 		}
 	}
+	switch core.SoulStatus(params.Status) {
+	case "", core.SoulAlive, core.SoulDead, core.SoulDegraded, core.SoulUnknown, core.SoulEmbalmed:
+	default:
+		return nil, fmt.Errorf("unknown status %q: use alive, dead, degraded, unknown or embalmed", params.Status)
+	}
+	if params.Limit <= 0 || params.Limit > mcpPage {
+		params.Limit = mcpPage
+	}
+	params.Offset = max(params.Offset, 0)
 
-	workspace := mcpScopedWorkspace(ctx, params.Workspace)
-	souls, err := s.store.ListSoulsNoCtx(workspace, 0, 100)
+	souls, err := s.store.ListSoulsNoCtx(mcpScopedWorkspace(ctx, ""), 0, 0)
 	if err != nil {
 		return nil, err
 	}
-
-	if params.Status != "" {
-		filtered := make([]*core.Soul, 0)
-		for _, soul := range souls {
-			// Note: Would need to get current status from probe
-			_ = soul
-			filtered = append(filtered, soul)
-		}
-		souls = filtered
-	}
-
-	redacted := make([]mcpSoulDTO, 0, len(souls))
+	now := time.Now()
+	windows := s.views.activeMaintenanceWindows(now)
+	list := make([]soulMonitorDTO, 0, params.Limit)
+	total := 0
 	for _, soul := range souls {
-		redacted = append(redacted, s.mcpSoulView(soul))
+		inPage := total >= params.Offset && len(list) < params.Limit
+		if params.Status == "" && !inPage {
+			total++ // its status is not needed
+			continue
+		}
+		view := s.soulView(soul, windows, now)
+		if params.Status != "" && view.Status != params.Status {
+			continue
+		}
+		total++
+		if inPage {
+			list = append(list, view)
+		}
 	}
-	return redacted, nil
+	if len(list) == total {
+		return list, nil
+	}
+	return mcpNoted{list, fmt.Sprintf("Showing %d of %d monitors, starting at offset %d.", len(list), total, params.Offset)}, nil
 }
 
-// mcpSoulDTO is the redacted soul plus its current flap flag.
-type mcpSoulDTO struct {
-	*redactedSoulDTO
-	Flapping bool `json:"flapping"`
-}
-
-// mcpSoulView builds the MCP view of a soul; flapping comes from the latest
-// judgment, like the REST monitor view.
-func (s *MCPServer) mcpSoulView(soul *core.Soul) mcpSoulDTO {
-	view := mcpSoulDTO{redactedSoulDTO: redactedSoulDTOFromCore(soul)}
-	if soul == nil || s.store == nil {
-		return view
-	}
-	judgments, err := s.store.ListJudgmentsNoCtx(soul.ID, time.Time{}, time.Now().Add(time.Hour), 1)
-	if err == nil && len(judgments) > 0 {
-		view.Flapping = judgmentFlapping(judgments[0])
+// soulView is the REST view of a monitor with the status words the tools use,
+// which are those of its judgments.
+func (s *MCPServer) soulView(soul *core.Soul, windows []*core.MaintenanceWindow, now time.Time) soulMonitorDTO {
+	view := s.views.soulWithLatestJudgmentAt(soul, windows, now)
+	switch view.Status {
+	case "healthy":
+		view.Status = string(core.SoulAlive)
+	case "unhealthy":
+		view.Status = string(core.SoulDead)
 	}
 	return view
 }
+
+// errSoulNotFound replaces an empty answer for an unknown monitor.
+var errSoulNotFound = errors.New("soul not found")
 
 func (s *MCPServer) handleGetSoul(ctx context.Context, args json.RawMessage) (interface{}, error) {
 	var params struct {
@@ -574,13 +651,17 @@ func (s *MCPServer) handleGetSoul(ctx context.Context, args json.RawMessage) (in
 	}
 
 	soul, err := s.store.GetSoulNoCtx(params.SoulID)
-	if err != nil || soul == nil {
+	if err != nil {
 		return nil, err
+	}
+	if soul == nil {
+		return nil, errSoulNotFound
 	}
 	if !mcpCanAccessWorkspace(ctx, soul.WorkspaceID) {
 		return nil, errAccessDenied
 	}
-	return s.mcpSoulView(soul), nil
+	now := time.Now()
+	return s.soulView(soul, s.views.activeMaintenanceWindows(now), now), nil
 }
 
 func (s *MCPServer) handleForceCheck(ctx context.Context, args json.RawMessage) (interface{}, error) {
@@ -591,8 +672,11 @@ func (s *MCPServer) handleForceCheck(ctx context.Context, args json.RawMessage) 
 		return nil, err
 	}
 	soul, err := s.store.GetSoulNoCtx(params.SoulID)
-	if err != nil || soul == nil {
+	if err != nil {
 		return nil, err
+	}
+	if soul == nil {
+		return nil, errSoulNotFound
 	}
 	if !mcpCanAccessWorkspace(ctx, soul.WorkspaceID) {
 		return nil, errAccessDenied
@@ -615,8 +699,11 @@ func (s *MCPServer) handleGetJudgments(ctx context.Context, args json.RawMessage
 		params.Limit = 10
 	}
 	soul, err := s.store.GetSoulNoCtx(params.SoulID)
-	if err != nil || soul == nil {
+	if err != nil {
 		return nil, err
+	}
+	if soul == nil {
+		return nil, errSoulNotFound
 	}
 	if !mcpCanAccessWorkspace(ctx, soul.WorkspaceID) {
 		return nil, errAccessDenied
@@ -628,24 +715,57 @@ func (s *MCPServer) handleGetJudgments(ctx context.Context, args json.RawMessage
 }
 
 func (s *MCPServer) handleListIncidents(ctx context.Context, args json.RawMessage) (interface{}, error) {
-	// Return active incidents
-	return []interface{}{}, nil
-}
-
-func (s *MCPServer) handleGetStats(ctx context.Context, args json.RawMessage) (interface{}, error) {
 	var params struct {
-		Workspace string `json:"workspace"`
+		Status string `json:"status"`
 	}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &params); err != nil {
 			return nil, fmt.Errorf("invalid arguments: %w", err)
 		}
 	}
+	want := core.IncidentStatus(params.Status)
+	switch params.Status {
+	case "", "active", "all":
+		want = ""
+	case "firing": // the name this tool used before
+		want = core.IncidentOpen
+	case string(core.IncidentOpen), string(core.IncidentAcked), string(core.IncidentResolved):
+	default:
+		return nil, fmt.Errorf("unknown status %q: use active, open, acknowledged, resolved or all", params.Status)
+	}
 
-	workspace := mcpScopedWorkspace(ctx, params.Workspace)
-	end := time.Now()
-	start := end.Add(-24 * time.Hour)
-	return s.store.GetStatsNoCtx(workspace, start, end)
+	source := s.alert.ListActiveIncidents
+	if want == core.IncidentResolved || params.Status == "all" {
+		source = s.alert.ListIncidents
+	}
+	onlyActive := params.Status == "" || params.Status == "active"
+	incidents := make([]*core.Incident, 0)
+	for _, incident := range s.workspaceIncidents(ctx, source()) {
+		if want != "" && incident.Status != want || onlyActive && incident.Status == core.IncidentResolved {
+			continue
+		}
+		incidents = append(incidents, incident)
+	}
+	slices.SortStableFunc(incidents, func(a, b *core.Incident) int { return b.StartedAt.Compare(a.StartedAt) })
+	if total := len(incidents); total > mcpPage {
+		return mcpNoted{incidents[:mcpPage], fmt.Sprintf("Showing the newest %d of %d incidents.", mcpPage, total)}, nil
+	}
+	return incidents, nil
+}
+
+func (s *MCPServer) workspaceIncidents(ctx context.Context, all []*core.Incident) []*core.Incident {
+	workspace := mcpScopedWorkspace(ctx, "")
+	out := make([]*core.Incident, 0, len(all))
+	for _, incident := range all {
+		if incident != nil && (incident.WorkspaceID == "" || sameWorkspace(incident.WorkspaceID, workspace)) {
+			out = append(out, incident)
+		}
+	}
+	return out
+}
+
+func (s *MCPServer) handleGetStats(ctx context.Context, _ json.RawMessage) (interface{}, error) {
+	return s.views.statsOverview(mcpScopedWorkspace(ctx, ""))
 }
 
 // mcpRequirePermission reports whether the caller's workspace role (propagated
@@ -667,7 +787,14 @@ func (s *MCPServer) handleAcknowledgeIncident(ctx context.Context, args json.Raw
 		return nil, err
 	}
 
-	return nil, s.alert.AcknowledgeIncident(params.IncidentID, "mcp-user", mcpScopedWorkspace(ctx, ""))
+	user, _ := ctx.Value(mcpUserKey{}).(string)
+	if user == "" {
+		user = "mcp-user"
+	}
+	if err := s.alert.AcknowledgeIncident(params.IncidentID, user, mcpScopedWorkspace(ctx, "")); err != nil {
+		return nil, err
+	}
+	return map[string]string{"incident_id": params.IncidentID, "status": string(core.IncidentAcked)}, nil
 }
 
 func (s *MCPServer) handleCreateSoul(ctx context.Context, args json.RawMessage) (interface{}, error) {
@@ -756,14 +883,15 @@ AnubisWatch is a distributed uptime monitoring platform with Egyptian mythology 
 1. Create a soul: Use the create_soul tool
 2. View status: Use the list_souls tool
 3. Check history: Use the get_judgments tool
-4. Set up alerts: Use the create_channel tool
+4. Set up alerts: Add a channel and a rule on the Alerts page of the dashboard
 
 ## API Endpoints
 
-- REST API: http://localhost:8080/api/v1
-- WebSocket: ws://localhost:8080/ws
-- gRPC: localhost:9090
-- MCP: http://localhost:8080/mcp
+Paths on the dashboard's address:
+
+- REST API: /api/v1 (reference: /api/docs)
+- WebSocket: /ws
+- MCP: /api/v1/mcp
 `, nil
 }
 
@@ -798,10 +926,37 @@ func (s *MCPServer) resourceAPIReference() (interface{}, error) {
 `, nil
 }
 
-func (s *MCPServer) resourceCurrentStatus() (interface{}, error) {
+func (s *MCPServer) resourceCurrentStatus(ctx context.Context) (interface{}, error) {
+	workspace := mcpScopedWorkspace(ctx, "")
+	souls, err := s.store.ListSoulsNoCtx(workspace, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	windows := s.views.activeMaintenanceWindows(now)
+	counts := map[string]int{}
+	for _, soul := range souls {
+		counts[s.soulView(soul, windows, now).Status]++
+	}
+	open := 0
+	for _, incident := range s.workspaceIncidents(ctx, s.alert.ListActiveIncidents()) {
+		if incident.Status != core.IncidentResolved {
+			open++
+		}
+	}
+	status := "operational"
+	switch {
+	case counts[string(core.SoulDead)] > 0:
+		status = "outage"
+	case counts[string(core.SoulDegraded)] > 0 || open > 0:
+		status = "degraded"
+	}
 	return map[string]interface{}{
-		"status":    "operational",
-		"timestamp": time.Now().UTC(),
+		"status":             status,
+		"monitors":           len(souls),
+		"monitors_by_status": counts,
+		"open_incidents":     open,
+		"timestamp":          now.UTC(),
 	}, nil
 }
 

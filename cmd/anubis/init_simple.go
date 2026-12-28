@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+
+	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
 
 // initSimpleWithPath creates simple config at specific path
@@ -11,6 +13,9 @@ func initSimpleWithPath(configPath string) {
 	securePassword := os.Getenv("ANUBIS_ADMIN_PASSWORD")
 	if securePassword == "" {
 		securePassword = generateSecurePassword()
+	} else if err := core.ValidateAdminPassword(securePassword); err != nil {
+		fmt.Fprintf(os.Stderr, "❌ ANUBIS_ADMIN_PASSWORD: %v\n", err)
+		os.Exit(1)
 	}
 
 	opts := ConfigOptions{

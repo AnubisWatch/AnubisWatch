@@ -339,6 +339,7 @@ func TestHandleGetJourney(t *testing.T) {
 func TestHandleMCPTools(t *testing.T) {
 	store := newMockStorage()
 	server := newTestServerWithStorage(store)
+	server.mcp = NewMCPServer(store, &mockProbeEngine{}, &mockAlertManager{}, newTestLogger())
 
 	rec := httptest.NewRecorder()
 	ctx := &Context{

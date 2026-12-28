@@ -2,7 +2,9 @@ package core
 
 import (
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -98,7 +100,7 @@ type RuleScope struct {
 
 // AlertCondition defines the trigger condition for an alert
 type AlertCondition struct {
-	Type      string   `json:"type" yaml:"type"` // consecutive_failures, threshold, percentage, anomaly, compound, status_change, status_for, failure_rate
+	Type      string   `json:"type" yaml:"type"` // consecutive_failures, threshold, percentage, anomaly, compound, status_change, status_for, failure_rate, degraded, recovery
 	Threshold int      `json:"threshold" yaml:"threshold"`
 	Metric    string   `json:"metric" yaml:"metric"`
 	Operator  string   `json:"operator" yaml:"operator"` // >, <, ==, >=, <=, !=
@@ -140,6 +142,8 @@ type WebhookConfig struct {
 	Method   string            `json:"method" yaml:"method"`
 	Headers  map[string]string `json:"headers" yaml:"headers"`
 	Template string            `json:"template" yaml:"template"`
+	// BodyTemplate is the documented name of Template.
+	BodyTemplate string `json:"body_template,omitempty" yaml:"body_template,omitempty"`
 }
 
 // SlackConfig for Slack webhook notifications
@@ -297,8 +301,21 @@ type AlertEvent struct {
 	Timestamp    time.Time         `json:"timestamp"`
 	Acknowledged bool              `json:"acknowledged"`
 	Resolved     bool              `json:"resolved"`
-	AckedAt      *time.Time        `json:"acked_at,omitempty"`
-	ResolvedAt   *time.Time        `json:"resolved_at,omitempty"`
+	// Breach marks an alert about a monitor that is up: it is slow, or its
+	// certificate expires soon. Without it such an alert, whose Status is
+	// alive, looks like a recovery.
+	Breach bool `json:"breach,omitempty"`
+	// AlsoNotify names channels besides the rule's own: a recovery also goes
+	// to those the outage was escalated to.
+	AlsoNotify []string   `json:"-"`
+	AckedAt    *time.Time `json:"acked_at,omitempty"`
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+}
+
+// IsRecovery reports whether the event says that all is well again. A
+// "flapping started" notice does not, even if the monitor is up at that moment.
+func (e *AlertEvent) IsRecovery() bool {
+	return e.Status == SoulAlive && !e.Breach && e.Kind != AlertKindFlappingStarted
 }
 
 // AlertHistory tracks sent alerts for deduplication and rate limiting
@@ -463,12 +480,52 @@ func (r AlertRule) Validate() error {
 // can measure; an empty metric means latency. The alert engine never fires on
 // any other metric. latency_ms and tls_expiry_days are what the dashboard sends.
 var (
-	ThresholdMetrics = []string{"latency", "latency_ms", "duration", "status_code", "tls_expiry_days"}
+	ThresholdMetrics = []string{"latency", "latency_ms", "duration", "status_code", "tls_expiry_days", "tls_days_until_expiry"}
 	AnomalyMetrics   = []string{"latency", "latency_ms", "duration", "status_code"}
+	// PercentageMetrics: an empty metric means failure_rate.
+	PercentageMetrics = []string{"failure_rate", "uptime_percent", "packet_loss_percent"}
 )
 
-// ValidateMetrics rejects threshold and anomaly conditions, including those
-// nested in compound conditions, whose metric the alert engine cannot measure.
+// NumericValue returns what a condition compares its metric with: Value, or
+// Threshold when Value is unset or zero. Value is a number of any type, since
+// YAML and JSON decode them differently, or a string holding a number or a
+// duration such as "500ms", which counts in milliseconds. ok is false for
+// anything else.
+func (c AlertCondition) NumericValue() (value float64, ok bool) {
+	switch v := c.Value.(type) {
+	case nil:
+	case float64:
+		value = v
+	case int:
+		value = float64(v)
+	case int64:
+		value = float64(v)
+	case uint64:
+		value = float64(v)
+	case string:
+		text := strings.TrimSpace(v)
+		if text == "" {
+			break
+		}
+		if number, err := strconv.ParseFloat(text, 64); err == nil && !math.IsNaN(number) && !math.IsInf(number, 0) {
+			value = number
+		} else if d, err := time.ParseDuration(text); err == nil {
+			value = float64(d) / float64(time.Millisecond)
+		} else {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	if value == 0 {
+		value = float64(c.Threshold)
+	}
+	return value, true
+}
+
+// ValidateMetrics rejects conditions that can never fire, including those
+// nested in compound conditions: a metric the alert engine cannot measure, a
+// value it cannot compare with, a status that does not exist.
 // The API calls it on every rule write. Config loading only warns, so an
 // existing config file with such a rule does not stop the server from starting.
 func (r AlertRule) ValidateMetrics() error {
@@ -480,16 +537,38 @@ func validateConditionMetrics(conds []AlertCondition, path string) error {
 		field := fmt.Sprintf("%s[%d]", path, i)
 		var supported []string
 		switch cond.Type {
+		case "status_change", "status_for":
+			for _, s := range []struct{ name, status string }{{"from", cond.From}, {"to", cond.To}, {"status", cond.Status}} {
+				if (s.name == "status") != (cond.Type == "status_for") {
+					continue
+				}
+				if s.status == "" && cond.Type == "status_change" {
+					continue // any status
+				}
+				if !slices.Contains(conditionStatuses, SoulStatus(s.status)) {
+					return &ValidationError{Field: field + "." + s.name,
+						Message: fmt.Sprintf("unknown status %q (use alive, degraded, dead or unknown)", s.status)}
+				}
+			}
+			continue
+		case "percentage":
+			supported = PercentageMetrics
 		case "threshold":
 			supported = ThresholdMetrics
 		case "anomaly":
 			supported = AnomalyMetrics
 		case "compound":
+			if len(cond.SubConditions) == 0 {
+				return &ValidationError{Field: field + ".sub_conditions", Message: "a compound condition needs sub_conditions"}
+			}
 			if err := validateConditionMetrics(cond.SubConditions, field+".sub_conditions"); err != nil {
 				return err
 			}
 			continue
 		default:
+			if !validConditionTypes[cond.Type] {
+				return &ValidationError{Field: field + ".type", Message: fmt.Sprintf("invalid condition type: %s", cond.Type)}
+			}
 			continue
 		}
 		if cond.Metric != "" && !slices.Contains(supported, cond.Metric) {
@@ -499,8 +578,21 @@ func validateConditionMetrics(conds []AlertCondition, path string) error {
 					cond.Metric, cond.Type, strings.Join(supported, ", ")),
 			}
 		}
+		if _, ok := cond.NumericValue(); !ok {
+			return &ValidationError{Field: field + ".value",
+				Message: fmt.Sprintf("%v is neither a number nor a duration such as \"500ms\"", cond.Value)}
+		}
 	}
 	return nil
+}
+
+// conditionStatuses are the statuses a check can have.
+var conditionStatuses = []SoulStatus{SoulAlive, SoulDegraded, SoulDead, SoulUnknown}
+
+var validConditionTypes = map[string]bool{
+	"consecutive_failures": true, "threshold": true, "percentage": true,
+	"anomaly": true, "compound": true, "status_change": true, "status_for": true, "failure_rate": true,
+	"degraded": true, "recovery": true,
 }
 
 // validate validates the channel configuration
@@ -570,10 +662,6 @@ func (r AlertRule) validate(index int) error {
 		return &ConfigError{Field: fmt.Sprintf("verdicts.rules[%d].channels", index), Message: "at least one channel is required"}
 	}
 
-	validConditionTypes := map[string]bool{
-		"consecutive_failures": true, "threshold": true, "percentage": true,
-		"anomaly": true, "compound": true, "status_change": true, "status_for": true, "failure_rate": true,
-	}
 	for j, cond := range r.Conditions {
 		if cond.Type == "" {
 			return &ConfigError{Field: fmt.Sprintf("verdicts.rules[%d].conditions[%d].type", index, j), Message: "condition type is required"}

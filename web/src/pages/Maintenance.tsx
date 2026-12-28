@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import {
  Wrench,
  Plus,
@@ -117,9 +117,12 @@ export function Maintenance() {
   const [formSelectedSouls, setFormSelectedSouls] = useState<string[]>([])
 
   const { data, loading, error, refetch, create, update, remove } = useMaintenance()
-  const { souls } = useSouls()
+  const { souls, loading: soulsLoading, error: soulsError } = useSouls()
+  // Leaving the form gives up on its save: the answer must not touch the next one.
+  const saveGeneration = useRef(0)
 
   const resetForm = () => {
+    saveGeneration.current += 1
     setFormName('')
     setFormDescription('')
     setFormStartTime('')
@@ -174,6 +177,7 @@ export function Maintenance() {
       return
     }
     setFormError(null)
+    const generation = saveGeneration.current
     setSaving(true)
     try {
       const payload = {
@@ -192,12 +196,14 @@ export function Maintenance() {
       } else {
         await create(payload)
       }
+      if (generation !== saveGeneration.current) return
       setShowModal(false)
       resetForm()
     } catch (err) {
+      if (generation !== saveGeneration.current) return
       setFormError(err instanceof Error ? err.message : 'Failed to save')
     } finally {
-      setSaving(false)
+      if (generation === saveGeneration.current) setSaving(false)
     }
   }
 
@@ -244,7 +250,7 @@ export function Maintenance() {
   const targetNames = (w: MaintenanceWindow) => {
     const ids = w.soul_ids || []
     if (ids.length === 0) return (w.tags || []).length === 0 ? 'All services' : ''
-    return ids.map(id => souls.find(s => s.id === id)?.name ?? 'Deleted service').join(', ')
+    return ids.map(id => souls.find(s => s.id === id)?.name ?? (soulsLoading ? 'Loading…' : soulsError ? 'Unknown service' : 'Deleted service')).join(', ')
   }
 
   const stats = {
@@ -515,6 +521,7 @@ export function Maintenance() {
                 <label htmlFor="maintenance-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                 <input
                   id="maintenance-name"
+                  autoFocus
                   type="text"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
@@ -604,7 +611,7 @@ export function Maintenance() {
                 </label>
                 {souls.length === 0 ? (
                   <p className="text-sm text-gray-500 py-4 text-center border border-dashed border-gray-700/50 rounded-xl">
-                    No monitors yet.
+                    {soulsLoading ? 'Loading monitors…' : soulsError ? 'The monitors could not be loaded.' : 'No monitors yet.'}
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-44 overflow-y-auto">
@@ -615,6 +622,7 @@ export function Maintenance() {
                           key={soul.id}
                           type="button"
                           onClick={() => toggleSoul(soul.id)}
+                          aria-pressed={selected}
                           disabled={formAllServices}
                           className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all text-left ${
                             selected

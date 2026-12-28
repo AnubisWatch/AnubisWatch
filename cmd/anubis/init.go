@@ -66,6 +66,14 @@ func initInteractiveWithPath(configPath string) {
 	// Admin credentials
 	adminEmail := askString(reader, "Admin Email", "admin@anubis.watch")
 	adminPass := askPassword(reader, "Admin Password")
+	for adminPass != "" {
+		err := core.ValidateAdminPassword(adminPass)
+		if err == nil {
+			break
+		}
+		fmt.Printf("   ✗ %v\n", err)
+		adminPass = askPassword(reader, "Admin Password")
+	}
 	if adminPass == "" {
 		adminPass = generateSecurePassword()
 		fmt.Printf("   Generated password: %s\n", adminPass)
@@ -271,7 +279,7 @@ func generateConfig(opts ConfigOptions) string {
 	if opts.EnableDashboard {
 		dashboardConfig = fmt.Sprintf(`{
       "enabled": true,
-      "theme": %s
+      "branding": {"theme": %s}
     }`, quote(opts.DashboardTheme))
 	}
 

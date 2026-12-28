@@ -53,8 +53,8 @@ func TestHeartbeatRecorderStandalone(t *testing.T) {
 	}
 
 	cfg := &core.Config{Souls: []core.Soul{{Name: "cfg-hb", Type: core.CheckHeartbeat}, {Name: "web", Type: core.CheckHTTP}}}
-	assignConfigHeartbeatIDs(cfg)
-	if cfg.Souls[0].ID != configEntityID("config-soul-", "cfg-hb") || cfg.Souls[1].ID != "" {
+	assignConfigIDs(cfg)
+	if cfg.Souls[0].ID != configEntityID("config-soul-", "cfg-hb") || cfg.Souls[1].ID != configEntityID("config-soul-", "web") {
 		t.Fatalf("config IDs = %q, %q", cfg.Souls[0].ID, cfg.Souls[1].ID)
 	}
 }

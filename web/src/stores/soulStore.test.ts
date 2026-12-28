@@ -178,19 +178,18 @@ describe('useSoulStore', () => {
     expect(mockPost).toHaveBeenCalledWith('/souls/4/check')
   })
 
-  it('createSoul returns null on failure', async () => {
+  it('createSoul rejects on failure', async () => {
     mockPost.mockRejectedValue(new Error('Create failed'))
 
-    const result = await useSoulStore.getState().createSoul({
+    await expect(useSoulStore.getState().createSoul({
       name: 'Soul 3',
       type: 'http',
       target: 'https://c.com',
       enabled: true,
       weight: 1,
       timeout: 5,
-    })
+    })).rejects.toThrow('Create failed')
 
-    expect(result).toBeNull()
     expect(useSoulStore.getState().error).toBe('Create failed')
   })
 
@@ -226,12 +225,11 @@ describe('useSoulStore', () => {
     expect(useSoulStore.getState().souls[1].name).toBe('Two')
   })
 
-  it('updateSoul returns null on failure', async () => {
+  it('updateSoul rejects on failure', async () => {
     mockPut.mockRejectedValue(new Error('Update failed'))
 
-    const result = await useSoulStore.getState().updateSoul('1', { name: 'X' })
+    await expect(useSoulStore.getState().updateSoul('1', { name: 'X' })).rejects.toThrow('Update failed')
 
-    expect(result).toBeNull()
     expect(useSoulStore.getState().error).toBe('Update failed')
   })
 
@@ -251,10 +249,10 @@ describe('useSoulStore', () => {
     expect(useSoulStore.getState().loading).toBe(false)
   })
 
-  it('deleteSoul sets error on failure', async () => {
+  it('deleteSoul rejects on failure', async () => {
     mockDelete.mockRejectedValue(new Error('Delete failed'))
 
-    await useSoulStore.getState().deleteSoul('1')
+    await expect(useSoulStore.getState().deleteSoul('1')).rejects.toThrow('Delete failed')
 
     expect(useSoulStore.getState().error).toBe('Delete failed')
   })
@@ -289,13 +287,13 @@ describe('useSoulStore', () => {
     expect(mockPut).toHaveBeenCalledWith('/souls/missing', { name: 'X' })
 
     mockPost.mockRejectedValueOnce('create')
-    await useSoulStore.getState().createSoul({ name: 'X', type: 'http', target: '', enabled: false, weight: 1, timeout: 1 })
+    await expect(useSoulStore.getState().createSoul({ name: 'X', type: 'http', target: '', enabled: false, weight: 1, timeout: 1 })).rejects.toBe('create')
     expect(useSoulStore.getState().error).toBe('Unknown error')
     mockPut.mockRejectedValueOnce('update')
-    await useSoulStore.getState().updateSoul('x', {})
+    await expect(useSoulStore.getState().updateSoul('x', {})).rejects.toBe('update')
     expect(useSoulStore.getState().error).toBe('Unknown error')
     mockDelete.mockRejectedValueOnce('delete')
-    await useSoulStore.getState().deleteSoul('x')
+    await expect(useSoulStore.getState().deleteSoul('x')).rejects.toBe('delete')
     expect(useSoulStore.getState().error).toBe('Unknown error')
   })
 })
