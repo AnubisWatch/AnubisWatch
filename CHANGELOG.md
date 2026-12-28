@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Restoring a backup with history took far longer than the backup: with 118,000
+  check results it was not done after five minutes, and now takes seven seconds.
+- `anubis restore` says what to do about an archive that another server signed.
+  `--allow-unsigned` alone does not help on a server that has made a backup itself.
+- A backup is written through to the disk before it is reported as finished.
+
 ## [0.5.28] - 2026-12-28
 
 Read this before you upgrade:
