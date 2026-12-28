@@ -602,12 +602,18 @@ func swapBinary(fresh, target string) error {
 	return nil
 }
 
+// writeFile creates dest with exactly mode, whatever the umask is.
 func writeFile(dest string, r io.Reader, mode fs.FileMode) error {
 	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode) // #nosec G304 -- paths this command chose
 	if err != nil {
 		return err
 	}
 	_, err = io.Copy(out, r) // #nosec G110 -- sizes are bounded by the callers
+	if err == nil {
+		// The umask narrowed mode: with 077 the service user could not run the
+		// new binary.
+		err = out.Chmod(mode)
+	}
 	if err == nil {
 		err = out.Sync()
 	}
