@@ -13,7 +13,9 @@ FILTERED_PROFILE="${GO_FILTERED_COVERAGE_PROFILE:-coverage-filtered.out}"
 MIN_COVERAGE="${GO_MIN_COVERAGE:-80}"
 
 # Race-enabled coverage requires atomic counters.
-go test -race -covermode=atomic -coverprofile="$PROFILE" ./cmd/... ./internal/...
+# One package (cmd/anubis) takes about ten minutes on a slow runner, which is
+# go's default limit per package.
+go test -timeout 20m -race -covermode=atomic -coverprofile="$PROFILE" ./cmd/... ./internal/...
 
 # Preserve the profile header and remove only generated protobuf source files.
 awk '
