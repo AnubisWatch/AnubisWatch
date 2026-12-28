@@ -733,7 +733,7 @@ souls:
 |-------|------|---------|-------------|
 | `record_type` | string | `A` | DNS record type |
 | `expected` | array | - | Expected values |
-| `nameservers` | array | `8.8.8.8`, `1.1.1.1` | Nameservers to query. Only the first is asked unless `propagation_check` is on |
+| `nameservers` | array | `8.8.8.8`, `1.1.1.1` | Nameservers to query. The next one is asked when one does not answer; with `propagation_check` all are |
 | `propagation_check` | boolean | `false` | Check propagation |
 | `propagation_threshold` | integer | `100` | Required agreement % |
 | `dnssec_validate` | boolean | `false` | Validate DNSSEC |

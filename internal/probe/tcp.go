@@ -259,6 +259,10 @@ func (c *UDPChecker) Validate(soul *core.Soul) error {
 		return targetError("target", err)
 	}
 
+	if soul.UDP == nil || strings.TrimSpace(soul.UDP.SendHex) == "" {
+		return configError("udp.send_hex", "a UDP service only answers a packet; set the bytes to send, in hex")
+	}
+
 	return nil
 }
 

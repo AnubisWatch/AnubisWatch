@@ -62,6 +62,12 @@ func (c *HTTPChecker) Validate(soul *core.Soul) error {
 		return targetError("target", err)
 	}
 
+	// The answer to HEAD has no body.
+	if h := soul.HTTP; h != nil && strings.EqualFold(h.Method, http.MethodHead) &&
+		(h.BodyContains != "" || h.BodyRegex != "" || len(h.JSONPath) > 0 || h.JSONSchema != "") {
+		return configError("http.method", "the answer to HEAD has no body to check; use GET")
+	}
+
 	// A pattern that does not compile can never match.
 	if soul.HTTP != nil && soul.HTTP.BodyRegex != "" {
 		if _, err := regexp.Compile(soul.HTTP.BodyRegex); err != nil {
