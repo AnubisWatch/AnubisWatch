@@ -12,6 +12,7 @@ export type SoulFormData = {
   tags: string[]
   httpMethod: string
   httpValidStatus: string
+  httpFollowRedirects: boolean
   tcpSend: string
   tcpExpectRegex: string
   tcpProtocol: '' | 'postgres' | 'mysql'
@@ -74,6 +75,7 @@ export const defaultSoulFormData: SoulFormData = {
   tags: [],
   httpMethod: 'GET',
   httpValidStatus: '200',
+  httpFollowRedirects: true,
   tcpSend: '',
   tcpExpectRegex: '',
   tcpProtocol: '',
@@ -273,6 +275,8 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     tags: soul.tags || [],
     httpMethod: http?.method || 'GET',
     httpValidStatus: http?.valid_status?.join(', ') || '200',
+    // The server leaves it off when omitted; show what a stored monitor does.
+    httpFollowRedirects: http ? (http.follow_redirects ?? false) : soul.type !== 'http',
     tcpSend: tcp?.send || '',
     tcpExpectRegex: tcp?.expect_regex || '',
     tcpProtocol: tcp?.protocol === 'postgres' || tcp?.protocol === 'mysql' ? tcp.protocol : '',
@@ -305,6 +309,11 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
   }
 }
 
+/** A 3xx code can never be the final answer while redirects are followed. */
+export function expectsUnreachableRedirect(formData: SoulFormData): boolean {
+  return formData.httpFollowRedirects && /\b30[12378]\b/.test(formData.httpValidStatus)
+}
+
 /** Adds https:// to a website typed without a scheme, as a browser does. */
 export function completeTarget(type: SoulType, target: string): string {
   const trimmed = target.trim()
@@ -332,6 +341,7 @@ export function buildSoulPayload(
       payload.http = {
         method: formData.httpMethod as HttpMethod,
         valid_status: parseNumberList(formData.httpValidStatus, [200]),
+        follow_redirects: formData.httpFollowRedirects,
         headers: {},
       }
       break

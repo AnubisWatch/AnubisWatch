@@ -6189,7 +6189,9 @@ export interface components {
             };
             /** @description Latency budget; slower responses are degraded. */
             feather?: components["schemas"]["Duration"];
+            /** @description Follow redirects and check the final answer. Off when omitted: the first answer is checked. The dashboard turns it on for new monitors. */
             follow_redirects?: boolean;
+            /** @description Redirects to follow before the check fails; 0 means 10. */
             max_redirects?: number;
             /** @description Only honoured when the server runs with --insecure-skip-verify. */
             insecure_skip_verify?: boolean;
