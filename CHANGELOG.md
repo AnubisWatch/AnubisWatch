@@ -25,6 +25,9 @@ Read this before you upgrade:
 - `anubis_active_incidents` counted resolved incidents.
 - The incident list changed its order with every refresh. The newest is now first,
   and the page shows the last 200 resolved ones.
+- The API and the dashboard refused ordinary text with "Invalid characters in
+  request": an `Accept: */*` header, a comment in the CSS of a status page, `@@` in
+  a password or `select * from` in a request body.
 - `anubis necropolis` lists the members with their IDs. Without a running server,
   it, `summon` and `banish` now fail with the reason. They used to report a
   success that changed nothing, or an invented standalone server.

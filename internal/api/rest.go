@@ -3851,14 +3851,6 @@ func (s *RESTServer) validateJSONMiddleware(handler Handler) Handler {
 					return ctx.Error(http.StatusBadRequest, "Content-Type must be application/json")
 				}
 
-				// Check for common injection patterns
-				if containsInjectionPatterns(string(bodyBytes)) && !onlyPasswordsMatchInjectionPatterns(ctx.Request.URL.Path, bodyBytes) {
-					s.logger.Warn("Potential injection attack detected",
-						"ip", ctx.Request.RemoteAddr,
-						"path", ctx.Request.URL.Path)
-					return ctx.Error(http.StatusBadRequest, "Invalid characters in request")
-				}
-
 				// Validate it's valid JSON
 				var jsonCheck interface{}
 				if err := json.Unmarshal(bodyBytes, &jsonCheck); err != nil {
@@ -3868,65 +3860,6 @@ func (s *RESTServer) validateJSONMiddleware(handler Handler) Handler {
 		}
 		return handler(ctx)
 	}
-}
-
-// onlyPasswordsMatchInjectionPatterns reports whether nothing but the
-// passwords in a sign-in or account request look like an injection. They are
-// only ever hashed, and the config file and the CLI accept any characters in
-// them, so refusing "P@@ssw0rd" here locks its owner out.
-func onlyPasswordsMatchInjectionPatterns(path string, body []byte) bool {
-	switch path {
-	case "/api/v1/auth/login", "/api/v1/auth/change-password", "/api/v1/auth/reset-password/confirm",
-		"/api/v1/auth/accept-invite", "/api/v1/members":
-	default:
-		return false
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(body, &fields) != nil {
-		return false
-	}
-	for name, value := range fields {
-		switch name {
-		case "password", "current_password", "new_password":
-			var password string
-			if json.Unmarshal(value, &password) == nil {
-				continue
-			}
-		}
-		if containsInjectionPatterns(name) || containsInjectionPatterns(string(value)) {
-			return false
-		}
-	}
-	return true
-}
-
-// containsInjectionPatterns checks for common injection attack patterns
-func containsInjectionPatterns(input string) bool {
-	// Check for path traversal
-	if strings.Contains(input, "../") || strings.Contains(input, "..\\") {
-		return true
-	}
-	// Check for null bytes
-	if strings.Contains(input, "\x00") {
-		return true
-	}
-	// Check for common SQL injection patterns
-	sqlPatterns := []string{
-		";--", "/*", "*/", "@@", "@variable",
-		"EXEC(", "SELECT * FROM", "INSERT INTO", "DELETE FROM", "DROP TABLE",
-		"UNION SELECT", "OR 1=1", "' OR '", "'='",
-	}
-	lowerInput := strings.ToLower(input)
-	for _, pattern := range sqlPatterns {
-		if strings.Contains(lowerInput, strings.ToLower(pattern)) {
-			return true
-		}
-	}
-	// Check for script tags (XSS)
-	if strings.Contains(lowerInput, "<script") || strings.Contains(lowerInput, "javascript:") {
-		return true
-	}
-	return false
 }
 
 // defaultContentSecurityPolicy covers the API, the embedded dashboard and the
