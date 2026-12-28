@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.28] - 2026-12-28
+
 Read this before you upgrade:
 
 - Automatic node discovery is gone. It never formed a cluster; servers join with
