@@ -1,5 +1,5 @@
 import { Fragment } from 'react'
-import { soulTypeOptions, type SoulFormData } from '../utils/soulForm'
+import { expectsUnreachableRedirect, soulTypeOptions, type SoulFormData } from '../utils/soulForm'
 
 interface SoulProtocolFieldsProps {
   formData: SoulFormData
@@ -38,6 +38,28 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
               placeholder="200, 204"
               className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-600 focus:outline-none focus:border-amber-500/50"
             />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="flex items-center gap-3 text-sm text-gray-300">
+              <input
+                type="checkbox"
+                checked={formData.httpFollowRedirects}
+                onChange={(e) => setFormData({ ...formData, httpFollowRedirects: e.target.checked })}
+                aria-describedby="http-follow-redirects-hint"
+                className="w-4 h-4 rounded border-gray-600 text-amber-500 focus:ring-amber-500/20"
+              />
+              Follow redirects
+            </label>
+            <p id="http-follow-redirects-hint" className="mt-1 text-xs text-gray-400">
+              {formData.httpFollowRedirects
+                ? 'If the address redirects (301, 302…), the page it leads to is checked.'
+                : 'Only the first answer is checked, so a redirect counts as down unless its code is listed above.'}
+            </p>
+            {expectsUnreachableRedirect(formData) && (
+              <p role="alert" className="mt-1 text-xs text-amber-400">
+                A redirect code is listed above. Turn off “Follow redirects” to check for the redirect itself.
+              </p>
+            )}
           </div>
         </div>
       )}

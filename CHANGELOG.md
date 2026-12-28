@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- New HTTP monitors follow redirects, so an address that answers 301 and leads
+  to a working page is up. The monitor form has a "Follow redirects" checkbox.
+  Existing monitors keep their setting; edit one to turn it on.
+
+### Fixed
+
+- When a redirect is why a check fails, the message says so and names where it
+  leads.
+- The configuration guide gave wrong defaults for `follow_redirects` and
+  `max_redirects`.
+
 ## [0.5.23] - 2026-12-27
 
 ### Added

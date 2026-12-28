@@ -684,8 +684,8 @@ from the CLI.
 | `json_path` | object | - | JSON path assertions |
 | `json_schema` | string | - | JSON Schema (draft 2020-12) |
 | `feather` | duration | - | Max response time budget |
-| `follow_redirects` | boolean | `true` | Follow redirects |
-| `max_redirects` | integer | `5` | Max redirect count |
+| `follow_redirects` | boolean | `false` | Follow redirects and check the final answer. Monitors added in the dashboard or with `anubis watch` have it on |
+| `max_redirects` | integer | `10` | Max redirect count |
 
 #### HTTP Example
 

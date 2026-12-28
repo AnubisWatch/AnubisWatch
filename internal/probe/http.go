@@ -174,6 +174,16 @@ func isSensitiveRedirectHeader(name string) bool {
 	return sensitive
 }
 
+// isRedirect reports whether net/http would follow this status code.
+func isRedirect(status int) bool {
+	switch status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return true
+	}
+	return false
+}
+
 func safeRedirectTarget(u *url.URL) string {
 	if u == nil {
 		return ""
@@ -411,7 +421,11 @@ func (c *HTTPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 				case a.Type == "status_code":
 					// Name the code that came back: it is the reason.
 					expected := strings.ReplaceAll(strings.Trim(a.Expected, "[]"), " ", ", ")
-					failures = append(failures, fmt.Sprintf("HTTP %s, expected %s", a.Actual, expected))
+					failure := fmt.Sprintf("HTTP %s, expected %s", a.Actual, expected)
+					if location, err := resp.Location(); err == nil && !cfg.FollowRedirects && isRedirect(resp.StatusCode) {
+						failure += fmt.Sprintf(" (redirects to %s, but this check does not follow redirects)", safeRedirectTarget(location))
+					}
+					failures = append(failures, failure)
 				default:
 					failures = append(failures, a.Type+": expected "+a.Expected)
 				}
