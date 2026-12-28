@@ -1021,6 +1021,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The identity provider cannot be reached or its metadata is unusable; a browser (Accept includes text/html) is sent to /login?sso_error=1 */
+                303: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description OIDC is not configured */
                 404: {
                     headers: {
@@ -1069,6 +1076,13 @@ export interface paths {
             responses: {
                 /** @description Reset requested (response is identical for unknown addresses) */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Authentication is temporarily unavailable (the cluster has no quorum); retry */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5946,6 +5960,13 @@ export interface paths {
             responses: {
                 /** @description Upgrade */
                 101: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The account must change its initial password first */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
