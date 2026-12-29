@@ -1280,6 +1280,46 @@ func (db *CobaltDB) PrefixScan(prefix string) (map[string][]byte, error) {
 	return result, nil
 }
 
+// SelectRecords returns the records whose key want accepts, as of one moment.
+// The others are stepped over without being copied or decrypted.
+func (db *CobaltDB) SelectRecords(want func(key string) bool) (map[string][]byte, error) {
+	db.closedMu.Lock()
+	closed := db.closed
+	db.closedMu.Unlock()
+	if closed {
+		return nil, fmt.Errorf("database is closed")
+	}
+
+	result := make(map[string][]byte)
+	add := func(key string, value []byte) error {
+		if !want(key) {
+			return nil
+		}
+		value, err := db.decodeStoredValue(key, value)
+		if err == nil {
+			result[key] = value
+		}
+		return err
+	}
+	var err error
+	if db.kv != nil {
+		var addErr error
+		err = db.kv.scan("", "", false, func(key string, value []byte) bool {
+			addErr = add(key, value)
+			return addErr == nil
+		})
+		err = errors.Join(err, addErr)
+	} else {
+		db.data.mu.RLock()
+		err = db.eachStored(add)
+		db.data.mu.RUnlock()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 // RangeScan returns all key-value pairs in the given range [start, end)
 func (db *CobaltDB) RangeScan(start, end string) (map[string][]byte, error) {
 	db.closedMu.Lock()

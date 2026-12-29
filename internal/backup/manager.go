@@ -65,6 +65,13 @@ type RecordSource interface {
 	PrefixScan(prefix string) (map[string][]byte, error)
 }
 
+// RecordSelector is a RecordSource that can leave records out while it reads.
+// Check results and the Raft log are most of a store and in no backup's
+// records; copying them first took 196 MB of memory for a 26 kB archive.
+type RecordSelector interface {
+	SelectRecords(want func(key string) bool) (map[string][]byte, error)
+}
+
 // RecordSink is the restore-side counterpart of RecordSource.
 type RecordSink interface {
 	Put(key string, value []byte) error

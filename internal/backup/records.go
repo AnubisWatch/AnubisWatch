@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,20 +42,18 @@ func (m *Manager) collectRecords(includeHistory bool) (map[string][]byte, bool, 
 	if !ok {
 		return nil, false, nil
 	}
-	all, err := src.PrefixScan("")
+	want := func(key string) bool {
+		return !isNodeLocalKey(key) && !isTypedKey(key) && (includeHistory || !isHistoryKey(key))
+	}
+	if selector, ok := m.storage.(RecordSelector); ok {
+		records, err := selector.SelectRecords(want)
+		return records, err == nil, err
+	}
+	records, err := src.PrefixScan("")
 	if err != nil {
 		return nil, false, err
 	}
-	records := make(map[string][]byte, len(all))
-	for key, value := range all {
-		if isNodeLocalKey(key) || isTypedKey(key) {
-			continue
-		}
-		if !includeHistory && isHistoryKey(key) {
-			continue
-		}
-		records[key] = value
-	}
+	maps.DeleteFunc(records, func(key string, _ []byte) bool { return !want(key) })
 	return records, true, nil
 }
 

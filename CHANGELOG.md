@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `anubis backup create` copied every stored record into memory, check results
+  included, before it left most of them out.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added
