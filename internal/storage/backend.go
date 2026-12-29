@@ -53,7 +53,8 @@ const convertBatch = 4 << 20
 // while it is there an anubis.db is an unfinished copy.
 func liveEngine(dir string) (string, error) {
 	info, err := os.Lstat(filepath.Join(dir, walFile))
-	if err == nil && !info.IsDir() {
+	guarded := err == nil && info.IsDir()
+	if err == nil && !guarded {
 		return core.StorageEngineFeather, nil
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -63,6 +64,10 @@ func liveEngine(dir string) (string, error) {
 		return core.StorageEngineSQLite, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
+	}
+	if guarded {
+		return "", fmt.Errorf("%s is missing from %s, but %s says that the data is in it; "+
+			"put the file back or restore a backup into an empty directory", sqliteFile, dir, walFile)
 	}
 	return "", nil
 }

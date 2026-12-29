@@ -352,3 +352,25 @@ func TestSQLiteSurvivesKill(t *testing.T) {
 		_ = db.Close()
 	}
 }
+
+// The guard says the data is in anubis.db. When that file is gone, a new empty
+// one would hide the loss.
+func TestMissingDatabaseIsNotReplacedByAnEmptyOne(t *testing.T) {
+	for _, engine := range []string{"", core.StorageEngineFeather, core.StorageEngineSQLite} {
+		t.Run(engine, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := openStore(t, dir, core.StorageEngineSQLite, "").Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(dir, sqliteFile)); err != nil {
+				t.Fatal(err)
+			}
+			if db, err := tryOpenStore(dir, engine, ""); err == nil {
+				_ = db.Close()
+				t.Error("started with an empty store")
+			} else if !strings.Contains(err.Error(), sqliteFile) {
+				t.Errorf("the error does not name the missing file: %v", err)
+			}
+		})
+	}
+}
