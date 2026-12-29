@@ -24,6 +24,46 @@ func (db *CobaltDB) SaveJudgment(ctx context.Context, j *core.Judgment) error {
 	return nil
 }
 
+// SaveJudgments saves judgments like SaveJudgment would one after another, in
+// as few WAL frames (and fsyncs) as fit. After an error some of them may be
+// stored; saving them again is safe.
+func (db *CobaltDB) SaveJudgments(ctx context.Context, judgments []*core.Judgment) error {
+	batch := make(map[string][]byte)
+	size, first := 0, 0
+	idxKeys := make([]string, 0, len(judgments))
+	flush := func(end int) error {
+		if err := db.putMany(batch); err != nil {
+			return err
+		}
+		for i := first; i < end; i++ {
+			db.recordJudgmentIndex(judgments[i], idxKeys[i])
+		}
+		batch, size, first = make(map[string][]byte), 0, end
+		return nil
+	}
+	for i, j := range judgments {
+		values, idxKey, err := db.prepareJudgment(ctx, j)
+		if err != nil {
+			return err
+		}
+		idxKeys = append(idxKeys, idxKey)
+		cost := 0
+		for k, v := range values {
+			cost += walBatchCost(k, v)
+		}
+		if size > 0 && size+cost > walBatchBudget {
+			if err := flush(i); err != nil {
+				return err
+			}
+		}
+		for k, v := range values {
+			batch[k] = v
+		}
+		size += cost
+	}
+	return flush(len(judgments))
+}
+
 func (db *CobaltDB) prepareJudgment(ctx context.Context, j *core.Judgment) (map[string][]byte, string, error) {
 	// Generate ULID if not set
 	if j.ID == "" {

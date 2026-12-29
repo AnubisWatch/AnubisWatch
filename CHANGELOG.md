@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.29] - 2026-12-29
+
+### Fixed
+
+- Restoring a backup with history took far longer than the backup: with 118,000
+  check results it was not done after five minutes, and now takes seven seconds.
+- `anubis restore` says what to do about an archive that another server signed.
+  `--allow-unsigned` alone does not help on a server that has made a backup itself.
+- A backup is written through to the disk before it is reported as finished.
+- Every five minutes the server copied all of its minute, hour and day summaries
+  into memory: with five monitors it rose from 150 to 450 MB for a moment, and one
+  near its memory limit could be killed. It now reads them piece by piece.
+- Each view of a status page read the whole history of every monitor on it, about
+  0.3 seconds and 95 MB per monitor with 90 days of checks. It now reads the last
+  result and the days that it shows.
+- With a timezone chosen in Settings, the forms for maintenance windows, status
+  page announcements and report periods still took times in the browser's own, and
+  so did the hours and days of the charts. They now follow the setting.
+
 ## [0.5.28] - 2026-12-28
 
 Read this before you upgrade:

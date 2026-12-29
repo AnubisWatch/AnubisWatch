@@ -13,7 +13,7 @@ import {
   type SLAReport,
   type SLAResponse,
 } from '../api/reports'
-import { formatDateTime, useDisplayTimeZone } from '../utils/date'
+import { formatDateTime, toDateTimeInput, useDisplayTimeZone } from '../utils/date'
 import { PageHeader } from '../components/PageHeader'
 
 const PRESETS: Array<{ id: Exclude<ReportPreset, 'custom'>; label: string }> = [
@@ -23,10 +23,9 @@ const PRESETS: Array<{ id: Exclude<ReportPreset, 'custom'>; label: string }> = [
   { id: '1y', label: '1 year' },
 ]
 
-/** YYYY-MM-DD of a date in local time, for <input type="date">. */
+/** YYYY-MM-DD of a date in the display time zone, for <input type="date">. */
 function dateInputValue(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return toDateTimeInput(d).slice(0, 10)
 }
 
 function percent(v: number | null | undefined, digits = 3): string {

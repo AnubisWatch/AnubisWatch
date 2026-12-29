@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -119,12 +120,26 @@ func (m *Manager) restoreRecords(sink RecordSink, records map[string][]byte, opt
 	}
 	sort.Strings(keys)
 
+	keys = slices.DeleteFunc(keys, func(key string) bool {
+		return !include[recordCategory(key)] || isNodeLocalKey(key)
+	})
+	if bulk, ok := sink.(BulkSink); ok {
+		selected := make(map[string][]byte, len(keys))
+		for _, key := range keys {
+			selected[key] = records[key]
+		}
+		err := bulk.PutAll(selected)
+		if err == nil {
+			m.logger.Info("Restored records", "count", len(keys))
+			return 0, nil
+		}
+		// One by one tells which record cannot be written.
+		m.logger.Warn("Failed to restore the records together, trying each", "error", err)
+	}
+
 	restored := 0
 	failed := 0
 	for _, key := range keys {
-		if !include[recordCategory(key)] || isNodeLocalKey(key) {
-			continue
-		}
 		if err := sink.Put(key, records[key]); err != nil {
 			m.logger.Warn("Failed to restore record", "key", key, "error", err)
 			if !opts.ContinueOnError {
@@ -144,6 +159,13 @@ type JudgmentSink interface {
 	SaveJudgment(ctx context.Context, j *core.Judgment) error
 }
 
+// BulkSink is implemented by stores that can write many records with few
+// syncs to disk. One sync for each makes a week's history take many minutes.
+type BulkSink interface {
+	PutAll(values map[string][]byte) error
+	SaveJudgments(ctx context.Context, judgments []*core.Judgment) error
+}
+
 // restoreJudgments restores the judgment history of an archive. It returns
 // the number of judgments that could not be written.
 func (m *Manager) restoreJudgments(ctx context.Context, storage RestoreStorage, judgments []*core.Judgment, opts RestoreOptions) (int, error) {
@@ -152,6 +174,14 @@ func (m *Manager) restoreJudgments(ctx context.Context, storage RestoreStorage, 
 		sink, ok := storage.(JudgmentSink)
 		if !ok {
 			return 0, fmt.Errorf("store cannot restore judgment history")
+		}
+		if bulk, ok := storage.(BulkSink); ok {
+			err := bulk.SaveJudgments(ctx, judgments)
+			if err == nil {
+				m.logger.Info("Restored judgments", "count", len(judgments))
+				return 0, nil
+			}
+			m.logger.Warn("Failed to restore the judgments together, trying each", "error", err)
 		}
 		for _, j := range judgments {
 			if err := sink.SaveJudgment(ctx, j); err != nil {

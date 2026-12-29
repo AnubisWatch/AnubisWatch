@@ -821,6 +821,11 @@ func (m *Manager) writeBackupFile(backup *Backup, path string, opts Options) err
 			return closeErr
 		}
 	}
+	// The caller reports a finished backup next, so it must survive a power cut.
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
 	if closeErr := file.Close(); closeErr != nil {
 		os.Remove(tmpPath)
 		return closeErr
@@ -1268,7 +1273,8 @@ func (m *Manager) verifySignature(backup *Backup, path string, decryptKey []byte
 			return nil
 		}
 	}
-	return fmt.Errorf("backup signature does not match: the archive was modified or signed with a different backup key")
+	return fmt.Errorf("backup signature does not match: the archive was changed, or another server wrote it. For another server's archive set %s to the content of that server's backup.key. If that key is lost and you trust the archive, move %s away and restore with --allow-unsigned",
+		backupKeyEnv, m.keyFilePath())
 }
 
 // writePrivateFile atomically writes data to path with mode 0600.

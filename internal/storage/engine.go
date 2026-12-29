@@ -535,6 +535,30 @@ func walBatchCost(key string, value []byte) int {
 	return len(key) + len(value) + 96
 }
 
+// PutAll stores values like Put would one after another, in as few WAL frames
+// (and fsyncs) as fit. After an error some of them may be stored.
+func (db *CobaltDB) PutAll(values map[string][]byte) error {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	batch := make(map[string][]byte)
+	size := 0
+	for _, key := range keys {
+		cost := walBatchCost(key, values[key])
+		if size > 0 && size+cost > walBatchBudget {
+			if err := db.putMany(batch); err != nil {
+				return err
+			}
+			batch, size = make(map[string][]byte), 0
+		}
+		batch[key] = values[key]
+		size += cost
+	}
+	return db.putMany(batch)
+}
+
 // deleteMany removes keys in one WAL frame and one fsync. A batch frame with
 // nil values replays as tombstones, exactly like DELETE entries (older
 // versions replay it the same way).
@@ -2168,6 +2192,22 @@ func (db *CobaltDB) GetSoulJudgments(soulID string, limit int) ([]core.Judgment,
 	workspaceID := "default"
 	if soul, err := db.GetSoulNoCtx(soulID); err == nil {
 		workspaceID = defaultWorkspace(soul.WorkspaceID)
+	}
+
+	if limit > 0 {
+		// Decoding months of checks to show the last one made every view of a
+		// status page slow.
+		recent, err := db.ListJudgments(core.ContextWithWorkspaceID(context.Background(), workspaceID), soulID, time.Time{}, time.Now().Add(24*time.Hour), limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(recent) == limit {
+			judgments := make([]core.Judgment, limit)
+			for i, j := range recent {
+				judgments[i] = *j
+			}
+			return judgments, nil
+		}
 	}
 
 	keyPrefix := fmt.Sprintf("%s/judgments/%s/", workspaceID, soulID)

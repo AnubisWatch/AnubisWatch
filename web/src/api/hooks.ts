@@ -1,3 +1,4 @@
+import { displayUtcOffset, useDisplayTimeZone } from '../utils/date'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { api, ApiError, ApiResponse, Soul, Judgment, SoulUptime, UptimeRange, AlertChannel, AlertRule, Incident, Stats, ClusterStatus, StatusPage, User, CustomDashboard } from './client'
 import { fetchAllPages } from './pagination'
@@ -172,22 +173,20 @@ export function useSoulJudgments(soulId: string | undefined) {
 }
 
 export function useSoulUptime(soulId: string | undefined, range: UptimeRange = '7d') {
+  const timeZone = useDisplayTimeZone()
   return useApi<SoulUptime>(
-    async () => {
-      // Buckets align to the browser's time zone; getTimezoneOffset is
-      // minutes west of UTC, the API wants minutes east.
-      const offset = -new Date().getTimezoneOffset()
-      return api.get<SoulUptime>(`/souls/${soulId}/uptime?range=${range}&tz_offset_minutes=${offset}`)
-    },
-    [soulId, range]
+    // Buckets align to the time zone that their labels are shown in.
+    () => api.get<SoulUptime>(`/souls/${soulId}/uptime?range=${range}&tz_offset_minutes=${displayUtcOffset()}`),
+    [soulId, range, timeZone]
   )
 }
 
 /** The workspace's checks in equal buckets, oldest first. */
 export function useActivity(range: UptimeRange = '24h') {
+  const timeZone = useDisplayTimeZone()
   const result = useApi<SoulUptime['series']>(
-    () => api.get<SoulUptime['series']>(`/stats/activity?range=${range}&tz_offset_minutes=${-new Date().getTimezoneOffset()}`),
-    [range]
+    () => api.get<SoulUptime['series']>(`/stats/activity?range=${range}&tz_offset_minutes=${displayUtcOffset()}`),
+    [range, timeZone]
   )
   // Hourly buckets change slowly; a busy install must not recount a day of
   // checks on every result.
