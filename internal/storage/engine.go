@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"iter"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1280,6 +1283,46 @@ func (db *CobaltDB) PrefixScan(prefix string) (map[string][]byte, error) {
 	return result, nil
 }
 
+// SelectRecords returns the records whose key want accepts, as of one moment.
+// The others are stepped over without being copied or decrypted.
+func (db *CobaltDB) SelectRecords(want func(key string) bool) (map[string][]byte, error) {
+	db.closedMu.Lock()
+	closed := db.closed
+	db.closedMu.Unlock()
+	if closed {
+		return nil, fmt.Errorf("database is closed")
+	}
+
+	result := make(map[string][]byte)
+	add := func(key string, value []byte) error {
+		if !want(key) {
+			return nil
+		}
+		value, err := db.decodeStoredValue(key, value)
+		if err == nil {
+			result[key] = value
+		}
+		return err
+	}
+	var err error
+	if db.kv != nil {
+		var addErr error
+		err = db.kv.scan("", "", false, func(key string, value []byte) bool {
+			addErr = add(key, value)
+			return addErr == nil
+		})
+		err = errors.Join(err, addErr)
+	} else {
+		db.data.mu.RLock()
+		err = db.eachStored(add)
+		db.data.mu.RUnlock()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 // RangeScan returns all key-value pairs in the given range [start, end)
 func (db *CobaltDB) RangeScan(start, end string) (map[string][]byte, error) {
 	db.closedMu.Lock()
@@ -2221,7 +2264,7 @@ func (db *CobaltDB) ListWorkspaces(ctx context.Context) ([]*core.Workspace, erro
 	}
 
 	workspaces := make([]*core.Workspace, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -2644,4 +2687,16 @@ func (db *CobaltDB) ListWorkspaceIDs() []string {
 	out := make([]string, len(db.workspaceOrder))
 	copy(out, db.workspaceOrder)
 	return out
+}
+
+// inKeyOrder yields scanned records by key. IDs begin with the time they were
+// made, so lists come oldest first instead of in a new order on each call.
+func inKeyOrder(records map[string][]byte) iter.Seq2[string, []byte] {
+	return func(yield func(string, []byte) bool) {
+		for _, key := range slices.Sorted(maps.Keys(records)) {
+			if !yield(key, records[key]) {
+				return
+			}
+		}
+	}
 }

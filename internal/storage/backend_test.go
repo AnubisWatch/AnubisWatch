@@ -93,6 +93,11 @@ func testBackend(t *testing.T, engine, key string) {
 	if got := slices.Sorted(maps.Keys(in)); !slices.Equal(got, []string{"ws/x/1", "ws/x/10"}) {
 		t.Errorf("RangeScan leaves out its end and nothing else: %q", got)
 	}
+	some, err := db.SelectRecords(func(key string) bool { return key == "a" || key == "ws/x/2" })
+	must(err)
+	if !sameRecords(some, map[string][]byte{"a": want["a"], "ws/x/2": {}}) {
+		t.Errorf("SelectRecords = %q", some)
+	}
 	if none, err := db.RangeScan("b", "a"); err != nil || len(none) != 0 {
 		t.Errorf("reversed range = %q, %v", none, err)
 	}
