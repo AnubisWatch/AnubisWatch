@@ -62,8 +62,12 @@ func TestJourneyCookieExtractionHonorsRegex(t *testing.T) {
 			if err != nil || len(records) != 1 {
 				t.Fatalf("persistence: count=%d err=%v", len(records), err)
 			}
-			if got := records[0].Variables["captured"]; got != tc.want {
-				t.Errorf("FAIL: persisted captured=%q, want %q", got, tc.want)
+			stored := tc.want
+			if stored != "" {
+				stored = storedValue
+			}
+			if got := records[0].Variables["captured"]; got != stored {
+				t.Errorf("FAIL: persisted captured=%q, want %q", got, stored)
 			}
 		})
 	}

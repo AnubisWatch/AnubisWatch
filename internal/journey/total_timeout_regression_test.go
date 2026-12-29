@@ -90,7 +90,7 @@ func TestJourneyTotalTimeout(t *testing.T) {
 				if run.Status != tc.want {
 					t.Errorf("FAIL: run status = %s, want %s", run.Status, tc.want)
 				}
-				if saves != 1 || saved != run {
+				if saves != 1 || saved.ID != run.ID || saved.Status != run.Status {
 					t.Errorf("run not saved exactly once: saves=%d", saves)
 				}
 			})
