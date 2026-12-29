@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The values a journey uses, such as a password or a session token read from a
+  response, are no longer written into its saved runs. They were masked in the
+  dashboard and the API, but stood in clear text in the data directory, the
+  cluster log and in backups. Runs saved earlier keep them until the retention of
+  raw results (`storage.timeseries.retention.raw`, 90 days by default) removes them.
+
+### Fixed
+
+- Each request to `/metrics` read every check of the last 24 hours. The totals now
+  come from the hourly summaries, with the same numbers; only hours in which
+  a check did not find the monitor up are still read.
+
 ## [0.5.29] - 2026-12-29
 
 ### Fixed

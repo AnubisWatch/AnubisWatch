@@ -87,8 +87,12 @@ func TestJourneyCookieExtractionDecodesQuotedValues(t *testing.T) {
 			if err != nil || len(records) != 1 {
 				t.Fatalf("persistence: count=%d err=%v", len(records), err)
 			}
-			if records[0].Variables["captured"] != tc.want {
-				t.Error("FAIL: incorrect logical cookie value was persisted")
+			stored := tc.want
+			if stored != "" {
+				stored = storedValue
+			}
+			if got := records[0].Variables["captured"]; got != stored {
+				t.Errorf("FAIL: persisted captured=%q, want %q", got, stored)
 			}
 		})
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"math/big"
 	"net/http"
@@ -404,8 +405,9 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 	if save == nil {
 		save = e.db.SaveJourneyRun
 	}
+	stored := withoutValues(run)
 	if err := retryWithBackoff(ctx, 3, 100*time.Millisecond, func() error {
-		return save(ctx, run)
+		return save(ctx, stored)
 	}); err != nil {
 		e.logger.Error("failed to save journey run after retries", "journey_id", journey.ID, "err", err)
 		return run, fmt.Errorf("save journey run: %w", err)
@@ -417,6 +419,31 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 		"duration_ms", run.Duration)
 
 	return run, nil
+}
+
+// storedValue stands in a saved run for a value the journey used.
+const storedValue = "[REDACTED]"
+
+// withoutValues copies run for saving. The values a journey uses are passwords
+// and session tokens as often as not, and no view of a run shows them: the
+// record keeps only which ones there were, and which were empty.
+func withoutValues(run *core.JourneyRun) *core.JourneyRun {
+	mask := func(values map[string]string) map[string]string {
+		masked := maps.Clone(values)
+		for name, value := range masked {
+			if strings.TrimSpace(value) != "" {
+				masked[name] = storedValue
+			}
+		}
+		return masked
+	}
+	out := *run
+	out.Variables = mask(run.Variables)
+	out.Steps = slices.Clone(run.Steps)
+	for i := range out.Steps {
+		out.Steps[i].Extracted = mask(out.Steps[i].Extracted)
+	}
+	return &out
 }
 
 // executeStep executes a single journey step
