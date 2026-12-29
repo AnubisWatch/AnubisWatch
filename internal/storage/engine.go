@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"iter"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -2261,7 +2264,7 @@ func (db *CobaltDB) ListWorkspaces(ctx context.Context) ([]*core.Workspace, erro
 	}
 
 	workspaces := make([]*core.Workspace, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -2684,4 +2687,16 @@ func (db *CobaltDB) ListWorkspaceIDs() []string {
 	out := make([]string, len(db.workspaceOrder))
 	copy(out, db.workspaceOrder)
 	return out
+}
+
+// inKeyOrder yields scanned records by key. IDs begin with the time they were
+// made, so lists come oldest first instead of in a new order on each call.
+func inKeyOrder(records map[string][]byte) iter.Seq2[string, []byte] {
+	return func(yield func(string, []byte) bool) {
+		for _, key := range slices.Sorted(maps.Keys(records)) {
+			if !yield(key, records[key]) {
+				return
+			}
+		}
+	}
 }

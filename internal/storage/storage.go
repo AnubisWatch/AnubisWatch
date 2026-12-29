@@ -229,7 +229,7 @@ func (db *CobaltDB) ListJourneys(ctx context.Context, workspaceID string) ([]*co
 	}
 
 	journeys := make([]*core.JourneyConfig, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -409,7 +409,7 @@ func (db *CobaltDB) ListChannels(ctx context.Context, workspaceID string) ([]*co
 	}
 
 	channels := make([]*core.ChannelConfig, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -658,7 +658,7 @@ func (db *CobaltDB) ListRules(ctx context.Context, workspaceID string) ([]*core.
 	}
 
 	rules := make([]*core.AlertRule, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -872,7 +872,7 @@ func (db *CobaltDB) ListAlertChannels(workspace string) ([]*core.AlertChannel, e
 	}
 
 	channels := make([]*core.AlertChannel, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -958,7 +958,7 @@ func (db *CobaltDB) ListAlertRules(workspace string) ([]*core.AlertRule, error) 
 	}
 
 	rules := make([]*core.AlertRule, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -1214,7 +1214,7 @@ func (db *CobaltDB) ListStatusPages() ([]*core.StatusPage, error) {
 		if err != nil {
 			return nil, err
 		}
-		for key, data := range results {
+		for key, data := range inKeyOrder(results) {
 			// Skip nested resources (subscriptions) — they're under the
 			// statuspages/ prefix but aren't status pages themselves.
 			if strings.Contains(key, "/statuspages/subscriptions/") {
@@ -1496,7 +1496,7 @@ func (db *CobaltDB) ListDashboards() ([]*core.CustomDashboard, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, data := range results {
+		for _, data := range inKeyOrder(results) {
 			var dashboard core.CustomDashboard
 			if err := json.Unmarshal(data, &dashboard); err != nil {
 				db.logger.Warn("failed to unmarshal dashboard", "err", err)
@@ -1585,7 +1585,7 @@ func (db *CobaltDB) ListMaintenanceWindows() ([]*core.MaintenanceWindow, error) 
 		if err != nil {
 			return nil, err
 		}
-		for _, data := range results {
+		for _, data := range inKeyOrder(results) {
 			if data == nil {
 				continue
 			}
