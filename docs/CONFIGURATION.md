@@ -131,10 +131,34 @@ silently falling back.
 
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
-| `path` | string | - | **Yes** | Path to CobaltDB data directory |
+| `path` | string | - | **Yes** | Path to the data directory |
+| `engine` | string | - | No | `feather` or `sqlite`, see [Storage engines](#storage-engines). Unset keeps the engine the data directory already uses (`feather` for a new one). `ANUBIS_STORAGE_ENGINE` sets it when the file does not |
 | `encryption` | object | - | No | Disk encryption settings |
 | `timeseries` | object | - | No | Time-series compaction rules |
 | `retention` | object | - | No | Data retention policies |
+
+### Storage engines
+
+| Engine | Data | Use it for |
+|--------|------|------------|
+| `feather` | `wal.log`, with all data in memory while the server runs | the default; small installations |
+| `sqlite` (experimental) | `anubis.db`, an SQLite database on disk with a small cache in memory | many monitors or a long history |
+
+To change the engine, set `storage.engine` and restart. The server converts the
+data before it starts and keeps the previous file next to it
+(`wal.log.before-sqlite` or `anubis.db.before-feather`); delete that file once
+you are satisfied. Going back works the same way and takes everything recorded
+since with it. Make a backup first, and leave free disk space for a second copy
+of the data.
+
+With `sqlite`, `wal.log` is a directory with a note in it. It keeps versions
+from before v0.6.0, which know only that file, from starting without data. To
+go back to such a version, set `engine: feather` and start the current version
+once before.
+
+Encryption covers the values under both engines. The keys, which hold workspace,
+monitor and record IDs and times, are not encrypted. The nodes of a cluster may use
+different engines.
 
 ### `storage.encryption` Block
 

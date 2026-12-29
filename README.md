@@ -71,7 +71,7 @@ under the parent check, with their own pass/fail annotation in the PR.
 | Jackal | A probe/controller node |
 | Pharaoh | The Raft leader |
 | Necropolis | The cluster |
-| Feather | The embedded CobaltDB storage engine |
+| Feather | The embedded storage engine |
 | Duat | The multi-step Journey execution subsystem |
 
 ## Quick Start
@@ -531,9 +531,10 @@ Single-Node Election Flow:
   Election Timer fires → startElection() → len(peers)==0? → becomeLeader() immediately
 ```
 
-### Storage Engine (CobaltDB)
+### Storage Engine
 
-Embedded key-value store with:
+Embedded key-value store, built in (Feather, the default) or on SQLite
+(experimental, `storage.engine: sqlite`), with:
 - B-tree indexing for efficient lookups
 - Time-series compaction (raw → minute → 5min → hour → day)
 - Automated retention enforcement

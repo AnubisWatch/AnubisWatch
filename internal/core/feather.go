@@ -139,9 +139,18 @@ func (c TLSServerConfig) ResolveMinVersion() uint16 {
 	return tls.VersionTLS12
 }
 
-// StorageConfig defines CobaltDB settings
+// Storage engines.
+const (
+	StorageEngineFeather = "feather" // built in: a log on disk, all data in memory
+	StorageEngineSQLite  = "sqlite"
+)
+
+// StorageConfig defines where and how the data is kept
 type StorageConfig struct {
-	Path       string           `json:"path" yaml:"path"`
+	Path string `json:"path" yaml:"path"`
+	// Engine is StorageEngineFeather or StorageEngineSQLite. Empty keeps the
+	// engine the data directory already uses, and feather for a new one.
+	Engine     string           `json:"engine,omitempty" yaml:"engine,omitempty"`
 	Encryption EncryptionConfig `json:"encryption" yaml:"encryption"`
 	TimeSeries TimeSeriesConfig `json:"timeseries" yaml:"timeseries"`
 	BTreeOrder int              `json:"btree_order" yaml:"btree_order"` // B+Tree order (default: 32)
@@ -544,6 +553,9 @@ func (c StorageConfig) validate() error {
 		if err := ValidateEncryptionKey(c.Encryption.Key); err != nil {
 			return &ConfigError{Field: "storage.encryption.key", Message: err.Error()}
 		}
+	}
+	if c.Engine != "" && c.Engine != StorageEngineFeather && c.Engine != StorageEngineSQLite {
+		return &ConfigError{Field: "storage.engine", Message: fmt.Sprintf("must be %q or %q", StorageEngineFeather, StorageEngineSQLite)}
 	}
 	if c.BTreeOrder < 3 && c.BTreeOrder != 0 {
 		return &ConfigError{Field: "storage.btree_order", Message: "btree_order must be at least 3"}
