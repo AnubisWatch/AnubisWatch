@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.29] - 2026-12-29
+
 ### Fixed
 
 - Restoring a backup with history took far longer than the backup: with 118,000
