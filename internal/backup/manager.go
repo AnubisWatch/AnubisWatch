@@ -3,6 +3,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/aes"
@@ -729,13 +730,11 @@ func (m *Manager) calculateChecksum(backup *Backup) (string, error) {
 	data.Checksum = ""
 	data.Signature = ""
 
-	jsonData, err := json.Marshal(data)
-	if err != nil {
+	hash := sha256.New()
+	if err := encodeBackup(hash, &data, false); err != nil {
 		return "", fmt.Errorf("failed to serialize backup for checksum: %w", err)
 	}
-
-	hash := sha256.Sum256(jsonData)
-	return hex.EncodeToString(hash[:]), nil
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func (m *Manager) verifyChecksum(backup *Backup) error {
@@ -777,19 +776,21 @@ func (m *Manager) writeBackupFile(backup *Backup, path string, opts Options) err
 		return err
 	}
 
-	// Serialize backup to JSON
-	jsonData, err := json.MarshalIndent(backup, "", "  ")
-	if err != nil {
-		return fmt.Errorf("failed to serialize backup: %w", err)
-	}
-
-	// Encrypt if requested
+	write := func(w io.Writer) error { return encodeBackup(w, backup, true) }
 	if opts.Encrypt && encryptionKey != nil {
-		encrypted, err := encryptData(encryptionKey, jsonData)
+		// AES-GCM seals the archive as a whole, so it has to be in memory.
+		var plain bytes.Buffer
+		if err := write(&plain); err != nil {
+			return fmt.Errorf("failed to serialize backup: %w", err)
+		}
+		encrypted, err := encryptData(encryptionKey, plain.Bytes())
 		if err != nil {
 			return fmt.Errorf("failed to encrypt backup: %w", err)
 		}
-		jsonData = encrypted
+		write = func(w io.Writer) error {
+			_, err := w.Write(encrypted)
+			return err
+		}
 	}
 
 	// Write to a private temporary file first, then rename it into place.
@@ -815,7 +816,7 @@ func (m *Manager) writeBackupFile(backup *Backup, path string, opts Options) err
 		writer = gzipWriter
 	}
 
-	if _, err := writer.Write(jsonData); err != nil {
+	if err := write(writer); err != nil {
 		file.Close()
 		os.Remove(tmpPath)
 		return fmt.Errorf("failed to write backup data: %w", err)
@@ -1229,13 +1230,11 @@ func signBackup(backup *Backup, key []byte) (string, error) {
 	data := *backup
 	data.Checksum = ""
 	data.Signature = ""
-	jsonData, err := json.Marshal(data)
-	if err != nil {
-		return "", fmt.Errorf("failed to serialize backup for signature: %w", err)
-	}
 	macKey := sha256.Sum256(append([]byte("anubiswatch-backup-signature-v1\x00"), key...))
 	mac := hmac.New(sha256.New, macKey[:])
-	mac.Write(jsonData)
+	if err := encodeBackup(mac, &data, false); err != nil {
+		return "", fmt.Errorf("failed to serialize backup for signature: %w", err)
+	}
 	return signaturePrefix + hex.EncodeToString(mac.Sum(nil)), nil
 }
 

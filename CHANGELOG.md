@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `anubis backup create` copied every stored record into memory, check results
   included, before it left most of them out.
+- A backup is written, checked and restored without building the whole file in
+  memory several times. Creating one with 118,000 check results took about 160 MB
+  instead of 380 to 520.
+- Status pages, maintenance windows and dashboards were listed in a different order
+  each time a page was loaded. They now come oldest first.
 
 ## [0.6.0] - 2026-12-29
 
