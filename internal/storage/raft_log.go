@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
@@ -27,64 +26,35 @@ func NewCobaltDBLogStore(db *CobaltDB) *CobaltDBLogStore {
 
 // FirstIndex returns the first index in the log
 func (s *CobaltDBLogStore) FirstIndex() (uint64, error) {
-	prefix := "raft/log/"
-	results, err := s.db.PrefixScan(prefix)
-	if err != nil {
-		return 0, err
-	}
-
-	if len(results) == 0 {
-		return 0, nil
-	}
-
-	// Extract indices from keys and find minimum
-	indices := make([]uint64, 0, len(results))
-	for key := range results {
-		idxStr := key[len(prefix):]
-		var idx uint64
-		// Keys are written as raft/log/%d; a parse failure yields idx 0,
-		// which sorts to the front and is caught by FirstIndex's caller.
-		_, _ = fmt.Sscanf(idxStr, "%d", &idx)
-		indices = append(indices, idx)
-	}
-
-	if len(indices) == 0 {
-		return 0, nil
-	}
-
-	sort.Slice(indices, func(i, j int) bool { return indices[i] < indices[j] })
-	return indices[0], nil
+	first, _, err := s.bounds()
+	return first, err
 }
 
 // LastIndex returns the last index in the log
 func (s *CobaltDBLogStore) LastIndex() (uint64, error) {
-	prefix := "raft/log/"
-	results, err := s.db.PrefixScan(prefix)
+	_, last, err := s.bounds()
+	return last, err
+}
+
+// bounds returns the lowest and highest index in the log, 0 and 0 when it is
+// empty. It reads the keys alone; they do not sort by number.
+func (s *CobaltDBLogStore) bounds() (first, last uint64, err error) {
+	const prefix = "raft/log/"
+	keys, err := s.db.List(prefix)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-
-	if len(results) == 0 {
-		return 0, nil
-	}
-
-	// Extract indices from keys and find maximum
-	indices := make([]uint64, 0, len(results))
-	for key := range results {
-		idxStr := key[len(prefix):]
+	for i, key := range keys {
 		var idx uint64
 		// Keys are written as raft/log/%d; a parse failure yields idx 0,
-		// which is a no-op for LastIndex (max is what matters).
-		_, _ = fmt.Sscanf(idxStr, "%d", &idx)
-		indices = append(indices, idx)
+		// which is caught by FirstIndex's caller.
+		_, _ = fmt.Sscanf(key[len(prefix):], "%d", &idx)
+		if i == 0 || idx < first {
+			first = idx
+		}
+		last = max(last, idx)
 	}
-
-	if len(indices) == 0 {
-		return 0, nil
-	}
-
-	sort.Slice(indices, func(i, j int) bool { return indices[i] > indices[j] })
-	return indices[0], nil
+	return first, last, nil
 }
 
 // GetLog retrieves a log entry at the given index
