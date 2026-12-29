@@ -27,7 +27,7 @@ telemetry and retry behavior, and frontend build dependencies. `go.mod`,
 | HTTP Server | `net/http` (stdlib) |
 | JSON | `encoding/json` (stdlib) |
 | TLS | `crypto/tls` (stdlib) |
-| Storage | Custom CobaltDB |
+| Storage | Built-in engine, or SQLite in pure Go ([ADR-011](adr-011-storage-backends.md)) |
 | Raft Consensus | Custom implementation |
 | Time-series | Custom downsampling |
 | Templates | `text/template` (stdlib) |

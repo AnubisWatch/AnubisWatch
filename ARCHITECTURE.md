@@ -199,9 +199,26 @@ A key security setting is `security.allow_insecure_skip_verify`. Individual soul
 
 The storage subsystem lives under `internal/storage/` and provides the embedded persistence layer used by API handlers, probe results, alerts, status pages, dashboards, journeys, and Raft log storage.
 
-### CobaltDB
+### Engines
 
-`CobaltDB` is the embedded storage engine. Its implementation is optimized for monitoring workloads:
+Records are JSON values under ordered text keys (`{workspace}/souls/{id}`).
+Everything above that, such as indexes, encryption, retention and time series, is the
+`storage.CobaltDB` type, whatever keeps the records:
+
+- **Feather**, the built-in engine described below, is the default.
+- **SQLite** (`internal/storage/sqlite.go`, experimental) keeps them in one table on disk.
+
+SQLite is reached through the `backend` interface in
+`internal/storage/backend.go`: get, atomic durable write, ordered scan,
+maintenance, health and close. Another database is added by implementing it and
+passing `TestBackends`. See [ADR-011](docs/adr/adr-011-storage-backends.md).
+
+The Go type is named after an early plan. It has nothing to do with the
+[CobaltDB](https://github.com/cobaltdb/cobaltdb) project.
+
+### Feather
+
+The built-in engine is optimized for monitoring workloads:
 
 - An in-memory B+Tree of live key/value records, rebuilt from persistent state; retained data and indexes consume memory.
 - Write-ahead logging for durability.

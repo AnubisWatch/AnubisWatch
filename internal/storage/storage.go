@@ -1805,7 +1805,9 @@ func (db *CobaltDB) updateIndexForSet(key string) {
 	db.recordWorkspaceLocked(workspaceID)
 	switch resourceType {
 	case "judgment-idx":
-		db.judgmentIndex[resourceID] = key
+		if db.kv == nil {
+			db.judgmentIndex[resourceID] = key
+		}
 	case "events":
 		db.alertEventIndex[resourceID] = workspaceID
 	case "souls":

@@ -115,7 +115,9 @@ func (db *CobaltDB) recordJudgmentIndex(j *core.Judgment, idxKey string) {
 	// Update in-memory index map and workspace index under db.mu so
 	// concurrent readers/writers see a consistent view.
 	db.mu.Lock()
-	db.judgmentIndex[j.ID] = idxKey
+	if db.kv == nil { // a backend finds results by ID on disk
+		db.judgmentIndex[j.ID] = idxKey
+	}
 	db.recordWorkspaceLocked(j.WorkspaceID)
 	db.mu.Unlock()
 }

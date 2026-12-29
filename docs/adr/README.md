@@ -16,6 +16,7 @@ This directory contains Architecture Decision Records (ADRs) for AnubisWatch. Ea
 | [ADR-008](./adr-008-zero-external-deps.md) | Embedded Runtime and Dependency Policy | Accepted | 2026-01-20 |
 | [ADR-009](./adr-009-redundant-probing.md) | Redundant Probing (`distribution.redundancy`) | Accepted | 2026-10-31 |
 | [ADR-010](./adr-010-host-agent.md) | Host agent (server metrics) | Accepted | 2026-11-28 |
+| [ADR-011](./adr-011-storage-backends.md) | Exchangeable storage backends, SQLite first | Accepted | 2026-12-29 |
 
 ---
 

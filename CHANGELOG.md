@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+### Added
+
+- `storage.engine: sqlite` (experimental) keeps the data in an SQLite database on
+  disk instead of in memory. With 500,000 records of 450 bytes that took 45 MB of
+  memory instead of 600. Existing data is converted at the next start, in both
+  directions, and the previous file is kept. The default stays as it was.
+
 ## [0.5.30] - 2026-12-29
 
 ### Security
