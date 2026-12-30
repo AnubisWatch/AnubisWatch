@@ -15,15 +15,20 @@ import (
 	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
 
-// A clustered node sends a notification right away. One its channel did not
-// accept becomes a pending record like those of a standalone node's outbox,
-// shared with the other nodes, and is retried by whichever node owns the
-// monitor. Only failures cost a replicated write.
+// A clustered node writes a notification down before it sends it: the pending
+// records and the cooldown entry are committed by a majority in one step. A
+// node cut off from the others cannot commit, so it stays silent and leaves the
+// news to the node that takes the monitor over; one that dies while sending
+// leaves the record behind for that node. A delivered record is deleted, one
+// its channel did not accept is retried by whichever node owns the monitor.
 
 // DeliveryRetryStore shares undelivered notifications between cluster nodes.
 // Saves and deletes may be applied later; the queue below keeps this node's
 // view current meanwhile.
 type DeliveryRetryStore interface {
+	// CommitPendingDeliveries returns nil only when a majority holds the
+	// records and, unless it is nil, the cooldown entry.
+	CommitPendingDeliveries(workspace string, cooldown *core.AlertHistoryEntry, items []*core.PendingAlertDelivery) error
 	SavePendingDelivery(*core.PendingAlertDelivery) error
 	DeletePendingDelivery(workspace, eventID, channelID string) error
 	LoadPendingDeliveries() ([]core.PendingAlertDelivery, error)
@@ -121,6 +126,21 @@ func (q *retryQueue) SavePendingAlertDelivery(item *core.PendingAlertDelivery) e
 	q.items[key] = *item
 	q.mine[key] = true
 	q.mu.Unlock()
+	return nil
+}
+
+// commit stores new records so that they outlive this node.
+func (q *retryQueue) commit(workspace string, cooldown *core.AlertHistoryEntry, items []*core.PendingAlertDelivery) error {
+	if err := q.store.CommitPendingDeliveries(workspace, cooldown, items); err != nil {
+		return err
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, item := range items {
+		key := recordKey(item)
+		q.items[key] = *item
+		q.mine[key] = true
+	}
 	return nil
 }
 
@@ -303,29 +323,191 @@ func (m *Manager) channelWaits(item *core.PendingAlertDelivery) bool {
 	return failing && time.Now().Before(health.next)
 }
 
-// sendOrQueue makes the first send of a clustered notification. It reports
-// whether the channel accepted it, and whether it is now pending instead.
-func (m *Manager) sendOrQueue(event *core.AlertEvent, ch *core.AlertChannel) (sent, queued bool) {
-	fingerprint, _ := channelFingerprint(ch)
-	if _, failing := m.failingChannel(event.WorkspaceID, ch.ID, fingerprint); failing {
-		return false, m.queueRetry(event, ch, 0)
+// firstSendLease keeps other nodes from sending a record whose first send is
+// under way. It is longer than a send may take.
+const firstSendLease = 35 * time.Second
+
+// dispatchShared commits a clustered notification for channels and sends it.
+func (m *Manager) dispatchShared(event *core.AlertEvent, channels []*core.AlertChannel) {
+	workspace := defaultWorkspace(event.WorkspaceID)
+	if m.announcedElsewhere(event) {
+		m.logger.Info("Another node announced this alert already", "rule", event.RuleID, "soul_id", event.SoulID)
+		m.refundRateLimits(channels, event)
+		return
 	}
-	key := soulChannel{defaultWorkspace(event.WorkspaceID), event.SoulID, ch.ID}
-	if !m.retries.begin(key) {
-		return false, m.queueRetry(event, ch, 0)
+	// The alert waited here while this node was cut off or the monitor moved.
+	if m.watchLost(event) && m.raisedAgain(event) {
+		m.logger.Info("Alert left to the node that took the monitor over", "rule", event.RuleID, "soul_id", event.SoulID)
+		m.forgetClaim(event)
+		m.refundRateLimits(channels, event)
+		return
 	}
-	defer m.wakeOutbox()
-	defer m.retries.end(key)
-	attempt := *event
+	items := make([]*core.PendingAlertDelivery, 0, len(channels))
+	first := make([]bool, 0, len(channels))
+	targets := make([]*core.AlertChannel, 0, len(channels))
+	keyOf := func(ch *core.AlertChannel) soulChannel { return soulChannel{workspace, event.SoulID, ch.ID} }
+	for _, ch := range channels {
+		fingerprint, err := channelFingerprint(ch)
+		if err != nil {
+			m.logger.Error("Failed to keep notification", "channel", ch.ID, "error", err)
+			continue
+		}
+		item := &core.PendingAlertDelivery{Event: *event, ChannelID: ch.ID, ChannelFingerprint: fingerprint}
+		item.Event.WorkspaceID = workspace
+		item.Event.ChannelID, item.Event.ChannelType = "", ""
+		// A channel that is down, or still owes this monitor's earlier news,
+		// leaves the record to the delivery loop.
+		_, failing := m.failingChannel(workspace, ch.ID, fingerprint)
+		now := !failing && m.retries.begin(keyOf(ch))
+		if now {
+			item.NextAttempt = time.Now().UTC().Add(firstSendLease)
+		}
+		m.stampFailure(item)
+		items, first, targets = append(items, item), append(first, now), append(targets, ch)
+	}
+	if err := m.retries.commit(workspace, m.claimedCooldown(event), items); err != nil {
+		for i, ch := range targets {
+			if first[i] {
+				m.retries.end(keyOf(ch))
+			}
+		}
+		m.commitFailed(event, targets, err)
+		return
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 10)
+	for i, ch := range targets {
+		if !first[i] {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer m.retries.end(keyOf(ch))
+			m.firstSend(items[i], ch)
+		}()
+	}
+	wg.Wait()
+	m.wakeOutbox()
+}
+
+func (m *Manager) firstSend(item *core.PendingAlertDelivery, ch *core.AlertChannel) {
+	event := item.Event
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	err := m.sendToChannel(ctx, &attempt, ch)
+	err := m.sendToChannel(ctx, &event, ch)
 	cancel()
 	m.noteChannelResult(ch, err)
-	if err == nil {
-		return true, false
+	if err != nil {
+		m.logger.Error("Failed to send alert; it will be retried", "channel", ch.ID, "soul_id", event.SoulID, "error", err)
+		m.stampFailure(item)
+		m.deferPending(item, "delivery failed: "+deliveryFailureReason(err))
+		return
 	}
-	m.logger.Error("Failed to send alert; it will be retried", "channel", ch.ID, "soul_id", event.SoulID, "error", err)
-	return false, m.queueRetry(event, ch, 1)
+	if err := m.retries.DeletePendingAlertDelivery(event.WorkspaceID, event.ID, ch.ID); err != nil {
+		m.logger.Error("Failed to complete notification", "channel", ch.ID, "error", err)
+	}
+}
+
+// commitFailed handles a notification no majority took. Whoever watches the
+// monitor next finds the same problem and announces it, so an alert its rule
+// raises again is dropped; anything told only once is kept for later.
+func (m *Manager) commitFailed(event *core.AlertEvent, channels []*core.AlertChannel, err error) {
+	if !core.IsRecordTooLarge(err) && m.raisedAgain(event) {
+		m.logger.Warn("Alert not sent: the cluster did not confirm it. The next failing check announces it",
+			"rule", event.RuleID, "soul_id", event.SoulID, "error", err)
+		m.forgetClaim(event)
+		m.refundRateLimits(channels, event)
+		// The outcome of a write that timed out is unknown.
+		for _, ch := range channels {
+			if err := m.retries.DeletePendingAlertDelivery(defaultWorkspace(event.WorkspaceID), event.ID, ch.ID); err != nil {
+				m.logger.Error("Failed to drop notification", "channel", ch.ID, "error", err)
+			}
+		}
+		return
+	}
+	m.logger.Warn("The cluster did not confirm a notification; it is sent once it does", "rule", event.RuleID, "soul_id", event.SoulID, "error", err)
+	kept := false
+	for _, ch := range channels {
+		kept = m.queueRetry(event, ch, 0) || kept
+	}
+	if kept {
+		m.persistDedup(event)
+	} else {
+		m.releaseDedup(event)
+	}
+}
+
+// raisedAgain reports whether the next check with the same result triggers the
+// event's rule again.
+func (m *Manager) raisedAgain(event *core.AlertEvent) bool {
+	if event.Kind != "" || event.Judgment == nil || event.Status == core.SoulAlive {
+		return false
+	}
+	m.mu.RLock()
+	rule := m.rules[event.RuleID]
+	m.mu.RUnlock()
+	if rule == nil {
+		return false
+	}
+	if event.SoulType == core.JourneyMonitorType {
+		rule = journeyRule(rule)
+	}
+	return m.checkConditions(rule, event.Status, event.Judgment)
+}
+
+// watchLost reports whether this node stopped watching the event's monitor
+// since the event, even if it watches it again by now.
+func (m *Manager) watchLost(event *core.AlertEvent) bool {
+	if !m.retries.owns(event.SoulID) {
+		return true
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return event.Timestamp.Before(m.watchedSince[event.SoulID])
+}
+
+// announcedElsewhere reports whether another node's cooldown entry replaced the
+// one this alert claimed, which happens when this node was cut off in between.
+func (m *Manager) announcedElsewhere(event *core.AlertEvent) bool {
+	key := dedupKey(event.RuleID, event.SoulID, dedupStatus(event))
+	m.history.Mu.Lock()
+	defer m.history.Mu.Unlock()
+	_, claimed := m.dedupClaims[key]
+	return event.Claimed && !claimed && m.history.Entries[key] != nil
+}
+
+// claimedCooldown returns a copy of the cooldown entry event claimed, or nil.
+func (m *Manager) claimedCooldown(event *core.AlertEvent) *core.AlertHistoryEntry {
+	key := dedupKey(event.RuleID, event.SoulID, dedupStatus(event))
+	m.history.Mu.Lock()
+	defer m.history.Mu.Unlock()
+	entry := m.history.Entries[key]
+	if entry == nil || m.dedupClaims[key] != event.ID {
+		return nil
+	}
+	snapshot := *entry
+	return &snapshot
+}
+
+// forgetClaim drops the cooldown entry of an alert that was not sent, on this
+// node only: the others never saw it, and a shared release could remove the
+// entry of the node that announced the problem instead.
+func (m *Manager) forgetClaim(event *core.AlertEvent) {
+	key := dedupKey(event.RuleID, event.SoulID, dedupStatus(event))
+	m.history.Mu.Lock()
+	defer m.history.Mu.Unlock()
+	if m.dedupClaims[key] == event.ID {
+		delete(m.dedupClaims, key)
+		delete(m.history.Entries, key)
+	}
+}
+
+func (m *Manager) refundRateLimits(channels []*core.AlertChannel, event *core.AlertEvent) {
+	for _, ch := range channels {
+		m.refundRateLimit(ch, event)
+	}
 }
 
 // releaseUndelivered lets the next check announce a state nobody was told

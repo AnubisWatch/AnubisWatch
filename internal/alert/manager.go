@@ -28,7 +28,8 @@ type Manager struct {
 	rules            map[string]*core.AlertRule
 	history          *core.AlertHistory
 	incidents        map[string]*core.Incident
-	unsavedIncidents map[string]bool // last save failed; the next event retries it
+	watchedSince     map[string]time.Time // cluster mode: when this node took a monitor over
+	unsavedIncidents map[string]bool      // last save failed; the next event retries it
 	// failureStreak tracks consecutive non-alive judgments per (ruleID, soulID).
 	// Used by the consecutive_failures condition to know when a streak crosses
 	// its threshold. Reset to 0 by any non-failure judgment.
@@ -211,6 +212,7 @@ func NewManager(storage AlertStorage, logger *slog.Logger) *Manager {
 		rules:            make(map[string]*core.AlertRule),
 		history:          &core.AlertHistory{Entries: make(map[string]*core.AlertHistoryEntry)},
 		incidents:        make(map[string]*core.Incident),
+		watchedSince:     make(map[string]time.Time),
 		unsavedIncidents: make(map[string]bool),
 		failureStreak:    make(map[string]int),
 		statusSince:      make(map[string]statusHold),
@@ -799,7 +801,10 @@ func (m *Manager) enqueueAlert(rule *core.AlertRule, event *core.AlertEvent) boo
 		m.persistDedup(event)
 		return true
 	}
-	m.persistDedup(event)
+	if m.retries == nil {
+		m.persistDedup(event) // a clustered node shares it with the notification
+	}
+	event.Claimed = true
 	select {
 	case m.queue <- event:
 	default:
@@ -845,8 +850,32 @@ func (m *Manager) markIncidentSaved(id string, err error) {
 	defer m.mu.Unlock()
 	if err != nil {
 		m.unsavedIncidents[id] = true
+		m.dropUnsavedTwinsLocked()
 	} else {
 		delete(m.unsavedIncidents, id)
+	}
+}
+
+// dropUnsavedTwinsLocked forgets an incident only this node knows once another
+// node's open incident for the same rule and monitor is here: both tell of one
+// outage. Caller holds mu.
+func (m *Manager) dropUnsavedTwinsLocked() {
+	if m.retries == nil {
+		return
+	}
+	for id := range m.unsavedIncidents {
+		own := m.incidents[id]
+		if own == nil {
+			delete(m.unsavedIncidents, id)
+			continue
+		}
+		for otherID, other := range m.incidents {
+			if otherID != id && !m.unsavedIncidents[otherID] && other.RuleID == own.RuleID && other.SoulID == own.SoulID && other.Status != core.IncidentResolved {
+				delete(m.incidents, id)
+				delete(m.unsavedIncidents, id)
+				break
+			}
+		}
 	}
 }
 
@@ -918,30 +947,42 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 		"severity", incident.Severity)
 }
 
-// autoResolveOpenIncident finds the open incident for the given (rule,
-// soul) and marks it resolved with "auto-resolved" as the resolver,
-// when the rule has AutoResolve=true and the soul has recovered. It returns
-// the channels the incident was escalated to.
+// autoResolveOpenIncident marks the open incidents of the given (rule, soul)
+// resolved with "auto-resolved" as the resolver, when the rule has
+// AutoResolve=true and the soul has recovered. There is one, unless two nodes
+// opened one each while the cluster was divided; they end together, with one
+// recovery. It returns the channels the incidents were escalated to. A
+// clustered node that cannot save this leaves the incident open: the next
+// healthy check, here or on the node that takes over, resolves it.
 func (m *Manager) autoResolveOpenIncident(rule *core.AlertRule, soul *core.Soul) (escalated []string, resolved bool) {
-	ruleID := rule.ID
 	m.mu.Lock()
-	var target *core.Incident
+	var open []*core.Incident
 	for _, inc := range m.incidents {
-		if inc.RuleID == ruleID && inc.SoulID == soul.ID && inc.Status != core.IncidentResolved {
-			target = inc
-			break
+		if inc.RuleID == rule.ID && inc.SoulID == soul.ID && inc.Status != core.IncidentResolved {
+			open = append(open, inc)
 		}
 	}
-	if target == nil {
-		m.mu.Unlock()
-		return nil, false
+	m.mu.Unlock()
+	for _, target := range open {
+		if m.autoResolveIncident(target) {
+			escalated = append(escalated, escalatedChannels(rule, target)...)
+			resolved = true
+		}
 	}
-	escalated = escalatedChannels(rule, target)
+	return escalated, resolved
+}
+
+func (m *Manager) autoResolveIncident(target *core.Incident) bool {
+	m.mu.Lock()
+	if target.Status == core.IncidentResolved {
+		m.mu.Unlock()
+		return false
+	}
+	before := *target
 	now := time.Now().UTC()
 	target.Status = core.IncidentResolved
 	target.ResolvedAt = &now
 	target.ResolvedBy = "auto-resolved"
-	m.stats.resolvedAlerts++
 	incToSave := listedIncident(target)
 	notify := m.incidentNotifier(target)
 	m.mu.Unlock()
@@ -950,14 +991,24 @@ func (m *Manager) autoResolveOpenIncident(rule *core.AlertRule, soul *core.Soul)
 		if err := m.storage.SaveIncident(incToSave); err != nil {
 			m.logger.Error("Failed to save auto-resolved incident",
 				"incident_id", incToSave.ID, "error", err)
+			if m.retries != nil {
+				m.mu.Lock()
+				target.Status, target.ResolvedAt, target.ResolvedBy = before.Status, before.ResolvedAt, before.ResolvedBy
+				m.mu.Unlock()
+				return false
+			}
 		}
 	}
+	m.mu.Lock()
+	m.stats.resolvedAlerts++
+	delete(m.unsavedIncidents, target.ID)
+	m.mu.Unlock()
 	notify()
 	m.logger.Info("Incident auto-resolved",
 		"incident_id", incToSave.ID,
-		"soul_id", soul.ID,
-		"rule_id", ruleID)
-	return escalated, true
+		"soul_id", incToSave.SoulID,
+		"rule_id", incToSave.RuleID)
+	return true
 }
 
 func (m *Manager) isSuppressedByMaintenance(soul *core.Soul, now time.Time) bool {
@@ -1034,10 +1085,11 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 	sem := make(chan struct{}, 10) // Limit concurrent dispatchers
 
 	// attempted counts sends actually started and delivered those that
-	// succeeded or are kept for a retry. Only a send that ran and failed
+	// succeeded. Only a send that ran and failed
 	// releases the dedup entry (see below).
 	var deliveredMu sync.Mutex
 	attempted, delivered := 0, 0
+	var shared []*core.AlertChannel // cluster mode: sent together below
 
 	for _, channel := range channels {
 		// Workspace isolation: only dispatch to channels in the same workspace
@@ -1078,6 +1130,10 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 			continue
 		}
 
+		if m.retries != nil {
+			shared = append(shared, channel)
+			continue
+		}
 		attempted++
 		wg.Add(1)
 		sem <- struct{}{}
@@ -1085,15 +1141,6 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 		go func(ch *core.AlertChannel, channelEvent core.AlertEvent) {
 			defer wg.Done()
 			defer func() { <-sem }()
-
-			if m.retries != nil {
-				if sent, queued := m.sendOrQueue(&channelEvent, ch); sent || queued {
-					deliveredMu.Lock()
-					delivered++
-					deliveredMu.Unlock()
-				}
-				return
-			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			err := m.sendToChannel(ctx, &channelEvent, ch)
@@ -1115,6 +1162,15 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 	}
 
 	wg.Wait()
+
+	if m.retries != nil {
+		if len(shared) > 0 {
+			m.dispatchShared(event, shared)
+		} else {
+			m.persistDedup(event)
+		}
+		return
+	}
 
 	// An alert whose every send failed was never delivered, so it must not
 	// consume the dedup window: isDuplicate's contract is to suppress alerts the
