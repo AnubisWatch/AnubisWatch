@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A cluster server that died while sending a notification took it along. The server
   that takes over now sends it.
 - A change that failed with a timeout because a cluster server was unreachable could
-  still be applied once the connection was back, over newer changes.
+  still be applied once the connection was back, over newer changes. A change that
+  waited behind a stuck one also ran far past its timeout.
 
 ## [0.6.2] - 2026-12-30
 
