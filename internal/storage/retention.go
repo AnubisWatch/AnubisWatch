@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -53,7 +54,11 @@ func (rm *RetentionManager) Start() {
 // Stop gracefully stops the retention manager. It returns at once if Start
 // was never called, instead of waiting for a loop that never ran.
 func (rm *RetentionManager) Stop() {
-	rm.stopOnce.Do(func() { close(rm.stopCh) })
+	rm.stopOnce.Do(func() {
+		// Either join a concurrent Start or prevent any future cleanup loop.
+		rm.startOnce.Do(func() {})
+		close(rm.stopCh)
+	})
 	if !rm.started.Load() {
 		return
 	}
@@ -189,18 +194,40 @@ func (rm *RetentionManager) purgeRawData(cutoff time.Time) error {
 			// lookup entry. Retention must remove both after deleting the primary.
 			if judgment.ID != "" {
 				idxKey := fmt.Sprintf("%s/judgment-idx/%s", ws, judgment.ID)
-				if err := rm.db.Delete(idxKey); err != nil {
+				if err := rm.db.removeExpiredIndex(judgment.ID, idxKey, key); err != nil {
 					return fmt.Errorf("delete judgment index %q: %w", idxKey, err)
 				}
-				rm.db.mu.Lock()
-				delete(rm.db.judgmentIndex, judgment.ID)
-				rm.db.mu.Unlock()
 			}
 			deleted++
 		}
 	}
 
 	rm.logger.Debug("purged raw judgments", "count", deleted, "cutoff", cutoff)
+	return nil
+}
+
+// A later save of the same ID may already point to another primary.
+func (db *CobaltDB) removeExpiredIndex(id, idxKey, primary string) error {
+	db.writeMu.Lock()
+	defer db.writeMu.Unlock()
+	target, err := db.Get(idxKey)
+	var missing *core.NotFoundError
+	if err != nil && !errors.As(err, &missing) {
+		return err
+	}
+	if err == nil {
+		if string(target) != primary {
+			return nil
+		}
+		if err := db.deleteLocked(idxKey); err != nil {
+			return err
+		}
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.judgmentIndex[id] == idxKey {
+		delete(db.judgmentIndex, id)
+	}
 	return nil
 }
 
@@ -382,43 +409,29 @@ type StorageStats struct {
 // types silently fall into the "other" bucket and operators can't
 // see their storage footprint.
 //
-// Order matters: more-specific patterns come first so a key like
-// `{ws}/alerts/channels/X` is bucketed as "alerts" rather than
-// "channels", and `journey-runs` (hyphenated) is bucketed before
-// the more general `journeys` check has a chance to miss it.
+// Read the entity segment only. A Soul ID can itself be "souls".
 func categorizeKey(key string) string {
-	switch {
-	case strings.Contains(key, "/souls/"):
-		return "souls"
-	case strings.Contains(key, "/judgments/"):
-		return "judgments"
-	case strings.Contains(key, "/ts/"):
-		return "timeseries"
-	case strings.Contains(key, "/verdicts/"):
-		return "verdicts"
-	case strings.Contains(key, "/journey-runs/"):
-		return "journey-runs"
-	case strings.Contains(key, "/journeys/"):
-		return "journeys"
-	case strings.Contains(key, "/alerts/"):
-		// must precede /channels/ — alerts subkeys contain /channels/
-		return "alerts"
-	case strings.Contains(key, "/statuspages/"):
-		return "statuspages"
-	case strings.Contains(key, "/dashboards/"):
-		return "dashboards"
-	case strings.Contains(key, "/maintenance/"):
-		return "maintenance"
-	case strings.Contains(key, "/channels/"):
-		return "channels"
-	case strings.Contains(key, "workspaces/") || strings.HasPrefix(key, "workspaces/"):
-		return "workspaces"
-	case strings.Contains(key, "workspace/") || strings.HasPrefix(key, "workspace/"):
-		return "workspace" // legacy alias
-	case strings.Contains(key, "system/"):
-		return "system"
-	case strings.Contains(key, "raft/"):
-		return "raft"
+	// Legacy keys start with /entity/ or /workspace/entity/.
+	if strings.HasPrefix(key, "/workspace/") {
+		key = strings.TrimPrefix(key, "/workspace")
+	}
+	scope, rest, ok := strings.Cut(key, "/")
+	if !ok {
+		return "other"
+	}
+	entity, _, nested := strings.Cut(rest, "/")
+	if nested {
+		switch entity {
+		case "ts":
+			return "timeseries"
+		case "souls", "judgments", "verdicts", "journey-runs", "journeys", "alerts",
+			"statuspages", "dashboards", "maintenance", "channels", "workspace":
+			return entity
+		}
+	}
+	switch scope {
+	case "workspaces", "workspace", "system", "raft":
+		return scope
 	}
 	return "other"
 }

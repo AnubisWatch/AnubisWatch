@@ -808,22 +808,25 @@ func (o *OIDCAuthenticator) verifyJWTSignature(idToken string) (map[string]inter
 		return nil, fmt.Errorf("failed to parse JWT header: %w", err)
 	}
 
-	// Validate signing algorithm - reject "none" and only allow known algorithms
-	if alg, ok := headers["alg"].(string); ok {
-		switch alg {
-		case "RS256", "RS384", "RS512", "ES256", "ES384", "ES512":
-			// Allowed asymmetric algorithms
-		case "none", "":
-			return nil, fmt.Errorf("JWT signing algorithm %q not allowed: asymmetric signature required", alg)
-		default:
-			return nil, fmt.Errorf("unsupported JWT signing algorithm: %s", alg)
-		}
+	// Validate signing algorithm - require an explicit allowed asymmetric algorithm.
+	alg, ok := headers["alg"].(string)
+	if !ok || alg == "" || alg == "none" {
+		return nil, fmt.Errorf("JWT signing algorithm %q not allowed: asymmetric signature required", alg)
+	}
+	switch alg {
+	case "RS256", "RS384", "RS512", "ES256", "ES384", "ES512":
+		// Allowed asymmetric algorithms
+	default:
+		return nil, fmt.Errorf("unsupported JWT signing algorithm: %s", alg)
 	}
 
 	// Find the matching key
 	cryptoKey, err := o.findKeyForJWT(headers)
 	if err != nil {
 		return nil, fmt.Errorf("failed to find signing key: %w", err)
+	}
+	if cryptoKey.alg != "" && cryptoKey.alg != alg {
+		return nil, fmt.Errorf("JWT algorithm mismatch: header=%s key=%s", alg, cryptoKey.alg)
 	}
 
 	// Verify signature
@@ -942,11 +945,13 @@ func (o *OIDCAuthenticator) parseIDToken(idToken string, expectedNonce string) (
 		}
 	}
 
-	// Validate expiration
-	if exp, ok := claims["exp"].(float64); ok {
-		if time.Now().After(time.Unix(int64(exp), 0)) {
-			return nil, fmt.Errorf("ID token expired")
-		}
+	// Validate required expiration claim (OIDC Core §2 / §3.1.3.7).
+	exp, ok := claims["exp"].(float64)
+	if !ok {
+		return nil, fmt.Errorf("missing or invalid exp claim")
+	}
+	if time.Now().After(time.Unix(int64(exp), 0)) {
+		return nil, fmt.Errorf("ID token expired")
 	}
 
 	// Validate not-before
@@ -1044,9 +1049,20 @@ func (o *OIDCAuthenticator) SwitchWorkspace(token, workspace string) (*api.User,
 			o.mu.Unlock()
 			return nil, fmt.Errorf("user not found")
 		}
-		user.Workspace = workspace
+		candidate := copyUser(user)
+		candidate.Workspace = workspace
 		o.mu.Unlock()
-		return copyUser(user), nil
+
+		resolved, err := o.local.ResolveExternalUser(candidate)
+		if err != nil {
+			return nil, err
+		}
+		o.mu.Lock()
+		if current := o.users[sess.UserID]; current != nil {
+			current.Workspace = resolved.Workspace
+		}
+		o.mu.Unlock()
+		return resolved, nil
 	}
 	o.mu.Unlock()
 

@@ -27,6 +27,7 @@ import (
 // Named after Duat, the Egyptian realm of the afterlife through which souls journey
 type journeyRun struct {
 	cancel context.CancelFunc
+	done   <-chan struct{}
 	// fingerprint identifies the configuration the loop was started with, so
 	// Assign restarts a journey only when its definition changed.
 	fingerprint string
@@ -121,7 +122,7 @@ func (e *Executor) Start(ctx context.Context, journey *core.JourneyConfig) error
 // startLocked starts journey's loop. e.mu must be held.
 func (e *Executor) startLocked(ctx context.Context, journey *core.JourneyConfig, fingerprint string) {
 	journeyCtx, cancel := context.WithCancel(ctx)
-	run := &journeyRun{cancel: cancel, fingerprint: fingerprint}
+	run := &journeyRun{cancel: cancel, done: journeyCtx.Done(), fingerprint: fingerprint}
 	e.running[journey.ID] = run
 
 	go e.runJourneyLoop(journeyCtx, journey, run)
@@ -156,7 +157,12 @@ func (e *Executor) Assign(ctx context.Context, journeys []*core.JourneyConfig) {
 		fingerprint := journeyFingerprint(j)
 		if run, ok := e.running[id]; ok {
 			if run.fingerprint == fingerprint {
-				continue
+				select {
+				case <-run.done:
+					// The parent cancelled this loop while its last save drained.
+				default:
+					continue
+				}
 			}
 			run.cancel()
 			delete(e.running, id)
@@ -248,6 +254,9 @@ func (e *Executor) RunOnce(ctx context.Context, journey *core.JourneyConfig) (*c
 		return nil, fmt.Errorf("journey %s has no steps", journey.ID)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	run, err := e.executeJourneyRunResult(ctx, journey, false)
 	if err != nil {
 		return run, err
@@ -402,13 +411,17 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 	}); err != nil {
 		e.logger.Error("failed to save journey run after retries", "journey_id", journey.ID, "err", err)
 		return run, fmt.Errorf("save journey run: %w", err)
-	} else if hash != "" {
+	} else {
 		e.mu.Lock()
 		// Assign/Stop cancel a retired scheduled generation under this lock.
 		// Its already in-flight saver may finish after the successor saved;
 		// that late completion must not replace the successor's dedup hash.
 		if !allowDedupSkip || ctx.Err() == nil {
-			e.lastHash[journey.ID] = hash
+			if hash == "" {
+				delete(e.lastHash, journey.ID)
+			} else {
+				e.lastHash[journey.ID] = hash
+			}
 		}
 		e.mu.Unlock()
 	}
@@ -427,6 +440,12 @@ func (e *Executor) executeStep(ctx context.Context, jctx *JourneyContext, step c
 		Name:      step.Name,
 		StepIndex: stepIndex,
 		Extracted: make(map[string]string),
+	}
+
+	if err := ctx.Err(); err != nil {
+		result.Status = core.SoulDead
+		result.Message = fmt.Sprintf("check failed: %v", err)
+		return result
 	}
 
 	// Interpolate variables in target
@@ -552,7 +571,12 @@ func (e *Executor) executeStep(ctx context.Context, jctx *JourneyContext, step c
 		return result
 	}
 
-	// Execute the check
+	// Bound context-driven checkers by both the step and journey deadlines.
+	if step.Timeout.Duration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, step.Timeout.Duration)
+		defer cancel()
+	}
 	stepStart := time.Now()
 	judgment, err := checker.Judge(ctx, soul)
 	stepDuration := time.Since(stepStart)
@@ -607,6 +631,9 @@ func (e *Executor) interpolateVariables(s string, variables map[string]string) s
 // extractVariables extracts variables from a judgment result
 func (e *Executor) extractVariables(judgment *core.Judgment, rules map[string]core.ExtractionRule) map[string]string {
 	extracted := make(map[string]string)
+	if judgment == nil || judgment.Details == nil {
+		return extracted
+	}
 
 	for name, rule := range rules {
 		var value string
@@ -650,27 +677,28 @@ func (e *Executor) extractFromBody(body string, rule core.ExtractionRule) string
 
 // extractFromHeader extracts a value from response headers
 func (e *Executor) extractFromHeader(headers map[string]string, rule core.ExtractionRule) string {
-	value, ok := headers[rule.Path]
-	if !ok {
-		for name, candidate := range headers {
-			if strings.EqualFold(name, rule.Path) {
-				value, ok = candidate, true
-				break
-			}
+	value, ok := lookupHeader(headers, rule.Path)
+	if ok && rule.Regex != "" {
+		return e.extractRegex(value, rule.Regex)
+	}
+	return value
+}
+
+func lookupHeader(headers map[string]string, target string) (string, bool) {
+	if value, ok := headers[target]; ok {
+		return value, true
+	}
+	for name, value := range headers {
+		if strings.EqualFold(name, target) {
+			return value, true
 		}
 	}
-	if ok {
-		if rule.Regex != "" {
-			return e.extractRegex(value, rule.Regex)
-		}
-		return value
-	}
-	return ""
+	return "", false
 }
 
 // extractFromCookie extracts a value from cookies
 func (e *Executor) extractFromCookie(headers map[string]string, rule core.ExtractionRule) string {
-	setCookie := headers["Set-Cookie"]
+	setCookie := e.extractFromHeader(headers, core.ExtractionRule{Path: "Set-Cookie"})
 	if setCookie == "" {
 		return ""
 	}
@@ -692,12 +720,12 @@ func (e *Executor) extractFromCookie(headers map[string]string, rule core.Extrac
 
 // extractJSONPath extracts a value using JSON path with proper JSON parsing
 func (e *Executor) extractJSONPath(body, path string) string {
-	value, _ := e.lookupJSONPath(body, path)
+	value, _ := e.lookupJSONPath(body, path, "")
 	return value
 }
 
 // lookupJSONPath distinguishes failed resolution from a valid empty/null value.
-func (e *Executor) lookupJSONPath(body, path string) (string, bool) {
+func (e *Executor) lookupJSONPath(body, path, operator string) (string, bool) {
 	if !strings.HasPrefix(path, "$.") {
 		return "", false
 	}
@@ -732,6 +760,12 @@ func (e *Executor) lookupJSONPath(body, path string) (string, bool) {
 	case string:
 		return v, true
 	case json.Number:
+		// Pass the original decimal to the precision-aware numeric comparator.
+		switch operator {
+		case "greater_than", "gt", ">", "less_than", "lt", "<",
+			"greater_equals", "ge", ">=", "less_equals", "le", "<=":
+			return v.String(), true
+		}
 		if !strings.ContainsAny(v.String(), ".eE") {
 			return v.String(), true
 		}
@@ -740,7 +774,12 @@ func (e *Executor) lookupJSONPath(body, path string) (string, bool) {
 		if err != nil {
 			return "", false
 		}
-		return strconv.FormatFloat(number, 'f', -1, 64), true
+		formatted := strconv.FormatFloat(number, 'f', -1, 64)
+		// Pattern checks must see the same precise value as equality checks.
+		if cmp, ok := compareNumericValues(v.String(), formatted); !ok || cmp != 0 {
+			return v.String(), true
+		}
+		return formatted, true
 	case bool:
 		return strconv.FormatBool(v), true
 	case nil:
@@ -858,7 +897,15 @@ func (e *Executor) runAssertion(judgment *core.Judgment, assertion core.Assertio
 		passed = e.compareValues(actual, assertion.Operator, assertion.Expected)
 
 	case "response_time":
-		actual = fmt.Sprintf("%d", judgment.Duration.Milliseconds())
+		switch assertion.Operator {
+		case "equals", "eq", "==", "not_equals", "ne", "!=", "":
+			actual = strconv.FormatFloat(float64(judgment.Duration)/float64(time.Millisecond), 'f', -1, 64)
+		case "greater_than", "gt", ">", "less_than", "lt", "<",
+			"greater_equals", "ge", ">=", "less_equals", "le", "<=":
+			actual = strconv.FormatFloat(float64(judgment.Duration)/float64(time.Millisecond), 'f', -1, 64)
+		default:
+			actual = fmt.Sprintf("%d", judgment.Duration.Milliseconds())
+		}
 		passed = e.compareValues(actual, assertion.Operator, assertion.Expected)
 
 	case "body_contains":
@@ -869,14 +916,22 @@ func (e *Executor) runAssertion(judgment *core.Judgment, assertion core.Assertio
 
 	case "header":
 		if judgment.Details != nil && assertion.Target != "" {
-			actual = e.extractFromHeader(judgment.Details.ResponseHeaders, core.ExtractionRule{Path: assertion.Target})
-			passed = e.compareValues(actual, assertion.Operator, assertion.Expected)
+			var found bool
+			actual, found = lookupHeader(judgment.Details.ResponseHeaders, assertion.Target)
+			switch assertion.Operator {
+			case "equals", "eq", "==", "":
+				passed = found && actual == assertion.Expected
+			case "regex", "contains":
+				passed = found && e.compareValues(actual, assertion.Operator, assertion.Expected)
+			default:
+				passed = e.compareValues(actual, assertion.Operator, assertion.Expected)
+			}
 		}
 
 	case "json_path":
 		if judgment.Details != nil && assertion.Target != "" {
 			var found bool
-			actual, found = e.lookupJSONPath(judgment.Details.ResponseBody, assertion.Target)
+			actual, found = e.lookupJSONPath(judgment.Details.ResponseBody, assertion.Target, assertion.Operator)
 			passed = found && e.compareValues(actual, assertion.Operator, assertion.Expected)
 		}
 
@@ -968,6 +1023,10 @@ func retryWithBackoff(ctx context.Context, maxRetries int, initialDelay time.Dur
 	delay := initialDelay
 
 	for i := 0; i < maxRetries; i++ {
+		// A timed-out manual run still gets one chance to record its failure.
+		if err := ctx.Err(); err == context.Canceled || (i > 0 && err != nil) {
+			return err
+		}
 		err = op()
 		if err == nil {
 			return nil

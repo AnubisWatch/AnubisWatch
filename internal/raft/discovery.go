@@ -140,15 +140,16 @@ type GossipPeerInfo struct {
 
 // MDNSServer handles mDNS service advertising
 type MDNSServer struct {
-	instance string
-	service  string
-	domain   string
-	port     int
-	ips      []net.IP
-	txt      []string
-	shutdown atomic.Bool
-	conn     *net.UDPConn
-	connMu   sync.Mutex
+	instance      string
+	service       string
+	domain        string
+	port          int
+	ips           []net.IP
+	txt           []string
+	shutdown      atomic.Bool
+	conn          *net.UDPConn
+	connMu        sync.Mutex
+	broadcastStop chan struct{}
 }
 
 // MDNSClient handles mDNS service discovery
@@ -618,12 +619,20 @@ func (d *Discovery) handleMDNSDiscovery(svc *MDNSService) {
 		}
 	}
 
-	address := fmt.Sprintf("%s:%d", svc.Host, svc.Port)
+	address := net.JoinHostPort(svc.Host, strconv.Itoa(svc.Port))
 
 	d.peersMu.Lock()
+	if d.ctx != nil && d.ctx.Err() != nil {
+		d.peersMu.Unlock()
+		return
+	}
 	if peer, ok := d.knownPeers[nodeID]; ok {
 		peer.LastSeen = time.Now()
 		peer.Address = address
+		if !peer.IsStatic {
+			peer.Region = region
+			peer.Version = version
+		}
 	} else {
 		d.knownPeers[nodeID] = &DiscoveredPeer{
 			ID:       nodeID,
@@ -655,6 +664,10 @@ func (d *Discovery) checkPeerHealth() {
 	now := time.Now()
 
 	d.peersMu.Lock()
+	if d.ctx != nil && d.ctx.Err() != nil {
+		d.peersMu.Unlock()
+		return
+	}
 	for id, peer := range d.knownPeers {
 		if peer.IsStatic {
 			continue
@@ -743,20 +756,36 @@ func (s *MDNSServer) listenAndServe() {
 
 		// Parse incoming discovery message
 		msg := string(buf[:n])
-		if strings.Contains(msg, "_anubiswatch") {
+		if msg == "_anubiswatch_" {
 			// Respond with our info
-			response := fmt.Sprintf("%s|%d|%s", s.instance, s.port, strings.Join(s.txt, ";"))
+			response := s.presenceMessage()
 			// Best-effort response; the querier retries on its next tick.
 			_, _ = s.conn.WriteToUDP([]byte(response), addr)
 		}
 	}
 }
 
+func (s *MDNSServer) presenceMessage() string {
+	return fmt.Sprintf("_anubiswatch_|%s|%d|%s", s.instance, s.port, strings.Join(s.txt, ";"))
+}
+
 func (s *MDNSServer) broadcastPresence() {
+	s.connMu.Lock()
+	if s.shutdown.Load() {
+		s.connMu.Unlock()
+		return
+	}
+	if s.broadcastStop == nil {
+		s.broadcastStop = make(chan struct{})
+	}
+	stop := s.broadcastStop
+	conn := s.conn
+	s.connMu.Unlock()
+
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 
-	msg := fmt.Sprintf("_anubiswatch_|%s|%d|%s", s.instance, s.port, strings.Join(s.txt, ";"))
+	msg := s.presenceMessage()
 
 	for !s.shutdown.Load() {
 		// Broadcast to local network
@@ -765,23 +794,27 @@ func (s *MDNSServer) broadcastPresence() {
 			Port: 7947,
 		}
 
-		s.connMu.Lock()
-		conn := s.conn
-		s.connMu.Unlock()
-
 		if conn != nil {
 			// Announcement is periodic; a dropped broadcast retries next tick.
 			_, _ = conn.WriteToUDP([]byte(msg), broadcastAddr)
 		}
 
-		<-ticker.C
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
 func (s *MDNSServer) Stop() {
-	s.shutdown.Store(true)
 	s.connMu.Lock()
 	defer s.connMu.Unlock()
+	s.shutdown.Store(true)
+	if s.broadcastStop != nil {
+		close(s.broadcastStop)
+		s.broadcastStop = nil
+	}
 	if s.conn != nil {
 		s.conn.Close()
 	}
@@ -865,12 +898,9 @@ func (c *MDNSClient) parseResponse(msg string, addr *net.UDPAddr) *MDNSService {
 		TXT:  strings.Split(parts[3], ";"),
 	}
 
-	// Parse port
-	if _, err := fmt.Sscanf(parts[2], "%d", &svc.Port); err != nil {
-		// Malformed TXT record; fall back to the default port below.
-		svc.Port = 0
-	}
-	if svc.Port == 0 {
+	if port, err := strconv.ParseUint(parts[2], 10, 16); err == nil && port > 0 {
+		svc.Port = int(port)
+	} else {
 		svc.Port = 7946
 	}
 
@@ -883,7 +913,11 @@ func (c *MDNSClient) queryPeriodically() {
 
 	for !c.shutdown.Load() {
 		c.Query("_anubiswatch._tcp")
-		<-ticker.C
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -924,6 +958,8 @@ func (c *MDNSClient) Query(service string) []*MDNSService {
 		select {
 		case svc := <-c.results:
 			services = append(services, svc)
+		case <-c.ctx.Done():
+			return services
 		case <-timeout:
 			return services
 		}

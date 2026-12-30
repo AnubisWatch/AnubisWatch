@@ -60,7 +60,7 @@ function describePrimary(rule: Pick<AlertRule, 'condition' | 'threshold' | 'dura
     case 'degraded':
       return 'Monitor is degraded'
     case 'threshold':
-      return `${stored.metric || 'latency'} ${stored.operator || '>'} ${String(stored.value ?? stored.threshold ?? '')}`
+      return `${stored.metric || 'latency'} ${stored.operator || '>'} ${String(stored.value || (stored.threshold ?? stored.value ?? ''))}`
     default:
       return stored?.type ? `Custom condition (${stored.type.replace(/_/g, ' ')})` : 'No condition'
   }

@@ -23,9 +23,8 @@ func TestSecurityMutationPersistenceFailure(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err = os.Mkdir(path+".tmp", 0700); err != nil {
-				t.Fatal(err)
-			}
+			oldFileSync := sessionFileSync
+			sessionFileSync = func(*os.File) error { return errors.New("injected persistence failure") }
 			switch op {
 			case "password":
 				err = a.ChangePassword(token, "TestPass1234!", "NewTestPass1234!")
@@ -38,6 +37,7 @@ func TestSecurityMutationPersistenceFailure(t *testing.T) {
 			case "workspace":
 				_, err = a.SwitchWorkspace(token, "other")
 			}
+			sessionFileSync = oldFileSync
 			if err == nil {
 				t.Fatal("security mutation reported success despite persistence failure")
 			}
@@ -46,9 +46,6 @@ func TestSecurityMutationPersistenceFailure(t *testing.T) {
 			}
 			if a.users[a.tokens[token].UserID].Workspace != "default" {
 				t.Fatal("workspace was not rolled back")
-			}
-			if err = os.Remove(path + ".tmp"); err != nil {
-				t.Fatal(err)
 			}
 			if op == "reset" {
 				if err = a.ConfirmPasswordReset(reset, "NewTestPass1234!"); err != nil {

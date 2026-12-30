@@ -842,7 +842,22 @@ func (s *WebSocketServer) BroadcastClusterEvent(event string, payload interface{
 	}
 
 	s.broadcastToRoom("event:cluster", msg)
-	s.broadcast <- msg
+	s.tryBroadcast(msg)
+}
+
+func (s *WebSocketServer) tryBroadcast(msg WSMessage) {
+	if s.ctx != nil {
+		select {
+		case <-s.ctx.Done():
+			return
+		default:
+		}
+	}
+	defer func() { _ = recover() }()
+	select {
+	case s.broadcast <- msg:
+	default:
+	}
 }
 
 // BroadcastJackalJoined broadcasts that a jackal node joined the cluster
@@ -1008,6 +1023,7 @@ func (s *WebSocketServer) reserveConnection(ip string) bool {
 	limiter, exists := s.ipLimits[ip]
 	if !exists {
 		limiter = &connectionLimiter{
+			connections:  1,
 			lastConnect:  time.Now(),
 			connectCount: 1,
 			windowReset:  time.Now().Add(s.rateLimitWindow),

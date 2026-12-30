@@ -86,6 +86,7 @@ type Queue struct {
 
 	mu     sync.Mutex
 	closed bool
+	timers map[*time.Timer]struct{}
 	stop   chan struct{}
 	wg     sync.WaitGroup
 }
@@ -114,6 +115,7 @@ func NewQueue(sender Sender, logger *slog.Logger, opts QueueOptions) *Queue {
 		logger: logger,
 		delays: opts.RetryDelays,
 		ch:     make(chan queued, opts.Capacity),
+		timers: make(map[*time.Timer]struct{}),
 		stop:   make(chan struct{}),
 	}
 	for i := 0; i < opts.Workers; i++ {
@@ -154,6 +156,10 @@ func (q *Queue) Close() {
 	}
 	q.closed = true
 	close(q.stop)
+	for t := range q.timers {
+		t.Stop()
+		delete(q.timers, t)
+	}
 	q.mu.Unlock()
 	q.wg.Wait()
 }
@@ -185,6 +191,11 @@ func (q *Queue) deliver(item queued) {
 		q.logger.Debug("mail delivered", "kind", item.msg.Kind, "attempt", item.attempt+1)
 		return
 	}
+	select {
+	case <-q.stop:
+		return
+	default:
+	}
 	// Errors name the relay and SMTP reply, never the message body, so a
 	// token in a link cannot reach the log.
 	if errors.Is(err, ErrHeaderInjection) || item.attempt >= len(q.delays) {
@@ -192,7 +203,30 @@ func (q *Queue) deliver(item queued) {
 		return
 	}
 	delay := q.delays[item.attempt]
+	next := item
+	next.attempt++
+	if !q.scheduleRetry(delay, next) {
+		return
+	}
 	q.logger.Warn("mail delivery failed; will retry", "kind", item.msg.Kind, "attempt", item.attempt+1, "retry_in", delay, "error", err)
-	item.attempt++
-	time.AfterFunc(delay, func() { q.push(item) })
+}
+
+func (q *Queue) scheduleRetry(delay time.Duration, item queued) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return false
+	}
+	var t *time.Timer
+	t = time.AfterFunc(delay, func() {
+		q.mu.Lock()
+		delete(q.timers, t)
+		closed := q.closed
+		q.mu.Unlock()
+		if !closed {
+			q.push(item)
+		}
+	})
+	q.timers[t] = struct{}{}
+	return true
 }

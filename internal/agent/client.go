@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -36,6 +37,7 @@ func PushURL(server, token string) (string, error) {
 		return "", errors.New("token is not a valid ping token (copy it from the soul's heartbeat details)")
 	}
 	u.RawQuery, u.Fragment = "", ""
+	u.ForceQuery = false
 	return strings.TrimRight(u.String(), "/") + "/api/v1/agent/" + token, nil
 }
 
@@ -80,8 +82,15 @@ func Push(ctx context.Context, client *http.Client, endpoint string, sample core
 		return nil
 	}
 	pe := &PushError{Status: resp.StatusCode, Msg: strings.TrimSpace(string(msg))}
-	if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs > 0 {
-		pe.Retry = time.Duration(secs) * time.Second
+	retryAfter := resp.Header.Get("Retry-After")
+	if secs, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && secs > 0 {
+		if secs > math.MaxInt64/int64(time.Second) {
+			pe.Retry = time.Duration(math.MaxInt64)
+		} else {
+			pe.Retry = time.Duration(secs) * time.Second
+		}
+	} else if date, err := http.ParseTime(retryAfter); err == nil {
+		pe.Retry = max(time.Until(date), 0)
 	}
 	return pe
 }
@@ -133,9 +142,14 @@ func Run(ctx context.Context, o Options) {
 	for ctx.Err() == nil {
 		wait := o.Interval
 		sample, err := o.Sampler.Sample()
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil {
 			logf("sample failed, skipping: %v", err)
-		} else if err := Push(ctx, o.Client, o.Endpoint, sample); err != nil {
+		} else if err := Push(ctx, o.Client, o.Endpoint, sample); ctx.Err() != nil {
+			return
+		} else if err != nil {
 			failures++
 			wait = max(o.Interval, backoff(o.Interval, failures))
 			hint := ""

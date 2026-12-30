@@ -401,16 +401,18 @@ func (m *Manager) DeleteChannel(id string) error {
 		workspace = ch.WorkspaceID
 	}
 
-	m.mu.Lock()
-	delete(m.channels, id)
-	m.mu.Unlock()
-
 	if m.storage != nil {
 		if err := m.storage.DeleteChannel(id, workspace); err != nil {
 			m.logger.Warn("Failed to delete channel", "error", err)
+			return fmt.Errorf("delete channel: %w", err)
 		}
 	}
 
+	m.mu.Lock()
+	if m.channels[id] == ch {
+		delete(m.channels, id)
+	}
+	m.mu.Unlock()
 	return nil
 }
 
@@ -474,17 +476,19 @@ func (m *Manager) DeleteRule(id string) error {
 		workspace = rule.WorkspaceID
 	}
 
-	m.mu.Lock()
-	delete(m.rules, id)
-	m.clearRuleTransitionRetriesLocked(id)
-	m.mu.Unlock()
-
 	if m.storage != nil {
 		if err := m.storage.DeleteRule(id, workspace); err != nil {
 			m.logger.Warn("Failed to delete rule", "error", err)
+			return fmt.Errorf("delete rule: %w", err)
 		}
 	}
 
+	m.mu.Lock()
+	if m.rules[id] == rule {
+		delete(m.rules, id)
+		m.clearRuleTransitionRetriesLocked(id)
+	}
+	m.mu.Unlock()
 	return nil
 }
 
@@ -1135,7 +1139,7 @@ func (m *Manager) sendToChannel(ctx context.Context, event *core.AlertEvent, cha
 			return nil, dispatcher.Send(ctx, event, channel)
 		}, backoff.WithMaxTries(maxAttempts), backoff.WithBackOff(ebo))
 	} else {
-		// Linear retries: wait InitialWait between each attempt
+		wait := min(initialWait, maxWait)
 		for attempt := uint(0); attempt < maxAttempts; attempt++ {
 			// Check context before sending
 			if ctx.Err() != nil {
@@ -1152,7 +1156,7 @@ func (m *Manager) sendToChannel(ctx context.Context, event *core.AlertEvent, cha
 				case <-ctx.Done():
 					lastErr = ctx.Err()
 					goto done
-				case <-time.After(initialWait):
+				case <-time.After(wait):
 					// continue to next attempt
 				}
 			}
@@ -1365,7 +1369,7 @@ func (m *Manager) checkConditions(rule *core.AlertRule, prevStatus core.SoulStat
 			// here we only read the accumulated count and compare to
 			// threshold. The streak is keyed by ruleID+soulID so multiple
 			// rules can independently track the same soul.
-			if m.failureStreakCount(rule.ID, judgment.SoulID) >= cond.Threshold {
+			if m.failureStreakCount(rule.ID, judgment.SoulID) >= max(1, cond.Threshold) {
 				return true
 			}
 		case "status_change":
@@ -1401,7 +1405,7 @@ func (m *Manager) checkConditions(rule *core.AlertRule, prevStatus core.SoulStat
 				return true
 			}
 		case "compound":
-			if m.checkCompound(cond, prevStatus, judgment) {
+			if m.checkCompoundForRule(rule.ID, cond, prevStatus, judgment) {
 				return true
 			}
 		}
@@ -1564,6 +1568,20 @@ func (m *Manager) calculateSeverity(judgment *core.Judgment) core.Severity {
 	}
 }
 
+func conditionThreshold(cond core.AlertCondition) float64 {
+	switch value := cond.Value.(type) {
+	case int:
+		if value != 0 {
+			return float64(value)
+		}
+	case float64:
+		if value != 0 {
+			return value
+		}
+	}
+	return float64(cond.Threshold)
+}
+
 // checkAnomaly checks if the current judgment deviates significantly from baseline.
 // It uses stored alert history to compute mean and standard deviation, then
 // triggers if the current value exceeds mean ± (stdDev * anomalyStdDev).
@@ -1578,37 +1596,40 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 	var currentValue float64
 	switch metric {
 	case "latency", "latency_ms", "duration":
-		currentValue = float64(judgment.Duration.Milliseconds())
+		currentValue = float64(judgment.Duration) / float64(time.Millisecond)
 	case "status_code":
 		currentValue = float64(judgment.StatusCode)
 	default:
-		// Default: check if status is dead (anomaly in status)
-		return judgment.Status == core.SoulDead
+		return false
 	}
 
 	// Fetch historical events for this soul to compute baseline
-	events, err := m.storage.ListEvents(judgment.SoulID, 100)
+	var events []*core.AlertEvent
+	var err error
+	if m.storage != nil {
+		events, err = m.storage.ListEvents(judgment.SoulID, 100)
+	}
 	if err != nil || len(events) < 3 {
 		// Not enough history, use simple threshold fallback
-		threshold, _ := cond.Value.(float64)
-		if threshold == 0 {
-			threshold = float64(cond.Threshold)
-		}
+		threshold := conditionThreshold(cond)
 		if threshold > 0 {
 			return m.compareFloatValue(currentValue, cond.Operator, threshold)
 		}
-		// Default: 2 standard deviations, trigger if > 2x average
-		return currentValue > 0
+		// No baseline or fallback threshold is available yet.
+		return false
 	}
 
 	// Compute baseline statistics from history
 	values := make([]float64, 0, len(events))
 	for _, ev := range events {
+		if ev == nil {
+			continue
+		}
 		var val float64
 		switch metric {
 		case "latency", "latency_ms", "duration":
 			if ev.Judgment != nil {
-				val = float64(ev.Judgment.Duration.Milliseconds())
+				val = float64(ev.Judgment.Duration) / float64(time.Millisecond)
 			}
 		case "status_code":
 			if ev.Judgment != nil {
@@ -1621,6 +1642,10 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 	}
 
 	if len(values) < 2 {
+		// Events without measurements cannot establish a baseline.
+		if threshold := conditionThreshold(cond); threshold > 0 {
+			return m.compareFloatValue(currentValue, cond.Operator, threshold)
+		}
 		return false
 	}
 
@@ -1661,6 +1686,10 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 
 // checkCompound evaluates compound conditions (AND/OR of sub-conditions).
 func (m *Manager) checkCompound(cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
+	return m.checkCompoundForRule("", cond, prevStatus, judgment)
+}
+
+func (m *Manager) checkCompoundForRule(ruleID string, cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
 	if len(cond.SubConditions) == 0 {
 		return false
 	}
@@ -1672,7 +1701,7 @@ func (m *Manager) checkCompound(cond core.AlertCondition, prevStatus core.SoulSt
 
 	matchedCount := 0
 	for _, subCond := range cond.SubConditions {
-		if m.evaluateCondition(subCond, prevStatus, judgment) {
+		if m.evaluateConditionForRule(ruleID, subCond, prevStatus, judgment) {
 			matchedCount++
 		}
 	}
@@ -1697,9 +1726,18 @@ func (m *Manager) checkCompound(cond core.AlertCondition, prevStatus core.SoulSt
 
 // evaluateCondition evaluates a single condition (used by compound).
 func (m *Manager) evaluateCondition(cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
+	return m.evaluateConditionForRule("", cond, prevStatus, judgment)
+}
+
+func (m *Manager) evaluateConditionForRule(ruleID string, cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
 	switch cond.Type {
 	case "compound":
-		return m.checkCompound(cond, prevStatus, judgment)
+		if ruleID == "" {
+			return m.checkCompound(cond, prevStatus, judgment)
+		}
+		return m.checkCompoundForRule(ruleID, cond, prevStatus, judgment)
+	case "consecutive_failures":
+		return m.failureStreakCount(ruleID, judgment.SoulID) >= max(1, cond.Threshold)
 	case "status_change":
 		return string(prevStatus) == cond.From && string(judgment.Status) == cond.To
 	case "status_for":
@@ -1722,7 +1760,7 @@ func (m *Manager) evaluateCondition(cond core.AlertCondition, prevStatus core.So
 		var currentValue float64
 		switch cond.Metric {
 		case "", "latency", "latency_ms", "duration":
-			currentValue = float64(judgment.Duration.Milliseconds())
+			currentValue = float64(judgment.Duration) / float64(time.Millisecond)
 		case "status_code":
 			currentValue = float64(judgment.StatusCode)
 		case "tls_expiry_days":
@@ -1734,11 +1772,7 @@ func (m *Manager) evaluateCondition(cond core.AlertCondition, prevStatus core.So
 		default:
 			return false
 		}
-		threshold, _ := cond.Value.(float64)
-		if threshold == 0 {
-			threshold = float64(cond.Threshold)
-		}
-		return m.compareFloatValue(currentValue, cond.Operator, threshold)
+		return m.compareFloatValue(currentValue, cond.Operator, conditionThreshold(cond))
 	default:
 		return false
 	}

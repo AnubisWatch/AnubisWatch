@@ -748,6 +748,10 @@ func (e *Engine) judgeSoul(ctx context.Context, runner *soulRunner) {
 		e.markJudgment()
 		return
 	}
+	// Consolidation can block while the assignment is replaced or stopped.
+	if ctx.Err() != nil || runner.getSoul() != assignedSoul {
+		return
+	}
 	e.applyFlapState(runner, soul, judgment)
 
 	// Persist with retry
@@ -871,16 +875,17 @@ func (e *Engine) TriggerImmediate(ctx context.Context, soulID string) (*core.Jud
 	if err == nil {
 		judgment, err = checker.Judge(checkCtx, checkSoul)
 	}
+	// A checker can finish successfully even after losing its assignment.
+	if runner.ctx != nil && runner.ctx.Err() != nil {
+		return nil, runner.ctx.Err()
+	}
+	if checkCtx.Err() != nil {
+		return nil, checkCtx.Err()
+	}
 	if errors.Is(err, ErrNoJudgment) {
 		return nil, err
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if checkCtx.Err() != nil {
-			return nil, checkCtx.Err()
-		}
 		judgment = failJudgment(soul, err)
 		e.recordFailure(soul.ID)
 	} else if judgment.Status == core.SoulDead {
@@ -914,6 +919,13 @@ func (e *Engine) TriggerImmediate(ctx context.Context, soulID string) (*core.Jud
 		}
 	}
 
+	// Persistence can finish after the caller or assignment was cancelled.
+	if runner.ctx != nil && runner.ctx.Err() != nil {
+		return nil, runner.ctx.Err()
+	}
+	if err := checkCtx.Err(); err != nil {
+		return nil, err
+	}
 	if onJudgment := e.onJudgment.Load(); onJudgment != nil {
 		(*onJudgment)(judgment)
 	}

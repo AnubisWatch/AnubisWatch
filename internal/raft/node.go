@@ -567,7 +567,9 @@ func (n *Node) Leader() string {
 
 // Term returns the current term
 func (n *Node) Term() uint64 {
-	return atomic.LoadUint64(&n.currentTerm)
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.currentTerm
 }
 
 // LeaderID returns the current leader ID (public getter)
@@ -579,7 +581,9 @@ func (n *Node) LeaderID() string {
 
 // CurrentTerm returns the current term (public getter)
 func (n *Node) CurrentTerm() uint64 {
-	return atomic.LoadUint64(&n.currentTerm)
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.currentTerm
 }
 
 // CommitIndex returns the index of the highest committed log entry
@@ -631,10 +635,15 @@ func (n *Node) Apply(cmd core.FSMCommand, timeout time.Duration) (uint64, uint64
 		done:    make(chan struct{}),
 	}
 
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
 	// Send to apply channel
 	select {
 	case n.applyCh <- future:
-	case <-time.After(timeout):
+	case <-n.shutdownCh:
+		return 0, 0, nil, &core.RaftError{Code: core.ErrShutdown, Message: "node is shutting down"}
+	case <-timer.C:
 		return 0, 0, nil, &core.RaftError{Code: core.ErrTimeout, Message: "timeout submitting command"}
 	}
 
@@ -642,7 +651,9 @@ func (n *Node) Apply(cmd core.FSMCommand, timeout time.Duration) (uint64, uint64
 	select {
 	case <-future.done:
 		return future.index, future.term, nil, future.err
-	case <-time.After(timeout):
+	case <-n.shutdownCh:
+		return 0, 0, nil, &core.RaftError{Code: core.ErrShutdown, Message: "node is shutting down"}
+	case <-timer.C:
 		return 0, 0, nil, &core.RaftError{Code: core.ErrTimeout, Message: "timeout waiting for apply"}
 	}
 }

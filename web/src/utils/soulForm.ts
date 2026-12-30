@@ -189,7 +189,7 @@ export const soulTargetHints: Record<SoulType, { label: string; placeholder: str
 
 const parseNumber = (value: number, fallback: number) => Number.isFinite(value) ? value : fallback
 
-const parseIntervalSeconds = (value = '') => {
+const parseIntervalSeconds = (value = '', fallback = 1) => {
   const legacy = Number(value)
   if (Number.isFinite(legacy) && legacy > 0) return legacy
 
@@ -200,8 +200,12 @@ const parseIntervalSeconds = (value = '') => {
     consumed += match[0]
     seconds += Number(match[1]) * units[match[2]]
   }
-  return consumed === value && Number.isFinite(seconds) && seconds > 0 ? seconds : 1
+  return consumed === value && Number.isFinite(seconds) && seconds > 0 ? seconds : fallback
 }
+
+// Go durations accept nanoseconds but not scientific notation.
+const durationSeconds = (seconds: number) =>
+  seconds > 0 && seconds < 1e-6 ? `${Math.round(seconds * 1e9)}ns` : `${seconds}s`
 
 const parseNumberList = (value: string, fallback: number[]) => {
   const parsed = value
@@ -211,9 +215,10 @@ const parseNumberList = (value: string, fallback: number[]) => {
   return parsed.length > 0 ? parsed : fallback
 }
 
-const parseStringList = (value: string) =>
+const parseDnsAnswers = (value: string, type: string) =>
   value
-    .split(/[,\n]+/)
+    // SRV records can contain a parenthesized priority, weight pair.
+    .split(type === 'SRV' ? /\n|,(?![^()\n]*\))/ : /[,\n]+/)
     .map((part) => part.trim())
     .filter(Boolean)
 
@@ -253,7 +258,7 @@ function agentFormFields(soul: Soul): Pick<SoulFormData,
     agentMemoryCrit: agent.memory_percent?.crit ?? 0,
     agentDiskWarn: agent.disk_percent?.warn ?? 0,
     agentDiskCrit: agent.disk_percent?.crit ?? 0,
-    agentForMinutes: sustained ? Math.round(parseIntervalSeconds(sustained) / 60) : 0,
+    agentForMinutes: parseIntervalSeconds(sustained, 0) / 60,
   }
 }
 
@@ -295,20 +300,20 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     websocketExpectContains: soul.websocket?.expect_contains || '',
     tlsExpiryWarnDays: soul.tls?.expiry_warn_days ?? 30,
     tlsExpiryCriticalDays: soul.tls?.expiry_critical_days ?? 7,
-    heartbeatGrace: soul.heartbeat?.grace ? parseIntervalSeconds(soul.heartbeat.grace) : 0,
+    heartbeatGrace: parseIntervalSeconds(soul.heartbeat?.grace, 0),
     ...agentFormFields(soul),
     retries: soul.retries ?? 0,
-    retryInterval: soul.retry_interval ? parseIntervalSeconds(soul.retry_interval) : DEFAULT_RETRY_INTERVAL_SECONDS,
+    retryInterval: parseIntervalSeconds(soul.retry_interval, DEFAULT_RETRY_INTERVAL_SECONDS),
     flapMode: soul.flap_detection ? (soul.flap_detection.enabled ? 'enabled' : 'disabled') : 'inherit',
     flapThreshold: soul.flap_detection?.threshold ?? 0,
-    flapWindowMinutes: soul.flap_detection?.window ? parseIntervalSeconds(soul.flap_detection.window) / 60 : 0,
+    flapWindowMinutes: parseIntervalSeconds(soul.flap_detection?.window, 0) / 60,
   }
 }
 
 /** Adds https:// to a website typed without a scheme, as a browser does. */
 export function completeTarget(type: SoulType, target: string): string {
   const trimmed = target.trim()
-  return type === 'http' && trimmed && !trimmed.includes('://') ? `https://${trimmed}` : trimmed
+  return type === 'http' && trimmed && !/^[a-z][a-z\d+.-]*:\/\//i.test(trimmed) ? `https://${trimmed}` : trimmed
 }
 
 export function buildSoulPayload(
@@ -358,13 +363,13 @@ export function buildSoulPayload(
     case 'dns':
       payload.dns = {
         record_type: formData.dnsRecordType as DnsRecordType,
-        expected: parseStringList(formData.dnsExpected),
+        expected: parseDnsAnswers(formData.dnsExpected, formData.dnsRecordType),
       }
       break
     case 'icmp':
       payload.icmp = {
         count: parseNumber(formData.icmpCount, 4),
-        interval: `${parseNumber(formData.icmpInterval, 1)}s`,
+        interval: durationSeconds(parseNumber(formData.icmpInterval, 1)),
         max_loss_percent: parseNumber(formData.icmpMaxLossPercent, 100),
       }
       break
@@ -422,7 +427,7 @@ export function buildSoulPayload(
  */
 function buildAgentConfig(formData: SoulFormData): NonNullable<Soul['agent']> {
   const level = (v: number) => Math.min(Math.max(parseNumber(v, 0), 0), 100)
-  const sustained = `${Math.max(Math.trunc(parseNumber(formData.agentForMinutes, 0)), 0) * 60}s`
+  const sustained = durationSeconds(Math.max(parseNumber(formData.agentForMinutes, 0), 0) * 60)
   return {
     cpu_percent: { warn: level(formData.agentCpuWarn), crit: level(formData.agentCpuCrit), for: sustained },
     memory_percent: { warn: level(formData.agentMemoryWarn), crit: level(formData.agentMemoryCrit), for: sustained },
@@ -503,7 +508,15 @@ export function mergeSoulEdit(
     for (const metric of Object.keys(agent)) {
       const before = agentBefore[metric]
       const now = agent[metric]
-      if (isRecord(before) && isRecord(now)) agent[metric] = { ...before, ...now }
+      if (isRecord(before) && isRecord(now)) {
+        const updated = { ...before, ...now }
+        // The shared field only replaces distinct API durations when edited.
+        if (metric === 'memory_percent' && typeof now.for === 'string' &&
+            parseIntervalSeconds(now.for, 0) / 60 === agentFormFields(original).agentForMinutes) {
+          updated.for = before.for
+        }
+        agent[metric] = updated
+      }
     }
     merged.agent = agent
   }
@@ -512,6 +525,7 @@ export function mergeSoulEdit(
   const next = (payload as unknown as SoulRecord)[key]
   if (isRecord(previous) && isRecord(next)) {
     const block: SoulRecord = { ...previous, ...next }
+    if (key === 'heartbeat' && !('grace' in next)) delete block.grace
     for (const mapKey of preservedMapKeys) {
       const incoming = next[mapKey]
       if (isRecord(incoming) && Object.keys(incoming).length === 0 && isRecord(previous[mapKey])) {

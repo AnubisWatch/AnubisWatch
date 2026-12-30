@@ -32,7 +32,7 @@ func (n *Node) markPeerAck(peerID string, term uint64, sentAt time.Time) {
 	if !ok {
 		return
 	}
-	if p.ackTerm != term || sentAt.After(p.ackSentAt) {
+	if term > p.ackTerm || (term == p.ackTerm && sentAt.After(p.ackSentAt)) {
 		p.ackTerm, p.ackSentAt = term, sentAt
 	}
 }

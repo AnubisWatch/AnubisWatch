@@ -572,6 +572,12 @@ func (db *CobaltDB) Delete(key string) error {
 	db.writeMu.Lock()
 	defer db.writeMu.Unlock()
 
+	return db.deleteLocked(key)
+}
+
+// deleteLocked requires writeMu, so a conditional delete can check ownership
+// and append the tombstone without an intervening write.
+func (db *CobaltDB) deleteLocked(key string) error {
 	// Write delete marker to WAL
 	if err := db.wal.AppendDelete(key); err != nil {
 		return fmt.Errorf("WAL append failed: %w", err)
@@ -769,7 +775,10 @@ func (db *CobaltDB) rebuildIndexes() {
 		node = node.children[0]
 	}
 	for node != nil {
-		for _, key := range node.keys {
+		for i, key := range node.keys {
+			if node.values[i] == nil {
+				continue
+			}
 			parts := strings.SplitN(key, "/", 3)
 			if len(parts) < 2 {
 				continue
@@ -1827,7 +1836,10 @@ func (db *CobaltDB) SaveSoul(ctx context.Context, soul *core.Soul) error {
 	}
 	key := fmt.Sprintf("%s/souls/%s", workspaceID, soul.ID)
 
-	data, _ := json.Marshal(soul)
+	data, err := json.Marshal(soul)
+	if err != nil {
+		return fmt.Errorf("encode soul: %w", err)
+	}
 
 	if err := db.Put(key, data); err != nil {
 		return err
@@ -1903,9 +1915,9 @@ func (db *CobaltDB) ListSouls(ctx context.Context, workspaceID string, offset, l
 		return []*core.Soul{}, nil
 	}
 
-	end := offset + limit
-	if limit <= 0 || end > len(allSouls) {
-		end = len(allSouls)
+	end := len(allSouls)
+	if limit > 0 && limit < end-offset {
+		end = offset + limit
 	}
 
 	return allSouls[offset:end], nil

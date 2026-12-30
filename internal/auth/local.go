@@ -409,12 +409,13 @@ func (a *LocalAuthenticator) saveSessionsLocked() error {
 		return fmt.Errorf("persist authentication state: %w", err)
 	}
 
-	// Write atomically using temp file
-	tmpPath := a.sessionPath + ".tmp"
-	file, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	// Write atomically using a unique private temp file (0600, O_EXCL) so a
+	// planted symlink or leftover .tmp file is never followed or overwritten.
+	file, err := os.CreateTemp(dir, filepath.Base(a.sessionPath)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("persist authentication state: %w", err)
 	}
+	tmpPath := file.Name()
 	if err = file.Chmod(0600); err == nil {
 		_, err = file.Write(jsonData)
 	}

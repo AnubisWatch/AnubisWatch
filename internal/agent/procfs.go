@@ -7,6 +7,7 @@ package agent
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -35,8 +36,14 @@ func ParseCPUStat(text string) (CPUTimes, error) {
 			}
 			v[i-1] = n
 		}
+		var total uint64
+		for _, ticks := range v[:8] {
+			if ticks > math.MaxUint64-total {
+				return CPUTimes{}, fmt.Errorf("cpu total exceeds tick counter range")
+			}
+			total += ticks
+		}
 		idle := v[3] + v[4]
-		total := v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7]
 		return CPUTimes{Idle: idle, Total: total}, nil
 	}
 	return CPUTimes{}, fmt.Errorf("no cpu line in /proc/stat")
@@ -66,21 +73,26 @@ type Memory struct {
 // 3.14 lack MemAvailable; free + buffers + cached stands in for it.
 func ParseMeminfo(text string) (Memory, error) {
 	kb := map[string]uint64{}
-	sc := bufio.NewScanner(strings.NewReader(text))
-	for sc.Scan() {
-		name, rest, ok := strings.Cut(sc.Text(), ":")
+	for line := range strings.Lines(text) {
+		name, rest, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
 		}
-		f := strings.Fields(rest)
-		if len(f) == 0 {
-			continue
+		switch name {
+		case "MemTotal", "MemAvailable", "MemFree", "Buffers", "Cached", "SwapTotal", "SwapFree":
+			f := strings.Fields(rest)
+			if len(f) == 0 {
+				return Memory{}, fmt.Errorf("missing %s", name)
+			}
+			n, err := strconv.ParseUint(f[0], 10, 64)
+			if err != nil {
+				return Memory{}, fmt.Errorf("%s: %w", name, err)
+			}
+			if n > math.MaxUint64/1024 {
+				return Memory{}, fmt.Errorf("%s exceeds byte counter range", name)
+			}
+			kb[name] = n * 1024
 		}
-		n, err := strconv.ParseUint(f[0], 10, 64)
-		if err != nil {
-			continue
-		}
-		kb[name] = n * 1024 // every value we use is in kB
 	}
 	total, ok := kb["MemTotal"]
 	if !ok || total == 0 {
@@ -88,7 +100,10 @@ func ParseMeminfo(text string) (Memory, error) {
 	}
 	avail, ok := kb["MemAvailable"]
 	if !ok {
-		avail = kb["MemFree"] + kb["Buffers"] + kb["Cached"]
+		// Cap each addition at total before the fallback sum can wrap.
+		for _, name := range []string{"MemFree", "Buffers", "Cached"} {
+			avail += min(kb[name], total-avail)
+		}
 	}
 	m := Memory{Total: total, SwapTotal: kb["SwapTotal"]}
 	if avail < total {
@@ -111,6 +126,9 @@ func ParseLoadavg(text string) (l1, l5, l15 float64, err error) {
 		if v[i], err = strconv.ParseFloat(f[i], 64); err != nil {
 			return 0, 0, 0, fmt.Errorf("loadavg field %d: %w", i, err)
 		}
+		if v[i] < 0 || math.IsNaN(v[i]) || math.IsInf(v[i], 0) {
+			return 0, 0, 0, fmt.Errorf("loadavg field %d must be finite and nonnegative", i)
+		}
 	}
 	return v[0], v[1], v[2], nil
 }
@@ -121,8 +139,15 @@ func ParseUptime(text string) (uint64, error) {
 	if len(f) < 1 {
 		return 0, fmt.Errorf("empty /proc/uptime")
 	}
+	// Parse ordinary procfs decimals without rounding the whole seconds.
+	whole, fraction, _ := strings.Cut(f[0], ".")
+	if strings.Trim(fraction, "0123456789") == "" {
+		if seconds, err := strconv.ParseUint(whole, 10, 64); err == nil {
+			return seconds, nil
+		}
+	}
 	s, err := strconv.ParseFloat(f[0], 64)
-	if err != nil || s < 0 {
+	if err != nil || !(s >= 0 && s < 1<<64) {
 		return 0, fmt.Errorf("bad /proc/uptime")
 	}
 	return uint64(s), nil
@@ -152,13 +177,13 @@ var realFS = map[string]bool{
 func ParseMounts(text string) []Mount {
 	byDevice := map[string]Mount{}
 	var order []string
-	sc := bufio.NewScanner(strings.NewReader(text))
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
+	// Overlay mount options can exceed bufio.Scanner's default token limit.
+	for line := range strings.Lines(text) {
+		f := strings.Fields(line)
 		if len(f) < 3 || !realFS[f[2]] {
 			continue
 		}
-		m := Mount{Device: f[0], Path: unescapeMount(f[1]), FSType: f[2]}
+		m := Mount{Device: unescapeMount(f[0]), Path: unescapeMount(f[1]), FSType: f[2]}
 		prev, seen := byDevice[m.Device]
 		if !seen {
 			order = append(order, m.Device)

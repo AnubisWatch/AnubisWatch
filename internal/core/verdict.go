@@ -399,8 +399,10 @@ func (f *AlertFilter) Matches(event *AlertEvent) bool {
 	case "soul_id":
 		value = event.SoulID
 	default:
-		if event.Details != nil {
-			value = event.Details[f.Field]
+		var found bool
+		value, found = event.Details[f.Field]
+		if !found && (f.Operator == "eq" || f.Operator == "in" || f.Operator == "contains") {
+			return false
 		}
 	}
 
@@ -474,6 +476,8 @@ func validateConditionMetrics(conds []AlertCondition, path string) error {
 			supported = ThresholdMetrics
 		case "anomaly":
 			supported = AnomalyMetrics
+		case "percentage":
+			supported = []string{"failure_rate", "uptime_percent", "packet_loss_percent"}
 		case "compound":
 			if err := validateConditionMetrics(cond.SubConditions, field+".sub_conditions"); err != nil {
 				return err
@@ -560,19 +564,42 @@ func (r AlertRule) validate(index int) error {
 		return &ConfigError{Field: fmt.Sprintf("verdicts.rules[%d].channels", index), Message: "at least one channel is required"}
 	}
 
+	return validateRuleConditions(r.Conditions, fmt.Sprintf("verdicts.rules[%d].conditions", index), false)
+}
+
+func validateRuleConditions(conditions []AlertCondition, path string, nested bool) error {
 	validConditionTypes := map[string]bool{
 		"consecutive_failures": true, "threshold": true, "percentage": true,
+		"degraded": nested, "recovery": nested,
 		"anomaly": true, "compound": true, "status_change": true, "status_for": true, "failure_rate": true,
 	}
-	for j, cond := range r.Conditions {
+	for j, cond := range conditions {
+		field := fmt.Sprintf("%s[%d]", path, j)
+		if cond.Type == "status_for" && cond.Duration.Duration < 0 {
+			return &ConfigError{Field: field + ".duration", Message: "duration cannot be negative"}
+		}
+		if (cond.Type == "failure_rate" || cond.Type == "percentage") && cond.Window.Duration < 0 {
+			return &ConfigError{Field: field + ".window", Message: "window cannot be negative"}
+		}
+		if cond.Type == "compound" {
+			if len(cond.SubConditions) == 0 {
+				return &ConfigError{Field: field + ".sub_conditions", Message: "a compound rule needs at least one condition"}
+			}
+			if cond.Logic == "at_least" && cond.Threshold > len(cond.SubConditions) {
+				return &ConfigError{Field: field + ".threshold", Message: "threshold exceeds the number of conditions"}
+			}
+			if err := validateRuleConditions(cond.SubConditions, field+".sub_conditions", true); err != nil {
+				return err
+			}
+		}
 		if cond.Type == "" {
-			return &ConfigError{Field: fmt.Sprintf("verdicts.rules[%d].conditions[%d].type", index, j), Message: "condition type is required"}
+			return &ConfigError{Field: field + ".type", Message: "condition type is required"}
 		}
 		if !validConditionTypes[cond.Type] {
-			return &ConfigError{Field: fmt.Sprintf("verdicts.rules[%d].conditions[%d].type", index, j), Message: fmt.Sprintf("invalid condition type: %s", cond.Type)}
+			return &ConfigError{Field: field + ".type", Message: fmt.Sprintf("invalid condition type: %s", cond.Type)}
 		}
 		if cond.Threshold < 0 {
-			return &ConfigError{Field: fmt.Sprintf("verdicts.rules[%d].conditions[%d].threshold", index, j), Message: "threshold cannot be negative"}
+			return &ConfigError{Field: field + ".threshold", Message: "threshold cannot be negative"}
 		}
 	}
 	return nil

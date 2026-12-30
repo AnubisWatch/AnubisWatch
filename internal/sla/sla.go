@@ -17,6 +17,7 @@
 package sla
 
 import (
+	"math"
 	"sort"
 	"time"
 
@@ -179,13 +180,20 @@ func Merge(ranges []core.TimeRange, from, to time.Time) []core.TimeRange {
 func Total(merged []core.TimeRange) time.Duration {
 	var d time.Duration
 	for _, r := range merged {
-		d += r.End.Sub(r.Start)
+		span := r.End.Sub(r.Start)
+		if span > math.MaxInt64-d {
+			return time.Duration(math.MaxInt64)
+		}
+		d += span
 	}
 	return d
 }
 
 // Overlaps reports whether [a, b) intersects any of the merged ranges.
 func Overlaps(merged []core.TimeRange, a, b time.Time) bool {
+	if !a.Before(b) {
+		return false
+	}
 	i := sort.Search(len(merged), func(i int) bool { return merged[i].End.After(a) })
 	return i < len(merged) && merged[i].Start.Before(b)
 }
@@ -250,6 +258,9 @@ const maxOccurrences = 10_000
 // an occurrence is inclusive in IsActive; at nanosecond resolution the
 // difference is immaterial, so intervals here are half-open.
 func Occurrences(w *core.MaintenanceWindow, from, to time.Time) []core.TimeRange {
+	if !from.Before(to) {
+		return nil
+	}
 	length := w.EndTime.Sub(w.StartTime)
 	if length <= 0 {
 		return nil
@@ -261,6 +272,9 @@ func Occurrences(w *core.MaintenanceWindow, from, to time.Time) []core.TimeRange
 			out = append(out, core.TimeRange{Start: start, End: end})
 		}
 	}
+	// The initial lookback can inspect two preceding periods plus a DST
+	// boundary. Bound the work separately from the returned occurrences.
+	const maxCandidates = maxOccurrences + 3
 	switch w.Recurring {
 	case "daily", "weekly":
 		step := 1
@@ -276,7 +290,7 @@ func Occurrences(w *core.MaintenanceWindow, from, to time.Time) []core.TimeRange
 				k = 0
 			}
 		}
-		for n := 0; n < maxOccurrences; n, k = n+1, k+1 {
+		for n := 0; n < maxCandidates && len(out) < maxOccurrences; n, k = n+1, k+1 {
 			start := w.StartTime.AddDate(0, 0, k*step)
 			if !start.Before(to) {
 				break
@@ -289,7 +303,7 @@ func Occurrences(w *core.MaintenanceWindow, from, to time.Time) []core.TimeRange
 		if f := from.Add(-length).In(loc); f.After(w.StartTime) {
 			year, month = f.Year(), f.Month()-1
 		}
-		for n := 0; n < maxOccurrences; n++ {
+		for n := 0; n < maxCandidates && len(out) < maxOccurrences; n++ {
 			start := monthlyStart(w.StartTime, year, month)
 			month++
 			if start.Before(w.StartTime) {

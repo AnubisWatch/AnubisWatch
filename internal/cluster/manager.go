@@ -852,28 +852,34 @@ func (m *Manager) Stop(ctx context.Context) error {
 	defer m.lifecycleMu.Unlock()
 
 	m.mu.Lock()
-	// Mark as stopped to prevent callbacks from accessing node
+	// Mark as stopped to prevent callbacks from accessing node.
 	m.stopped = true
-	if m.node != nil {
+	node := m.node
+	distributor := m.distributor
+	discovery := m.discovery
+	m.mu.Unlock()
+
+	// Stop the Raft node outside m.mu: node.Stop waits for applyLoop, whose
+	// observers may read Manager state under m.mu.RLock.
+	if node != nil {
 		m.logger.Info("stopping Raft node")
-		if err := m.node.Stop(); err != nil {
+		if err := node.Stop(); err != nil {
 			m.logger.Warn("failed to stop Raft node", "err", err)
 		}
 	}
-	m.mu.Unlock()
 
 	// Stop the heartbeat producer before the distributor it feeds.
 	m.stopHeartbeats()
 
 	// Stop other components outside of main lock to avoid deadlock
-	if m.distributor != nil {
+	if distributor != nil {
 		m.logger.Info("stopping distributor")
-		m.distributor.Stop()
+		distributor.Stop()
 	}
 
-	if m.discovery != nil {
+	if discovery != nil {
 		m.logger.Info("stopping discovery")
-		if err := m.discovery.Stop(); err != nil {
+		if err := discovery.Stop(); err != nil {
 			m.logger.Warn("failed to stop discovery", "err", err)
 		}
 	}

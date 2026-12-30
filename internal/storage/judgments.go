@@ -90,34 +90,39 @@ func (db *CobaltDB) GetJudgment(ctx context.Context, workspaceID, soulID string,
 	key := fmt.Sprintf("%s/judgments/%s/%d", workspaceID, soulID, ts)
 
 	data, err := db.Get(key)
+	var j core.Judgment
 	if err != nil {
 		var missing *core.NotFoundError
 		if !errors.As(err, &missing) {
 			return nil, err
 		}
-		// Timestamp lookup is retained for old callers. When several IDs share
-		// that instant, return the lexicographically greatest ID deterministically.
-		matches, scanErr := db.PrefixScan(key + "/")
-		if scanErr != nil {
-			return nil, scanErr
+	} else if decodeErr := json.Unmarshal(data, &j); decodeErr != nil {
+		return nil, fmt.Errorf("failed to unmarshal judgment: %w", decodeErr)
+	}
+
+	// Legacy and ID-suffixed records can coexist. Both participate in the ID tie-break.
+	prefix := key + "/"
+	matches, scanErr := db.PrefixScan(prefix)
+	if scanErr != nil {
+		return nil, scanErr
+	}
+	selected := prefix + j.ID
+	for candidate, value := range matches {
+		if value != nil && candidate > selected {
+			selected, data = candidate, value
 		}
-		var selected string
-		for candidate, value := range matches {
-			if value != nil && candidate > selected {
-				selected, data = candidate, value
-			}
-		}
-		if selected == "" {
+	}
+	if selected == prefix+j.ID {
+		if err != nil {
 			return nil, err
 		}
+		return &j, nil
 	}
-
-	var j core.Judgment
-	if err := json.Unmarshal(data, &j); err != nil {
+	var latest core.Judgment
+	if err := json.Unmarshal(data, &latest); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal judgment: %w", err)
 	}
-
-	return &j, nil
+	return &latest, nil
 }
 
 // GetJudgmentByID reads the workspace-scoped durable ID index. Replication
@@ -245,16 +250,18 @@ func (db *CobaltDB) GetSoulPurity(ctx context.Context, workspaceID, soulID strin
 		return 0, err
 	}
 
-	if len(judgments) == 0 {
-		return 0, nil
-	}
-
-	aliveCount := 0
+	aliveCount, total := 0, 0
 	for _, j := range judgments {
+		if j.Status == core.SoulEmbalmed {
+			continue
+		}
+		total++
 		if j.Status == core.SoulAlive {
 			aliveCount++
 		}
 	}
-
-	return float64(aliveCount) / float64(len(judgments)) * 100, nil
+	if total == 0 {
+		return 0, nil
+	}
+	return float64(aliveCount) / float64(total) * 100, nil
 }

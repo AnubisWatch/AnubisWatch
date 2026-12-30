@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -108,7 +109,7 @@ func banishNode() {
 	token := getAPIToken()
 
 	if token != "" {
-		req, err := http.NewRequestWithContext(context.Background(), "DELETE", apiURL+"/api/v1/cluster/nodes/"+nodeID, nil)
+		req, err := http.NewRequestWithContext(context.Background(), "DELETE", apiURL+"/api/v1/cluster/nodes/"+url.PathEscape(nodeID), nil)
 		if err == nil {
 			req.Header.Set("Authorization", "Bearer "+token)
 			resp, err := http.DefaultClient.Do(req)

@@ -393,6 +393,81 @@ func redactHeartbeatConfig(cfg *core.HeartbeatConfig) (map[string]any, bool) {
 	return out, secret
 }
 
+// redactCoreSoul returns a shallow-cloned *core.Soul with secret fields masked
+// for callers that must preserve the []*core.Soul type (e.g. dashboard widget
+// queries).
+func redactCoreSoul(soul *core.Soul) *core.Soul {
+	if soul == nil {
+		return nil
+	}
+	out := *soul
+	if target, _ := redactTarget(out.Target); target != out.Target {
+		out.Target = target
+	}
+	if out.HTTP != nil {
+		h := *out.HTTP
+		if h.Headers != nil {
+			masked := make(map[string]string, len(h.Headers))
+			for k, v := range h.Headers {
+				masked[k] = redactSecretValue(v)
+			}
+			h.Headers = masked
+		}
+		if h.ResponseHeaders != nil {
+			masked := make(map[string]string, len(h.ResponseHeaders))
+			for k, v := range h.ResponseHeaders {
+				masked[k] = redactSecretValue(v)
+			}
+			h.ResponseHeaders = masked
+		}
+		h.Body = redactSecretValue(h.Body)
+		out.HTTP = &h
+	}
+	if out.TCP != nil {
+		v := *out.TCP
+		v.Send = redactSecretValue(v.Send)
+		out.TCP = &v
+	}
+	if out.UDP != nil {
+		v := *out.UDP
+		v.SendHex = redactSecretValue(v.SendHex)
+		out.UDP = &v
+	}
+	if out.SMTP != nil && out.SMTP.Auth != nil {
+		s := *out.SMTP
+		a := *s.Auth
+		a.Password = redactSecretValue(a.Password)
+		s.Auth = &a
+		out.SMTP = &s
+	}
+	if out.IMAP != nil && out.IMAP.Auth != nil {
+		im := *out.IMAP
+		a := *im.Auth
+		a.Password = redactSecretValue(a.Password)
+		im.Auth = &a
+		out.IMAP = &im
+	}
+	if out.GRPC != nil && out.GRPC.Metadata != nil {
+		g := *out.GRPC
+		masked := make(map[string]string, len(g.Metadata))
+		for k, v := range g.Metadata {
+			masked[k] = redactSecretValue(v)
+		}
+		g.Metadata = masked
+		out.GRPC = &g
+	}
+	if out.WebSocket != nil && out.WebSocket.Headers != nil {
+		ws := *out.WebSocket
+		masked := make(map[string]string, len(ws.Headers))
+		for k, v := range ws.Headers {
+			masked[k] = redactSecretValue(v)
+		}
+		ws.Headers = masked
+		out.WebSocket = &ws
+	}
+	return &out
+}
+
 func redactedSoulDTOFromCore(soul *core.Soul) *redactedSoulDTO {
 	if soul == nil {
 		return nil

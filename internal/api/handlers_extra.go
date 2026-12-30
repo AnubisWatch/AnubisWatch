@@ -296,6 +296,9 @@ func (s *RESTServer) handleListJourneyRuns(ctx *Context) error {
 	if limit != "" {
 		if v, err := strconv.Atoi(limit); err == nil && v > 0 {
 			n = v
+			if n > maxListLimit {
+				n = maxListLimit
+			}
 		}
 	}
 
@@ -586,7 +589,11 @@ func (s *RESTServer) querySouls(q core.WidgetQuery, workspace string) (interface
 	case "count":
 		return map[string]int{"count": len(souls)}, nil
 	case "list":
-		return souls, nil
+		redacted := make([]*core.Soul, 0, len(souls))
+		for _, soul := range souls {
+			redacted = append(redacted, redactCoreSoul(soul))
+		}
+		return redacted, nil
 	case "status_distribution":
 		distribution := map[string]int{
 			"healthy":   0,
@@ -763,7 +770,10 @@ func parseTimeRange(s string) time.Duration {
 		return 24 * time.Hour
 	}
 	unit := s[len(s)-1:]
-	num, _ := strconv.Atoi(s[:len(s)-1])
+	num, err := strconv.Atoi(s[:len(s)-1])
+	if err != nil || num <= 0 {
+		return 24 * time.Hour
+	}
 	switch unit {
 	case "h":
 		return time.Duration(num) * time.Hour

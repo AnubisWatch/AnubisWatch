@@ -46,11 +46,12 @@ type Batcher struct {
 	// back a monotonic counter metric; dropped above is reset by each log line.
 	droppedTotal atomic.Uint64
 
-	kick      chan struct{}
-	stopCh    chan struct{}
-	done      chan struct{}
-	startOnce sync.Once
-	stopOnce  sync.Once
+	kick       chan struct{}
+	stopCh     chan struct{}
+	done       chan struct{}
+	startOnce  sync.Once
+	stopOnce   sync.Once
+	finalFlush chan struct{}
 }
 
 // NewBatcher creates a batcher that submits batches through apply (normally
@@ -72,6 +73,7 @@ func NewBatcher(apply func(cmd core.FSMCommand, timeout time.Duration) (uint64, 
 		kick:        make(chan struct{}, 1),
 		stopCh:      make(chan struct{}),
 		done:        make(chan struct{}),
+		finalFlush:  make(chan struct{}, 1),
 	}
 }
 
@@ -124,8 +126,26 @@ func (b *Batcher) Stop(ctx context.Context) {
 	case <-ctx.Done():
 		return
 	}
+	// Only one caller can drain after shutdown. Other callers may time
+	// out while waiting or retry the remaining queue after a failed apply.
+	select {
+	case b.finalFlush <- struct{}{}:
+		defer func() { <-b.finalFlush }()
+	case <-ctx.Done():
+		return
+	}
 	for b.Pending() > 0 && ctx.Err() == nil {
-		if err := b.flushOnce(); err != nil {
+		timeout := batchApplyTimeout
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return
+			}
+			if remaining < timeout {
+				timeout = remaining
+			}
+		}
+		if err := b.flushOnceWithTimeout(timeout); err != nil {
 			b.logger.Warn("final replication flush failed", "pending", b.Pending(), "err", err)
 			return
 		}
@@ -158,13 +178,22 @@ func (b *Batcher) loop() {
 	}
 }
 
-// flushOnce submits the oldest commands as one batch entry. On failure they
-// are put back at the front of the queue.
+// flushOnce submits the oldest commands as one batch entry using the default
+// apply timeout. On failure they are put back at the front of the queue.
 func (b *Batcher) flushOnce() error {
+	return b.flushOnceWithTimeout(batchApplyTimeout)
+}
+
+func (b *Batcher) flushOnceWithTimeout(timeout time.Duration) error {
 	b.mu.Lock()
 	n, size := 0, 0
 	for n < len(b.pending) && n < b.maxCommands {
-		size += len(b.pending[n].Value) + len(b.pending[n].Key)
+		next := len(b.pending[n].Value) + len(b.pending[n].Key)
+		// An oversized command must still make progress on its own.
+		if n > 0 && next > b.maxBytes-size {
+			break
+		}
+		size += next
 		n++
 		if size >= b.maxBytes {
 			break
@@ -187,7 +216,7 @@ func (b *Batcher) flushOnce() error {
 		b.logger.Error("failed to encode replication batch; dropping it", "commands", len(batch), "err", err)
 		return nil
 	}
-	_, _, err = b.apply(core.FSMCommand{Op: core.FSMBatch, Value: data}, batchApplyTimeout)
+	_, _, err = b.apply(core.FSMCommand{Op: core.FSMBatch, Value: data}, timeout)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err != nil {

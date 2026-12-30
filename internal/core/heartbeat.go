@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"time"
+	"unicode/utf8"
 )
 
 // Heartbeat (push) monitor limits. A heartbeat soul inverts the usual probe:
@@ -87,7 +88,11 @@ func (s *HeartbeatState) Apply(event HeartbeatEvent, at time.Time, message, sour
 		s.Pings++
 		if event == HeartbeatFail {
 			if len(message) > MaxHeartbeatMessage {
-				message = message[:MaxHeartbeatMessage]
+				end := MaxHeartbeatMessage
+				for end > 0 && !utf8.RuneStart(message[end]) {
+					end--
+				}
+				message = message[:end]
 			}
 			s.LastMessage = message
 		} else {

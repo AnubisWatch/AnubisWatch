@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -324,6 +325,19 @@ func (s *cobaltDBSnapshotSink) Close() error {
 	s.closed = true
 	s.store.db.snapshotMu.Lock()
 	defer s.store.db.snapshotMu.Unlock()
+	// A later snapshot may have committed while this sink was being written.
+	current, err := s.store.List()
+	var missing *core.NotFoundError
+	if err != nil && !errors.As(err, &missing) {
+		s.closeErr = err
+		return err
+	}
+	for _, meta := range current {
+		if meta.Index > s.index {
+			s.closeErr = fmt.Errorf("snapshot index %d superseded by %d", s.index, meta.Index)
+			return s.closeErr
+		}
+	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		s.closeErr = err
