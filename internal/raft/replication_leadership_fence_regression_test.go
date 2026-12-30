@@ -72,9 +72,7 @@ func TestReplicationRequestCaptureFencedAfterStepdown(t *testing.T) {
 					}()
 					<-checked
 					if steppedDown {
-						if err := sender.becomeFollower(2); err != nil {
-							t.Fatal(err)
-						}
+						sender.becomeFollower(2)
 					}
 					sender.mu.Unlock()
 					<-returned

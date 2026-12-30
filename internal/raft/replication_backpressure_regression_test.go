@@ -113,13 +113,10 @@ func TestReplicationSlotReleasedAfterStepdown(t *testing.T) {
 		synctest.Wait()
 		<-tr.requests
 		n.mu.Lock()
-		err := n.becomeFollower(2)
+		n.becomeFollower(2)
 		n.mu.Unlock()
 		close(tr.gate)
 		synctest.Wait()
-		if err != nil {
-			t.Fatal(err)
-		}
 		n.state.Store(core.StateLeader)
 		n.replicateLog()
 		synctest.Wait()

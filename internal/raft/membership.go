@@ -513,6 +513,7 @@ func (n *Node) proposeMembershipChange(change core.MembershipChange) error {
 		return fmt.Errorf("encode membership change: %w", err)
 	}
 	if err := n.appendEntry(core.RaftLogEntry{Term: n.currentTerm, Type: core.LogMembershipChange, Data: data}); err != nil {
+		n.yieldOnStoreFailureLocked(err)
 		n.mu.Unlock()
 		return fmt.Errorf("persist membership change: %w", err)
 	}
