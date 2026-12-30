@@ -333,6 +333,7 @@ type outboxChannel struct{ workspace, channel string }
 // channel keeps the order for each soul and never sends a record twice at once.
 // Only one caller may run it at a time.
 func (m *Manager) startOutboxDeliveries() {
+	m.flushKept()
 	// Channels still sending are skipped. This is decided before the records
 	// are read: a list read while a channel is sending may hold records that
 	// it completes before the list is used.

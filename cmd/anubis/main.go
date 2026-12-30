@@ -422,6 +422,7 @@ func serve() {
 	}
 
 	go watchMemory(ctx, logger, deps, time.Minute, memory.Usage)
+	go watchDisk(ctx, logger, deps, 15*time.Second, func() { memory.ReadDisk(deps.Config.Storage.Path) }, memory.Usage)
 
 	// Wait for shutdown signal
 	server.WaitForShutdown()

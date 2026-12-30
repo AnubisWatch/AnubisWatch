@@ -1306,12 +1306,7 @@ func (db *CobaltDB) SelectRecords(want func(key string) bool) (map[string][]byte
 	}
 	var err error
 	if db.kv != nil {
-		var addErr error
-		err = db.kv.scan("", "", false, func(key string, value []byte) bool {
-			addErr = add(key, value)
-			return addErr == nil
-		})
-		err = errors.Join(err, addErr)
+		err = db.selectBackend(want, add)
 	} else {
 		db.data.mu.RLock()
 		err = db.eachStored(add)
@@ -1321,6 +1316,45 @@ func (db *CobaltDB) SelectRecords(want func(key string) bool) (map[string][]byte
 		return nil, err
 	}
 	return result, nil
+}
+
+// selectBackend passes the wanted records to add. It goes through the keys
+// first and then reads only the stretches that are wanted: the check history
+// between them can be a hundred times larger.
+func (db *CobaltDB) selectBackend(want func(key string) bool, add func(key string, value []byte) error) error {
+	capture, err := db.kv.capture() // both passes see the same moment
+	if err != nil {
+		return err
+	}
+	defer func() { _ = capture.close() }()
+	var stretches [][2]string // first and last key
+	inside := false
+	err = capture.scan("", "", true, func(key string, _ []byte) bool {
+		switch wanted := want(key); {
+		case wanted && inside:
+			stretches[len(stretches)-1][1] = key
+		case wanted:
+			stretches = append(stretches, [2]string{key, key})
+			inside = true
+		default:
+			inside = false
+		}
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	for _, s := range stretches {
+		var addErr error
+		err := capture.scan(s[0], s[1]+"\x00", false, func(key string, value []byte) bool {
+			addErr = add(key, value)
+			return addErr == nil
+		})
+		if err := errors.Join(err, addErr); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RangeScan returns all key-value pairs in the given range [start, end)

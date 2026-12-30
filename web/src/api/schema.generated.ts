@@ -6721,6 +6721,14 @@ export interface components {
             /** @description Version the server runs; absent when it did not report it (v0.5.21 and older, or unreachable) */
             version?: string;
             memory?: components["schemas"]["PeerMemory"];
+            disk?: components["schemas"]["PeerDisk"];
+        };
+        /** @description The disk that holds one server's data. Absent when the server did not report it: it runs v0.6.4 or older, or Windows, or cannot be reached. */
+        PeerDisk: {
+            free_bytes: number;
+            total_bytes: number;
+            /** @description Whether the disk is almost full. On a full one check results and changes are not saved */
+            low: boolean;
         };
         /** @description Memory of one server. Absent when the server did not report it: it runs an older version or cannot be reached. */
         PeerMemory: {

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A server whose disk is almost full says so on the Overview and Cluster pages, in
+  the log and to channels with "Also report server problems". A change refused for
+  lack of space says why instead of "internal server error".
+
+### Fixed
+
+- A server with a full disk sent no alerts at all, and repeated one every second if
+  the disk filled up while it was being sent. Alerts now go out from memory and are
+  stored once there is space.
+- `anubis souls` on a stopped server and backups without history read the complete
+  check history into memory on SQLite.
+
 ## [0.6.4] - 2026-12-30
 
 ### Fixed

@@ -20,7 +20,7 @@ import { getClusterStatusColor, getClusterStatusTextColor } from '../utils/statu
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { nobodyIsTold } from '../utils/serverAlerts'
 import { PageHeader } from '../components/PageHeader'
-import { MemoryUse, MemoryWarning } from '../components/ServerMemory'
+import { DiskFree, MemoryUse, ServerWarnings } from '../components/ServerMemory'
 import { formatBytes } from '../utils/bytes'
 import { pendingUpdate } from '../utils/versions'
 
@@ -145,7 +145,7 @@ export function Cluster() {
         </div>
       ) : (
         <>
-      <MemoryWarning peers={nodes} untold={nobodyIsTold(user, channels)} />
+      <ServerWarnings peers={nodes} untold={nobodyIsTold(user, channels)} />
 
       {update && (
         <section role="status" className="flex items-start gap-3 rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5">
@@ -192,6 +192,7 @@ export function Cluster() {
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Status</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Role</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Memory</th>
+              <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Disk</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Address</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Last Contact</th>
             </tr>
@@ -229,6 +230,9 @@ export function Cluster() {
                 </td>
                 <td className="px-6 py-4">
                   <MemoryUse memory={node.memory} />
+                </td>
+                <td className="px-6 py-4">
+                  <DiskFree disk={node.disk} />
                 </td>
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-2 text-gray-400">

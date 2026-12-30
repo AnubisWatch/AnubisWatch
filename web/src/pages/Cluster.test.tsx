@@ -71,14 +71,16 @@ describe("Cluster", () => {
     const memory = (used: number) => ({ used_bytes: used * 1024 ** 2, limit_bytes: 768 * 1024 ** 2, low: used > 537 });
     mockCluster({ data: { is_clustered: true, node_id: "a", state: "leader", term: 1, peer_count: 2 } });
     mockPeers({ data: [
-      { id: "a", name: "a", state: "leader", last_contact: "now", memory: memory(200) },
+      { id: "a", name: "a", state: "leader", last_contact: "now", memory: memory(200), disk: { free_bytes: 33 * 1024 ** 3, total_bytes: 40 * 1024 ** 3, low: false } },
       { id: "b", name: "b", state: "follower", last_contact: "now", memory: memory(600) },
       { id: "c", name: "c", state: "follower", last_contact: "now" },
     ] });
     mockStats();
     render(<MemoryRouter><Cluster /></MemoryRouter>);
     expect(screen.getByText("200 MB of 768 MB")).toBeInTheDocument();
-    expect(screen.getByText("Unknown")).toBeInTheDocument();
+    expect(screen.getByText("33 GB free")).toBeInTheDocument();
+    // c told nothing, b nothing about its disk.
+    expect(screen.getAllByText("Unknown")).toHaveLength(3);
     expect(screen.getByRole("alert")).toHaveTextContent("b: the data needs 600 MB of 768 MB");
     expect(screen.getByRole("alert")).toHaveTextContent("No channel is told about this");
   });

@@ -33,7 +33,7 @@ import { EventsFeed } from '../components/EventsFeed'
 import { GettingStarted } from '../components/GettingStarted'
 import { nobodyIsTold } from '../utils/serverAlerts'
 import { PageHeader } from '../components/PageHeader'
-import { MemoryWarning } from '../components/ServerMemory'
+import { ServerWarnings } from '../components/ServerMemory'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { useCan } from '../utils/permissions'
 import { getStatusColor, getStatusLabel, getStatusText } from '../utils/statusUtils'
@@ -220,7 +220,7 @@ export function Dashboard() {
           </Link>
       </PageHeader>
 
-      <MemoryWarning peers={peers} untold={nobodyIsTold(user, { channels, loading: channelsLoading, error: channelsError })} />
+      <ServerWarnings peers={peers} untold={nobodyIsTold(user, { channels, loading: channelsLoading, error: channelsError })} />
 
       {!setupLoading && !soulsError && (
         <GettingStarted

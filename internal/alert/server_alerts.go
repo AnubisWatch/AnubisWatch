@@ -25,13 +25,18 @@ const serverAlertTimeout = 30 * time.Second
 type ServerAlerts struct {
 	manager *Manager
 	server  string
+	kind    string
 	file    string
 	told    map[string]bool // channel ID -> knows of the problem
 }
 
 // NewServerAlerts reports about the named server and keeps its state in dir.
-func (m *Manager) NewServerAlerts(server, dir string) *ServerAlerts {
-	a := &ServerAlerts{manager: m, server: server, file: filepath.Join(dir, "server-alerts.json"), told: map[string]bool{}}
+// Problems of different kinds come and go on their own; kind is "" for memory.
+func (m *Manager) NewServerAlerts(server, dir, kind string) *ServerAlerts {
+	if kind != "" {
+		kind = "-" + kind
+	}
+	a := &ServerAlerts{manager: m, server: server, kind: kind, file: filepath.Join(dir, "server-alerts"+kind+".json"), told: map[string]bool{}}
 	data, err := os.ReadFile(a.file)
 	if err == nil {
 		err = json.Unmarshal(data, &a.told)
@@ -95,7 +100,7 @@ func (a *ServerAlerts) send(ctx context.Context, channel *core.AlertChannel, pro
 	event := &core.AlertEvent{
 		ID:          core.GenerateID(),
 		Kind:        core.AlertKindServer,
-		SoulID:      "server-" + a.server, // PagerDuty and Opsgenie close by it
+		SoulID:      "server-" + a.server + a.kind, // PagerDuty and Opsgenie close by it
 		SoulName:    "AnubisWatch server " + a.server,
 		WorkspaceID: "default",
 		Status:      core.SoulDegraded,

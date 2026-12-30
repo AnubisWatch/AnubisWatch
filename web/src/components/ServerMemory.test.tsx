@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import type { ClusterPeer } from '../api/hooks'
-import { MemoryUse, MemoryWarning } from './ServerMemory'
+import { DiskFree, MemoryUse, ServerWarnings } from './ServerMemory'
 
 const MB = 1024 ** 2
 const server = (id: string, used?: number, limit = 768): ClusterPeer => ({
@@ -28,25 +28,45 @@ describe('MemoryUse', () => {
   })
 })
 
-describe('MemoryWarning', () => {
+describe('ServerWarnings', () => {
   it('stays away while there is enough', () => {
-    const { container, rerender } = render(<MemoryWarning peers={[server('a', 200), server('old')]} />)
+    const { container, rerender } = render(<ServerWarnings peers={[server('a', 200), server('old')]} />)
     expect(container).toBeEmptyDOMElement()
-    rerender(<MemoryWarning peers={null} />)
+    rerender(<ServerWarnings peers={null} />)
     expect(container).toBeEmptyDOMElement()
   })
 
   it('names the servers that run low', () => {
-    const { rerender } = render(<MemoryWarning peers={[server('a', 600), server('b', 100)]} />)
+    const { rerender } = render(<ServerWarnings peers={[server('a', 600), server('b', 100)]} />)
     expect(screen.getByRole('alert')).toHaveTextContent('A server is running low on memory')
     expect(screen.getByRole('listitem')).toHaveTextContent('a: the data needs 600 MB of 768 MB.')
-    rerender(<MemoryWarning peers={[server('a', 600), server('b', 700)]} />)
+    rerender(<ServerWarnings peers={[server('a', 600), server('b', 700)]} />)
     expect(screen.getByRole('alert')).toHaveTextContent('2 servers are running low')
   })
 
   it('does not name a server that is alone', () => {
-    render(<MemoryWarning peers={[server('standalone', 600)]} />)
+    render(<ServerWarnings peers={[server('standalone', 600)]} />)
     expect(screen.getByRole('alert')).toHaveTextContent('This server is running low on memory')
     expect(screen.getByRole('listitem')).toHaveTextContent(/^the data needs/)
+  })
+})
+
+describe('disk space', () => {
+  const GB = 1024 ** 3
+  const disk = (id: string, free: number, low: boolean): ClusterPeer => ({ ...server(id), disk: { free_bytes: free * GB, total_bytes: 40 * GB, low } })
+
+  it('shows what is free, or that the server did not say', () => {
+    const { rerender } = render(<DiskFree disk={disk('a', 33, false).disk} />)
+    expect(screen.getByText('33 GB free')).toBeInTheDocument()
+    rerender(<DiskFree disk={undefined} />)
+    expect(screen.getByText('Unknown')).toBeInTheDocument()
+  })
+
+  it('warns about the servers whose disk is almost full', () => {
+    const { container, rerender } = render(<ServerWarnings peers={[disk('a', 33, false)]} />)
+    expect(container).toBeEmptyDOMElement()
+    rerender(<ServerWarnings peers={[disk('a', 0.5, true), disk('b', 33, false)]} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('A server is running low on disk space')
+    expect(screen.getByRole('listitem')).toHaveTextContent('a: 512 MB of 40 GB are free where it keeps its data.')
   })
 })

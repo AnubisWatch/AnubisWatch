@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/diskspace"
 )
 
 const (
@@ -729,7 +730,7 @@ func restoreTree(copyDir, dataDir string) error {
 
 func checkFreeSpace(dataDir, dest string) error {
 	need := dirSize(dataDir)
-	free, ok := freeBytes(dest)
+	free, _, ok := diskspace.Of(dest)
 	if ok && need+need/10 > free {
 		return fmt.Errorf("not enough free space in %s to copy the data: need %s, have %s; free some space or pass --no-backup", dest, formatBytes(need), formatBytes(free))
 	}

@@ -262,11 +262,12 @@ nanoseconds and are rejected below 1s / 1ms.
 
 ## CI Pipeline
 
-13 jobs in `.github/workflows/ci.yml` (all actions pinned by commit SHA):
+14 jobs in `.github/workflows/ci.yml` (all actions pinned by commit SHA):
 
 | Job | What it gates |
 |---|---|
 | `test-backend` | `scripts/check-go-coverage.sh` — 80% statement minimum (measured ~86%) |
+| `test-sqlite` | the application tests with `ANUBIS_STORAGE_ENGINE=sqlite` |
 | `test-frontend` | eslint + Vitest; `web/vitest.config.ts` enforces 80% (measured ~98%) |
 | `e2e-dashboard` | Playwright against a real `anubis` binary |
 | `static-analysis` | golangci-lint, gosec, CodeQL SARIF upload |
