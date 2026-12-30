@@ -105,6 +105,15 @@ func (b *Batcher) Enqueue(cmd core.FSMCommand) {
 	}
 }
 
+// Flush submits what is queued without waiting for the next tick. It does not
+// block.
+func (b *Batcher) Flush() {
+	select {
+	case b.kick <- struct{}{}:
+	default:
+	}
+}
+
 // Pending returns the number of queued commands.
 func (b *Batcher) Pending() int {
 	b.mu.Lock()

@@ -537,18 +537,19 @@ func (t *TCPTransport) sendRPCOn(ctx context.Context, peerID, poolKey string, me
 		authLine, frame = auth.sign(method, reqData)
 	}
 
+	// Whatever fails from here on, the request must not arrive after this node
+	// gave up on it: abortConnection discards what is still under way.
 	writer := bufio.NewWriter(conn)
 	if _, err := fmt.Fprintf(writer, "%s\n%s%d\n", method, authLine, len(reqData)); err != nil {
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("write header error: %w", err)
 	}
 	if _, err := writer.Write(reqData); err != nil {
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("write payload error: %w", err)
 	}
 	if err := writer.Flush(); err != nil {
-		// Write failed - remove from pool (which also closes the connection).
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("write error: %w", err)
 	}
 
@@ -556,18 +557,18 @@ func (t *TCPTransport) sendRPCOn(ctx context.Context, peerID, poolKey string, me
 	reader := bufio.NewReader(conn)
 	line, err := reader.ReadString('\n')
 	if err != nil {
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("read error: %w", err)
 	}
 
 	lengthStr := strings.TrimSpace(line)
 	var length int
 	if _, err := fmt.Sscanf(lengthStr, "%d", &length); err != nil {
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("invalid response length: %w", err)
 	}
 	if length <= 0 || length > maxTransportPayload {
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("invalid response length: %d", length)
 	}
 
@@ -575,7 +576,7 @@ func (t *TCPTransport) sendRPCOn(ctx context.Context, peerID, poolKey string, me
 	if auth != nil {
 		line, err := reader.ReadString('\n')
 		if err != nil {
-			t.removeConnectionIfMatch(peerID, conn)
+			t.abortConnection(peerID, conn)
 			return nil, fmt.Errorf("read response signature: %w", err)
 		}
 		respMAC = strings.TrimSpace(line)
@@ -584,11 +585,11 @@ func (t *TCPTransport) sendRPCOn(ctx context.Context, peerID, poolKey string, me
 	respData := make([]byte, length)
 	_, err = io.ReadFull(reader, respData)
 	if err != nil {
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("read payload error: %w", err)
 	}
 	if auth != nil && !hmac.Equal([]byte(auth.responseMAC(frame, respData)), []byte(respMAC)) {
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("%w: response signature mismatch", errTransportAuth)
 	}
 
@@ -612,11 +613,11 @@ func (t *TCPTransport) sendRPCOn(ctx context.Context, peerID, poolKey string, me
 	case methodIdentify:
 		resp = &core.IdentifyResponse{}
 	default:
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("unknown method: %s", method)
 	}
 	if err := json.Unmarshal(respData, resp); err != nil {
-		t.removeConnectionIfMatch(peerID, conn)
+		t.abortConnection(peerID, conn)
 		return nil, fmt.Errorf("unmarshal response: %w", err)
 	}
 

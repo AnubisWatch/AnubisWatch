@@ -38,6 +38,15 @@ func (s *sharedDeliveries) SavePendingDelivery(item *core.PendingAlertDelivery) 
 	return err
 }
 
+func (s *sharedDeliveries) CommitPendingDeliveries(_ string, _ *core.AlertHistoryEntry, items []*core.PendingAlertDelivery) error {
+	for _, item := range items {
+		if err := s.SavePendingDelivery(item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *sharedDeliveries) DeletePendingDelivery(_, eventID, channelID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

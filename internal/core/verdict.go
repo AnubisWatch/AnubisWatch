@@ -307,7 +307,9 @@ type AlertEvent struct {
 	Breach bool `json:"breach,omitempty"`
 	// AlsoNotify names channels besides the rule's own: a recovery also goes
 	// to those the outage was escalated to.
-	AlsoNotify []string   `json:"-"`
+	AlsoNotify []string `json:"-"`
+	// Claimed marks an event that holds its rule's cooldown entry.
+	Claimed    bool       `json:"-"`
 	AckedAt    *time.Time `json:"acked_at,omitempty"`
 	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
 }

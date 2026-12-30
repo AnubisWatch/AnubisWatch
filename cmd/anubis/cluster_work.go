@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -385,12 +386,55 @@ func pendingDeliveryKey(workspace, eventID, channelID string) string {
 	return fmt.Sprintf("%s/alerts/outbox/%s/%s", workspaceOrDefault(workspace), eventID, channelID)
 }
 
+// deliveryCommitTimeout covers the election after a lost leader and is shorter
+// than another node needs to take the monitor over and announce its outage.
+const deliveryCommitTimeout = 5 * time.Second
+
+func (d *clusterDeliveries) CommitPendingDeliveries(workspace string, cooldown *core.AlertHistoryEntry, items []*core.PendingAlertDelivery) error {
+	origin := d.work.mgr.NodeID()
+	cmds := make([]core.FSMCommand, 0, len(items)+1)
+	add := func(key string, value any) error {
+		data, err := json.Marshal(value)
+		cmds = append(cmds, core.FSMCommand{Op: core.FSMSet, Key: key, Value: data, Origin: origin})
+		return err
+	}
+	if cooldown != nil {
+		if err := add(dedupStateKey(workspace, cooldown.Key), cooldown); err != nil {
+			return err
+		}
+	}
+	for _, item := range items {
+		if err := add(pendingDeliveryKey(item.Event.WorkspaceID, item.Event.ID, item.ChannelID), item); err != nil {
+			return err
+		}
+	}
+	data, err := json.Marshal(cmds)
+	if err != nil {
+		return err
+	}
+	index, _, err := d.work.mgr.ApplyMutation(core.FSMCommand{Op: core.FSMBatch, Value: data, Origin: origin}, deliveryCommitTimeout)
+	return commitOutcome(index, err)
+}
+
+// commitOutcome drops the error of a write the leader committed (it has an
+// index) that this node was only too slow to apply to its own copy. Taken for a
+// failure, the notification was kept a second time and sent twice.
+func commitOutcome(index uint64, err error) error {
+	var raftErr *core.RaftError
+	if index > 0 && errors.As(err, &raftErr) && raftErr.Code == core.ErrTimeout {
+		return nil
+	}
+	return err
+}
+
 func (d *clusterDeliveries) SavePendingDelivery(item *core.PendingAlertDelivery) error {
 	return d.work.replicateAsync(pendingDeliveryKey(item.Event.WorkspaceID, item.Event.ID, item.ChannelID), item)
 }
 
 func (d *clusterDeliveries) DeletePendingDelivery(workspace, eventID, channelID string) error {
 	d.work.batcher.Enqueue(core.FSMCommand{Op: core.FSMDelete, Key: pendingDeliveryKey(workspace, eventID, channelID), Origin: d.work.mgr.NodeID()})
+	// Until the others know it is done, a node taking over would send it again.
+	d.work.batcher.Flush()
 	return nil
 }
 

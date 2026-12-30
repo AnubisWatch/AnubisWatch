@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
@@ -60,6 +61,8 @@ func (m *Manager) LoadIncident(incident *core.Incident) {
 		keepEscalation(incident, current)
 	}
 	m.incidents[incident.ID] = incident
+	delete(m.unsavedIncidents, incident.ID)
+	m.dropUnsavedTwinsLocked()
 	notify := m.incidentNotifier(incident)
 	m.mu.Unlock()
 	notify()
@@ -268,6 +271,10 @@ func (m *Manager) seedFromJudgments(soulID string, judgments []*core.Judgment, r
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if replace {
+		if m.watchedSince == nil {
+			m.watchedSince = make(map[string]time.Time)
+		}
+		m.watchedSince[soulID] = time.Now()
 		delete(m.statusSince, soulID)
 		delete(m.maintenanceBaselines, soulID)
 		for ruleID := range m.rules {

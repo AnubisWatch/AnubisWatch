@@ -208,13 +208,13 @@ var errLeaderReplaced = errors.New("the leader was replaced before it answered")
 // follows somebody else. A leader that vanished without closing its
 // connections would otherwise hold the request, and every request queued on
 // the same connection, until their timeouts, long after a new leader was
-// elected.
+// elected. deadline includes the wait for those requests.
 func (n *Node) forwardWhileLeader(ft forwardTransport, leader string, req core.ForwardRequest, deadline time.Duration) (*core.ForwardResponse, error) {
 	type answer struct {
 		resp *core.ForwardResponse
 		err  error
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
 	done := make(chan answer, 1)
 	go func() {
@@ -227,6 +227,8 @@ func (n *Node) forwardWhileLeader(ft forwardTransport, leader string, req core.F
 		select {
 		case a := <-done:
 			return a.resp, a.err
+		case <-ctx.Done():
+			return nil, fmt.Errorf("no answer in time: %w", ctx.Err())
 		case <-n.shutdownCh:
 			return nil, &core.RaftError{Code: core.ErrShutdown, Message: "node is shutting down"}
 		case <-ticker.C:
