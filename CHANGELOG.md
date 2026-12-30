@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `anubis souls export` on a stopped server read every check result to find the
+  monitors, and a cluster node read its whole log twice at each start to find the
+  first and last entry.
+- `anubis souls` ignored options it does not know: with `--replace` misspelled,
+  `import` merged instead. `anubis banish` took an option for a node's name, and
+  `--help` was an error after `anubis cluster token` and `admin reset-password`.
+
 ## [0.6.1] - 2026-12-29
 
 ### Fixed

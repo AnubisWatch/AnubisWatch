@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/AnubisWatch/anubiswatch/internal/api"
@@ -120,7 +121,7 @@ func summon() error {
 }
 
 func banish() error {
-	if len(os.Args) < 3 {
+	if len(os.Args) < 3 || strings.HasPrefix(os.Args[2], "-") {
 		fmt.Fprintf(os.Stderr, "Usage: anubis banish <node-id>\n")
 		os.Exit(1)
 	}

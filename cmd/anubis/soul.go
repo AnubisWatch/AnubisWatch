@@ -254,6 +254,9 @@ func soulsCommand() {
 		fmt.Println("Run 'anubis souls' for usage information")
 		os.Exit(1)
 	}
+	if err := checkSoulsOptions(subcmd, os.Args[3:]); err != nil {
+		exitError(err)
+	}
 
 	store, err := openLocalStorage()
 	if errors.Is(err, storage.ErrDataDirLocked) {
@@ -281,6 +284,35 @@ func soulsCommand() {
 	case "remove":
 		soulsRemove(store, ctx)
 	}
+}
+
+// checkSoulsOptions refuses options the subcommand does not know. A misspelled
+// --replace merged instead, and a misspelled --output wrote no file.
+func checkSoulsOptions(subcmd string, args []string) error {
+	takesValue := map[string]bool{"--config": true, "-c": true} // read by loadLocalCLIConfig
+	switch subcmd {
+	case "export":
+		for _, name := range []string{"--format", "-f", "--output", "-o"} {
+			takesValue[name] = true
+		}
+	case "import":
+		takesValue["--replace"] = false
+	}
+	for i := 0; i < len(args); i++ {
+		if !strings.HasPrefix(args[i], "-") || strings.HasPrefix(args[i], "--config=") {
+			continue
+		}
+		value, known := takesValue[args[i]]
+		if !known {
+			return fmt.Errorf("unknown option %q; run 'anubis souls' for the options", args[i])
+		}
+		if value {
+			if i++; i == len(args) {
+				return fmt.Errorf("%s needs a value", args[i-1])
+			}
+		}
+	}
+	return nil
 }
 
 // exportSouls exports the stored souls to JSON or YAML
