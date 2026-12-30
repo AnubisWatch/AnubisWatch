@@ -1,2 +1,6 @@
 allowBuilds:
   esbuild: true
+# openapi-core pins 4.3.2 exactly, which has GHSA-2xrw-5p2q-h55j. Drop this once
+# it takes a newer one.
+overrides:
+  js-yaml@4.3.2: 4.3.3
