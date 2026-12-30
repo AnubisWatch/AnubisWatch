@@ -120,6 +120,32 @@ func testBackend(t *testing.T, engine, key string) {
 		t.Errorf("the stored value changed with the caller's: %q", again)
 	}
 
+	// A capture keeps the state it was taken of, without Raft's own records.
+	must(db.Delete("own"))
+	must(db.PutAll(map[string][]byte{"raft/log/1": []byte("entry"), "raft0": []byte("not raft's")}))
+	capture, err := db.CaptureApplicationState()
+	must(err)
+	captured := map[string][]byte{"raft0": []byte("not raft's")}
+	maps.Copy(captured, want)
+	must(db.PutAll(map[string][]byte{"a": []byte("changed"), "new": []byte("later")}))
+	must(db.Delete("ws/x/1"))
+	var order []string
+	seen := make(map[string][]byte)
+	must(capture.Each(func(key string, value []byte) error {
+		order, seen[key] = append(order, key), value
+		return nil
+	}))
+	if !sameRecords(seen, captured) || !slices.IsSorted(order) {
+		t.Errorf("captured %q in order %q, want %q", seen, order, captured)
+	}
+	stop := errors.New("stop")
+	if err := capture.Each(func(string, []byte) error { return stop }); !errors.Is(err, stop) {
+		t.Errorf("the reader's error is lost: %v", err)
+	}
+	must(capture.Close())
+	must(db.deleteMany([]string{"raft/log/1", "raft0", "new"}))
+	must(db.Put("ws/x/1", want["ws/x/1"]))
+
 	must(db.Put("a", []byte("2")))
 	must(db.Delete("own"))
 	must(db.Delete("never there"))

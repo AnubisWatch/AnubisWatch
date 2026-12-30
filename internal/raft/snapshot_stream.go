@@ -36,34 +36,82 @@ type streamingStateReplacer interface {
 	ReplaceApplicationStateFrom(each func(fn func(key string, value []byte) error) error) error
 }
 
+// StateCapture reads a store's application state as it was at one moment,
+// while the store goes on changing.
+type StateCapture interface {
+	// Each calls fn for every key outside "raft/", in key order.
+	Each(fn func(key string, value []byte) error) error
+	// Close gives up what keeps the old state readable.
+	Close() error
+}
+
+// stateCapturer is implemented by stores that can capture their state. It must
+// be quick: nothing is applied meanwhile.
+type stateCapturer interface {
+	CaptureApplicationState() (StateCapture, error)
+}
+
+// captureState captures the state between two applied entries. It returns nil
+// for a store that cannot do that.
+func (f *StorageFSM) captureState() (StateCapture, error) {
+	s, ok := f.store.(stateCapturer)
+	if !ok {
+		return nil, nil
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return s.CaptureApplicationState()
+}
+
 // WriteSnapshot writes the application state to w. Raft's own log, hard state
 // and snapshot metadata live in the same embedded database but are not FSM
 // state; including them would make restore overwrite the consensus records
 // that authorize the restore itself.
 func (f *StorageFSM) WriteSnapshot(w io.Writer) error {
+	capture, err := f.captureState()
+	if err != nil {
+		return err
+	}
+	if capture != nil {
+		defer capture.Close()
+		return writeImage(w, capture.Each)
+	}
+
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-
 	keys, err := f.store.List("")
 	if err != nil {
 		return err
 	}
 	sort.Strings(keys)
+	return writeImage(w, func(fn func(key string, value []byte) error) error {
+		for _, key := range keys {
+			if strings.HasPrefix(key, "raft/") {
+				continue
+			}
+			value, err := f.store.Get(key)
+			if err != nil {
+				return fmt.Errorf("snapshot read key %q: %w", key, err)
+			}
+			if err := fn(key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// writeImage writes the snapshot image of the keys that each passes on.
+func writeImage(w io.Writer, each func(fn func(key string, value []byte) error) error) error {
 	bw := bufio.NewWriterSize(w, 64<<10)
 	separator := "{"
-	for _, key := range keys {
-		if strings.HasPrefix(key, "raft/") {
-			continue
-		}
-		value, err := f.store.Get(key)
-		if err != nil {
-			return fmt.Errorf("snapshot read key %q: %w", key, err)
-		}
+	err := each(func(key string, value []byte) error {
 		name, err := json.Marshal(key)
 		if err != nil {
 			return err
 		}
-		// bufio keeps the first write error and Flush reports it.
+		// bufio keeps the first write error and returns it from every later
+		// write.
 		_, _ = bw.WriteString(separator)
 		_, _ = bw.Write(name)
 		_, _ = bw.WriteString(`:"`)
@@ -74,8 +122,11 @@ func (f *StorageFSM) WriteSnapshot(w io.Writer) error {
 		if err := enc.Close(); err != nil {
 			return err
 		}
-		_ = bw.WriteByte('"')
 		separator = ","
+		return bw.WriteByte('"')
+	})
+	if err != nil {
+		return err
 	}
 	if separator == "{" {
 		_ = bw.WriteByte('{')
@@ -214,6 +265,71 @@ func (n *Node) saveSnapshot(index, term uint64) (int, error) {
 		return 0, fmt.Errorf("publish snapshot: %w", err)
 	}
 	return size.n, nil
+}
+
+// writeCaptured writes a captured state to the snapshot store and publishes it.
+// It runs beside the apply loop.
+func (n *Node) writeCaptured(capture StateCapture, index, term uint64) {
+	defer n.snapshotInProgress.Store(false)
+	defer capture.Close()
+	err := n.publishCaptured(capture, index, term)
+	switch {
+	case err == nil:
+		n.compactLog(index)
+	case errors.Is(err, errSnapshotSuperseded), n.shutdown.Load():
+		n.logger.Debug("Snapshot abandoned", "index", index, "reason", err)
+	default:
+		n.logger.Error("Failed to take a snapshot", "error", err)
+	}
+}
+
+var errSnapshotSuperseded = errors.New("a newer snapshot arrived from the leader")
+
+func (n *Node) publishCaptured(capture StateCapture, index, term uint64) error {
+	sink, err := n.snapshot.Create(1, index, term, nil)
+	if err != nil {
+		return fmt.Errorf("create snapshot: %w", err)
+	}
+	size := &countingWriter{w: sink}
+	err = writeImage(size, func(fn func(key string, value []byte) error) error {
+		return capture.Each(func(key string, value []byte) error {
+			if n.shutdown.Load() {
+				return errors.New("the node is stopping")
+			}
+			return fn(key, value)
+		})
+	})
+	if p, ok := sink.(PendingSnapshotSink); ok && err == nil {
+		// Bring the file to the disk now: Close below runs under applyMu.
+		var written SnapshotSource
+		if written, err = p.Pending(); err == nil {
+			_ = written.Close()
+		}
+	}
+	if err != nil {
+		_ = sink.Cancel()
+		return fmt.Errorf("write snapshot: %w", err)
+	}
+
+	// The leader may have replaced this node's state in the meantime. Its
+	// snapshot is newer and the log now starts there: it must stay.
+	n.applyMu.Lock()
+	defer n.applyMu.Unlock()
+	n.mu.RLock()
+	superseded := index <= max(n.logBase, n.lastSnapshotIndex)
+	n.mu.RUnlock()
+	if superseded {
+		_ = sink.Cancel()
+		return errSnapshotSuperseded
+	}
+	if err := sink.Close(); err != nil {
+		return fmt.Errorf("publish snapshot: %w", err)
+	}
+	n.mu.Lock()
+	n.lastSnapshotIndex = index
+	n.mu.Unlock()
+	n.snapshotBytes = size.n
+	return nil
 }
 
 type countingWriter struct {

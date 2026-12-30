@@ -27,9 +27,19 @@ type backend interface {
 	// moment; an empty end means no upper bound. Values are nil when keysOnly
 	// is set. It stops when fn returns false. fn must not use the backend.
 	scan(start, end string, keysOnly bool, fn func(key string, value []byte) bool) error
+	// capture fixes the present state for reading while writes go on. It is
+	// quick, whatever the size of the store.
+	capture() (backendCapture, error)
 	// maintain gives unused disk space back; it is called now and then.
 	maintain() error
 	health() error
+	close() error
+}
+
+// backendCapture is a store's content as of one moment. scan works like the
+// backend's own.
+type backendCapture interface {
+	scan(start, end string, keysOnly bool, fn func(key string, value []byte) bool) error
 	close() error
 }
 

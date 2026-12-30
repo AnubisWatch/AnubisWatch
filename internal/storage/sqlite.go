@@ -120,6 +120,35 @@ func (b *sqliteBackend) write(values map[string][]byte) error {
 }
 
 func (b *sqliteBackend) scan(start, end string, keysOnly bool, fn func(key string, value []byte) bool) error {
+	return sqliteScan(b.reader, start, end, keysOnly, fn)
+}
+
+type sqliteCapture struct{ tx *sql.Tx }
+
+func (b *sqliteBackend) capture() (backendCapture, error) {
+	// ReadOnly begins without the write lock that _txlock asks for.
+	tx, err := b.reader.BeginTx(background, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	// The transaction sees the state of its first read, not of its beginning.
+	var one int
+	if err := tx.QueryRowContext(background, "SELECT count(*) FROM (SELECT 1 FROM kv LIMIT 1)").Scan(&one); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return sqliteCapture{tx}, nil
+}
+
+func (c sqliteCapture) scan(start, end string, keysOnly bool, fn func(key string, value []byte) bool) error {
+	return sqliteScan(c.tx, start, end, keysOnly, fn)
+}
+
+func (c sqliteCapture) close() error { return c.tx.Rollback() }
+
+func sqliteScan(from interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, start, end string, keysOnly bool, fn func(key string, value []byte) bool) error {
 	columns := "k, v"
 	if keysOnly {
 		columns = "k, NULL"
@@ -128,7 +157,7 @@ func (b *sqliteBackend) scan(start, end string, keysOnly bool, fn func(key strin
 	if end != "" {
 		query, args = query+" AND k < ?", append(args, end)
 	}
-	rows, err := b.reader.QueryContext(background, query+" ORDER BY k", args...)
+	rows, err := from.QueryContext(background, query+" ORDER BY k", args...)
 	if err != nil {
 		return err
 	}
