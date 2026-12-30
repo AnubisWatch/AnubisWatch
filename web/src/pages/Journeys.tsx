@@ -43,9 +43,28 @@ interface JourneyStepForm {
   target: string
   timeout: number
   assertions: AssertionForm[]
-  // The stored step, so fields the form does not edit (extract, http body and
-  // method, headers, …) survive a save.
+  // HTTP steps only.
+  method: string
+  headers: HeaderForm[]
+  body: string
+  followRedirects: boolean
+  extract: ExtractForm[]
+  // The stored step, so fields the form does not edit (valid_status, other
+  // protocols' settings, …) survive a save.
   original?: Record<string, unknown>
+}
+
+interface HeaderForm {
+  name: string
+  value: string
+}
+
+// A value read from the step's response, used by later steps as ${name}.
+interface ExtractForm {
+  name: string
+  from: string
+  path: string
+  regex: string
 }
 
 interface AssertionForm {
@@ -66,6 +85,62 @@ function stepBase(step: JourneyStepForm): Record<string, unknown> {
   }
   delete base.original
   return base
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// httpFields reads the form's HTTP fields from a stored step.
+function httpFields(step: Record<string, unknown>): Pick<JourneyStepForm, 'method' | 'headers' | 'body' | 'followRedirects' | 'extract'> {
+  const http = isRecord(step.http) ? step.http : {}
+  const text = (value: unknown) => (typeof value === 'string' ? value : '')
+  return {
+    method: text(http.method) || 'GET',
+    headers: Object.entries(isRecord(http.headers) ? http.headers : {}).map(([name, value]) => ({ name, value: text(value) })),
+    body: text(http.body),
+    followRedirects: http.follow_redirects === true,
+    extract: Object.entries(isRecord(step.extract) ? step.extract : {}).map(([name, rule]) => {
+      const r = isRecord(rule) ? rule : {}
+      return { name, from: text(r.from) || 'body', path: text(r.path), regex: text(r.regex) }
+    }),
+  }
+}
+
+// httpPayload is what an HTTP step sends besides its common fields.
+function httpPayload(step: JourneyStepForm, base: Record<string, unknown>): Record<string, unknown> {
+  if (step.type !== 'http') return {}
+  const stored = isRecord(base.http) ? base.http : {}
+  const extract = Object.fromEntries(step.extract.filter(e => e.name.trim()).map(e => [
+    e.name.trim(),
+    { from: e.from, path: e.path.trim(), ...(e.regex ? { regex: e.regex } : {}) },
+  ]))
+  return {
+    http: {
+      ...stored,
+      method: step.method,
+      headers: Object.fromEntries(step.headers.filter(h => h.name.trim()).map(h => [h.name.trim(), h.value])),
+      body: step.body,
+      follow_redirects: step.followRedirects,
+    },
+    ...(base.extract || Object.keys(extract).length > 0 ? { extract } : {}),
+  }
+}
+
+// formProblem says what keeps the journey from being saved, or ''.
+function formProblem(steps: JourneyStepForm[]): string {
+  for (const [i, step] of steps.entries()) {
+    if (!step.target.trim()) return `Step ${i + 1} needs a target.`
+    for (const a of step.assertions) {
+      if (a.type === 'json_path' && !a.target.trim()) return `Step ${i + 1}: enter which JSON value to check, such as data.status.`
+      if (a.type === 'header' && !a.target.trim()) return `Step ${i + 1}: enter which response header to check, such as content-type.`
+    }
+    if (step.type !== 'http') continue
+    for (const e of step.extract) {
+      if (!/^\w+$/.test(e.name.trim())) return `Step ${i + 1}: name the saved value with letters, digits and _, such as token.`
+      if (!e.path.trim() && !e.regex) return `Step ${i + 1}: enter where ${e.name} is found in the response.`
+    }
+  }
+  return ''
 }
 
 interface JourneyRunModalProps {
@@ -136,7 +211,7 @@ function JourneyRunModal({ journeyId, journeyName, onClose }: JourneyRunModalPro
             <h2 className="text-xl font-semibold text-white">Run History: {journeyName}</h2>
             <p className="text-sm text-gray-400 mt-1">Recent runs of this journey</p>
           </div>
-          <button onClick={onClose} className="p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg">
+          <button onClick={onClose} aria-label="Close run history" className="p-2 text-gray-400 hover:text-white hover:bg-gray-800 rounded-lg">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -178,10 +253,15 @@ function JourneyRunModal({ journeyId, journeyName, onClose }: JourneyRunModalPro
                   {run.steps && run.steps.length > 0 && (
                     <div className="pl-6 border-l-2 border-gray-700 space-y-2">
                       {run.steps.map((step, idx) => (
-                        <div key={idx} className="flex items-center gap-3 text-sm">
-                          <div className={`w-2 h-2 rounded-full ${getStatusColor(step.status)}`} />
-                          <span className="text-gray-300">{step.name || `Step ${step.step_index + 1}`}</span>
-                          <span className="text-gray-500 ml-auto">{formatDuration(step.duration)}</span>
+                        <div key={idx} className="text-sm">
+                          <div className="flex items-center gap-3">
+                            <div className={`w-2 h-2 shrink-0 rounded-full ${getStatusColor(step.status)}`} />
+                            <span className="text-gray-300">{step.name || `Step ${step.step_index + 1}`}</span>
+                            <span className="text-gray-500 ml-auto">{formatDuration(step.duration)}</span>
+                          </div>
+                          {step.status !== 'alive' && step.message && (
+                            <p className={`ml-5 mt-1 break-words ${getStatusTextColor(step.status)}`}>{step.message}</p>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -197,8 +277,32 @@ function JourneyRunModal({ journeyId, journeyName, onClose }: JourneyRunModalPro
 }
 
 const CHECK_TYPES = ['http', 'tcp', 'dns', 'tls', 'grpc', 'websocket', 'smtp', 'icmp']
-const ASSERTION_TYPES = ['status_code', 'body_contains', 'json_path', 'header', 'response_time']
-const ASSERTION_OPERATORS = ['equals', 'not_equals', 'contains', 'greater_than', 'less_than']
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+const ASSERTION_TYPES: Record<string, string> = {
+  status_code: 'Status code',
+  body_contains: 'Body',
+  json_path: 'JSON value',
+  header: 'Header',
+  response_time: 'Response time (ms)',
+}
+const COMPARISONS = { equals: 'is', not_equals: 'is not', contains: 'contains', not_contains: 'does not contain', greater_than: 'is above', less_than: 'is below' }
+
+// The operators that make sense for an assertion, plus the stored one.
+function assertionOperators(type: string, current: string): string[] {
+  const all = Object.keys(COMPARISONS)
+  const fitting = type === 'body_contains' ? ['contains', 'not_contains']
+    : type === 'status_code' || type === 'response_time' ? ['equals', 'not_equals', 'greater_than', 'less_than'] : all
+  return fitting.includes(current) ? fitting : [...fitting, current]
+}
+
+// What an assertion of a newly chosen type starts with.
+const ASSERTION_STARTS: Record<string, Pick<AssertionForm, 'operator' | 'expected'>> = {
+  status_code: { operator: 'equals', expected: '200' },
+  response_time: { operator: 'less_than', expected: '2000' },
+  body_contains: { operator: 'contains', expected: '' },
+}
+
+const smallField = 'bg-gray-900 border border-gray-700/50 rounded px-2 py-1.5 text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50'
 
 // Custom hook for journeys since it's not in the main hooks file yet
 function useJourneys() {
@@ -283,6 +387,7 @@ export function Journeys() {
   const [formTimeout, setFormTimeout] = useState(30)
   const [formContinueOnFailure, setFormContinueOnFailure] = useState(false)
   const [formSteps, setFormSteps] = useState<JourneyStepForm[]>([])
+  const [formError, setFormError] = useState('')
 
   const {
     journeys,
@@ -303,6 +408,7 @@ export function Journeys() {
     setFormTimeout(30)
     setFormContinueOnFailure(false)
     setFormSteps([])
+    setFormError('')
     setEditingJourney(null)
     setSaving(false)
   }
@@ -314,6 +420,7 @@ export function Journeys() {
 
   const handleOpenEditModal = (journey: Journey) => {
     saveGeneration.current += 1
+    setFormError('')
     setEditingJourney(journey)
     setFormName(journey.name)
     setFormDescription(journey.description || '')
@@ -325,11 +432,13 @@ export function Journeys() {
       type: step.type || 'http',
       target: step.target || '',
       timeout: step.timeout || 10,
+      ...httpFields(step as unknown as Record<string, unknown>),
       original: step as unknown as Record<string, unknown>,
       assertions: (step.assertions || []).map(assertion => ({
         type: assertion.type || 'status_code',
         target: assertion.target || '',
-        operator: assertion.operator || 'equals',
+        // A stored body assertion with any other operator has always meant "contains".
+        operator: assertion.type === 'body_contains' && assertion.operator !== 'not_contains' ? 'contains' : assertion.operator || 'equals',
         expected: assertion.expected || '',
       })),
     })))
@@ -343,6 +452,11 @@ export function Journeys() {
       type: 'http',
       target: '',
       timeout: 10,
+      method: 'GET',
+      headers: [],
+      body: '',
+      followRedirects: false,
+      extract: [],
       assertions: [{ type: 'status_code', target: '', operator: 'equals', expected: '200' }]
     }])
   }
@@ -369,15 +483,24 @@ export function Journeys() {
     setFormSteps(updated)
   }
 
-  const updateAssertion = (stepIndex: number, assertionIndex: number, field: keyof AssertionForm, value: string) => {
+  const updateAssertion = (stepIndex: number, assertionIndex: number, change: Partial<AssertionForm>) => {
     const updated = [...formSteps]
-    updated[stepIndex].assertions[assertionIndex] = { ...updated[stepIndex].assertions[assertionIndex], [field]: value }
+    updated[stepIndex].assertions[assertionIndex] = { ...updated[stepIndex].assertions[assertionIndex], ...change }
     setFormSteps(updated)
   }
+
+  const updateHeader = (stepIndex: number, index: number, change: Partial<HeaderForm>) =>
+    updateStep(stepIndex, 'headers', formSteps[stepIndex].headers.map((h, i) => (i === index ? { ...h, ...change } : h)))
+
+  const updateExtract = (stepIndex: number, index: number, change: Partial<ExtractForm>) =>
+    updateStep(stepIndex, 'extract', formSteps[stepIndex].extract.map((e, i) => (i === index ? { ...e, ...change } : e)))
 
   const handleSaveJourney = async () => {
     if (!formName.trim()) return
     if (formSteps.length === 0) return
+    const problem = formProblem(formSteps)
+    setFormError(problem)
+    if (problem) return
 
     const generation = saveGeneration.current
     setSaving(true)
@@ -386,20 +509,21 @@ export function Journeys() {
         name: formName,
         description: formDescription,
         enabled: editingJourney?.enabled ?? true,
-        weight: formInterval,
-        timeout: formTimeout,
+        weight: formInterval || 60,
+        timeout: formTimeout || 30,
         step_count: formSteps.length,
         last_status: editingJourney?.last_status || 'unknown',
         avg_duration: editingJourney?.avg_duration || 0,
         success_rate: editingJourney?.success_rate ?? 100,
         last_run: editingJourney?.last_run,
         variables: editingJourney?.variables,
-        steps: formSteps.map(s => ({
+        steps: formSteps.map((s, i) => ({
           ...stepBase(s),
-          name: s.name,
+          ...httpPayload(s, stepBase(s)),
+          name: s.name.trim() || `Step ${i + 1}`,
           type: s.type,
           target: s.target,
-          timeout: s.timeout,
+          timeout: s.timeout || 10,
           assertions: s.assertions.map(a => ({
             type: a.type,
             target: a.target,
@@ -429,8 +553,13 @@ export function Journeys() {
     await refetch()
   }
 
-  const handleToggleEnabled = async (id: string, enabled: boolean) => {
-    await updateJourney(id, { enabled: !enabled })
+  // The update replaces the whole journey, so all of it is sent back.
+  const handleToggleEnabled = async (journey: Journey) => {
+    try {
+      await updateJourney(journey.id, { ...journey, enabled: !journey.enabled })
+    } catch (err) {
+      alert(`Failed to ${journey.enabled ? 'disable' : 'enable'} journey: ` + describeApiError(err, 'Unknown error'))
+    }
   }
 
   const [deletingJourney, setDeletingJourney] = useState<string | null>(null)
@@ -443,7 +572,11 @@ export function Journeys() {
    if (!deletingJourney) return
    const id = deletingJourney
    setDeletingJourney(null)
-   await deleteJourney(id)
+   try {
+    await deleteJourney(id)
+   } catch (err) {
+    alert('Failed to delete journey: ' + describeApiError(err, 'Unknown error'))
+   }
   }
 
   const handleRun = async (id: string) => {
@@ -468,21 +601,24 @@ export function Journeys() {
     return matchesSearch && matchesFilter
   })
 
+  // Before its first run a journey has no success rate.
+  const ran = journeys.filter(j => j.last_status !== 'unknown')
   const stats = {
     total: journeys.length,
     active: journeys.filter(j => j.enabled).length,
     disabled: journeys.filter(j => !j.enabled).length,
     issues: journeys.filter(j => j.last_status === 'failed').length,
     totalSteps: journeys.reduce((acc, j) => acc + (j.step_count || 0), 0),
-    avgSuccessRate: journeys.length > 0
-      ? Math.round(journeys.reduce((acc, j) => acc + j.success_rate, 0) / journeys.length)
-      : 0
+    avgSuccessRate: ran.length > 0
+      ? `${Math.round(ran.reduce((acc, j) => acc + j.success_rate, 0) / ran.length)}%`
+      : '—'
   }
 
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'passed': return 'bg-emerald-500'
       case 'failed': return 'bg-rose-500'
+      case 'degraded':
       case 'pending': return 'bg-amber-500'
       default: return 'bg-gray-500'
     }
@@ -492,6 +628,7 @@ export function Journeys() {
     switch (status) {
       case 'passed': return 'text-emerald-400'
       case 'failed': return 'text-rose-400'
+      case 'degraded':
       case 'pending': return 'text-amber-400'
       default: return 'text-gray-400'
     }
@@ -578,7 +715,7 @@ export function Journeys() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-gray-400 text-sm font-medium">Avg Success</p>
-              <p className="text-2xl font-bold text-blue-400 mt-1">{stats.avgSuccessRate}%</p>
+              <p className="text-2xl font-bold text-blue-400 mt-1">{stats.avgSuccessRate}</p>
             </div>
             <div className="w-10 h-10 bg-blue-500/10 rounded-xl flex items-center justify-center">
               <TrendingUp className="w-5 h-5 text-blue-400" />
@@ -660,7 +797,7 @@ export function Journeys() {
                     </div>
                     <div>
                       <h3 className="font-semibold text-white">{journey.name}</h3>
-                      <p className="text-sm text-gray-500">{journey.step_count || 0} steps</p>
+                      <p className="text-sm text-gray-500">{journey.step_count === 1 ? '1 step' : `${journey.step_count || 0} steps`}</p>
                     </div>
                   </div>
                   <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
@@ -701,7 +838,7 @@ export function Journeys() {
                       <Activity className="w-4 h-4 text-amber-400" />
                     )}
                     <span className={`text-sm font-medium ${getStatusTextColor(journey.last_status)}`}>
-                      {journey.last_status.charAt(0).toUpperCase() + journey.last_status.slice(1)}
+                      {journey.last_status === 'unknown' ? 'Not run yet' : journey.last_status.charAt(0).toUpperCase() + journey.last_status.slice(1)}
                     </span>
                     {journey.last_run && (
                       <span className="text-gray-500 text-sm">
@@ -717,13 +854,13 @@ export function Journeys() {
                 {journey.avg_duration > 0 && (
                   <div className="mt-3 flex items-center gap-2 text-sm text-gray-500">
                     <Clock className="w-3.5 h-3.5" />
-                    Avg: <span className="text-gray-300 font-medium">{(journey.avg_duration / 1000).toFixed(1)}s</span>
+                    Avg: <span className="text-gray-300 font-medium">{journey.avg_duration < 1000 ? `${Math.round(journey.avg_duration)}ms` : `${(journey.avg_duration / 1000).toFixed(1)}s`}</span>
                   </div>
                 )}
               </div>
 
               <div className="px-5 py-3 bg-gray-800/30 flex items-center justify-between">
-                <div className="flex items-center gap-2">
+                {journey.last_status === 'unknown' ? <span /> : <div className="flex items-center gap-2" title="Success rate of the last 100 runs">
                   <div className="w-16 h-1.5 bg-gray-700 rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full ${journey.success_rate >= 90 ? 'bg-emerald-500' : journey.success_rate >= 70 ? 'bg-amber-500' : 'bg-rose-500'}`}
@@ -733,7 +870,7 @@ export function Journeys() {
                   <span className={`text-xs font-medium ${journey.success_rate >= 90 ? 'text-emerald-400' : journey.success_rate >= 70 ? 'text-amber-400' : 'text-rose-400'}`}>
                     {journey.success_rate.toFixed(1)}%
                   </span>
-                </div>
+                </div>}
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => handleRun(journey.id)}
@@ -746,7 +883,7 @@ export function Journeys() {
                     {runningId === journey.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                   </button>
                   <button
-                    onClick={() => handleToggleEnabled(journey.id, journey.enabled)}
+                    onClick={() => handleToggleEnabled(journey)}
                     hidden={!can('souls:write')}
                     className="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors"
                     title={journey.enabled ? 'Disable' : 'Enable'}
@@ -859,6 +996,7 @@ export function Journeys() {
                   <label htmlFor="journey-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                   <input
                     id="journey-name"
+                    autoFocus
                     type="text"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
@@ -883,8 +1021,8 @@ export function Journeys() {
                     <input
                       id="journey-interval"
                       type="number"
-                      value={formInterval}
-                      onChange={(e) => setFormInterval(parseInt(e.target.value) || 60)}
+                      value={Number.isNaN(formInterval) ? '' : formInterval}
+                      onChange={(e) => setFormInterval(parseInt(e.target.value))}
                       min={10}
                       max={3600}
                       className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
@@ -895,8 +1033,8 @@ export function Journeys() {
                     <input
                       id="journey-timeout"
                       type="number"
-                      value={formTimeout}
-                      onChange={(e) => setFormTimeout(parseInt(e.target.value) || 30)}
+                      value={Number.isNaN(formTimeout) ? '' : formTimeout}
+                      onChange={(e) => setFormTimeout(parseInt(e.target.value))}
                       min={5}
                       max={300}
                       className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
@@ -951,59 +1089,141 @@ export function Journeys() {
                           value={step.name}
                           onChange={(e) => updateStep(stepIndex, 'name', e.target.value)}
                           placeholder="Step name"
+                          aria-label={`Step ${stepIndex + 1} name`}
                           className="bg-gray-900 border border-gray-700/50 rounded-lg px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                         />
                         <select
                           value={step.type}
                           onChange={(e) => updateStep(stepIndex, 'type', e.target.value)}
+                          aria-label={`Step ${stepIndex + 1} type`}
                           className="bg-gray-900 border border-gray-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500/50"
                         >
                           {CHECK_TYPES.map(t => <option key={t} value={t}>{t.toUpperCase()}</option>)}
                         </select>
                         <input
                           type="number"
-                          value={step.timeout}
-                          onChange={(e) => updateStep(stepIndex, 'timeout', parseInt(e.target.value) || 10)}
+                          value={Number.isNaN(step.timeout) ? '' : step.timeout}
+                          onChange={(e) => updateStep(stepIndex, 'timeout', parseInt(e.target.value))}
                           placeholder="Timeout (s)"
+                          aria-label={`Step ${stepIndex + 1} timeout in seconds`}
+                          title="Timeout in seconds"
                           className="bg-gray-900 border border-gray-700/50 rounded-lg px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
                         />
                       </div>
-                      <input
-                        type="text"
-                        value={step.target}
-                        onChange={(e) => updateStep(stepIndex, 'target', e.target.value)}
-                        placeholder="Target URL or host:port"
-                        className="w-full bg-gray-900 border border-gray-700/50 rounded-lg px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50 mb-3"
-                      />
+                      <div className="flex gap-3 mb-3">
+                        {step.type === 'http' && (
+                          <select
+                            value={step.method}
+                            onChange={(e) => updateStep(stepIndex, 'method', e.target.value)}
+                            aria-label={`Step ${stepIndex + 1} method`}
+                            className="bg-gray-900 border border-gray-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500/50"
+                          >
+                            {(HTTP_METHODS.includes(step.method) ? HTTP_METHODS : [...HTTP_METHODS, step.method]).map(m => <option key={m} value={m}>{m}</option>)}
+                          </select>
+                        )}
+                        <input
+                          type="text"
+                          value={step.target}
+                          onChange={(e) => updateStep(stepIndex, 'target', e.target.value)}
+                          placeholder="Target URL or host:port"
+                          aria-label={`Step ${stepIndex + 1} target`}
+                          className="flex-1 min-w-0 bg-gray-900 border border-gray-700/50 rounded-lg px-3 py-2 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
+                        />
+                      </div>
+
+                      {step.type === 'http' && (
+                        <div className="space-y-2 mb-3">
+                          <label className="flex items-center gap-2 text-xs text-gray-400">
+                            <input type="checkbox" checked={step.followRedirects} onChange={(e) => updateStep(stepIndex, 'followRedirects', e.target.checked)} aria-label={`Step ${stepIndex + 1} follow redirects`} />
+                            Follow redirects{!step.followRedirects && ' (off: a redirect is the answer this step checks)'}
+                          </label>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs text-gray-500">Request headers</span>
+                            <button onClick={() => updateStep(stepIndex, 'headers', [...step.headers, { name: '', value: '' }])} className="text-xs text-amber-400 hover:text-amber-300">+ Header</button>
+                          </div>
+                          {step.headers.map((h, hi) => (
+                            <div key={hi} className="flex items-center gap-2">
+                              <input type="text" value={h.name} onChange={(e) => updateHeader(stepIndex, hi, { name: e.target.value })} placeholder="Authorization" aria-label={`Step ${stepIndex + 1} header ${hi + 1} name`} className={`w-1/3 ${smallField}`} />
+                              <input type="text" value={h.value} onChange={(e) => updateHeader(stepIndex, hi, { value: e.target.value })} placeholder={'Bearer ${token}'} aria-label={`Step ${stepIndex + 1} header ${hi + 1} value`} className={`flex-1 min-w-24 ${smallField}`} />
+                              <button onClick={() => updateStep(stepIndex, 'headers', step.headers.filter((_, i) => i !== hi))} className="p-1 text-gray-500 hover:text-rose-400" aria-label={`Remove header ${hi + 1}`}>
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                          {(step.body !== '' || !['GET', 'HEAD', 'OPTIONS'].includes(step.method)) && (
+                            <>
+                            <span className="block text-xs text-gray-500">Request body</span>
+                            <textarea value={step.body} onChange={(e) => updateStep(stepIndex, 'body', e.target.value)} rows={3} placeholder={'Request body, such as {"user": "test", "password": "…"}'} aria-label={`Step ${stepIndex + 1} request body`} className={`w-full font-mono ${smallField}`} />
+                            </>
+                          )}
+                          {[step.body, ...step.headers.map(h => h.value)].includes('[REDACTED]') && (
+                            <p className="text-xs text-gray-500">[REDACTED] stands for a stored value and keeps it. Adding a step or changing an address asks you to type these values again.</p>
+                          )}
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs text-gray-500">Save from the response for later steps</span>
+                            <button onClick={() => updateStep(stepIndex, 'extract', [...step.extract, { name: '', from: 'body', path: '', regex: '' }])} className="text-xs text-amber-400 hover:text-amber-300">+ Value</button>
+                          </div>
+                          {step.extract.map((x, xi) => (
+                            <div key={xi}>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input type="text" value={x.name} onChange={(e) => updateExtract(stepIndex, xi, { name: e.target.value })} placeholder="token" aria-label={`Step ${stepIndex + 1} value ${xi + 1} name`} className={`w-1/4 ${smallField}`} />
+                                <select value={x.from} onChange={(e) => updateExtract(stepIndex, xi, { from: e.target.value })} aria-label={`Step ${stepIndex + 1} value ${xi + 1} source`} className={smallField}>
+                                  <option value="body">from JSON body</option>
+                                  <option value="header">from header</option>
+                                  <option value="cookie">from cookie</option>
+                                </select>
+                                <input type="text" value={x.path} onChange={(e) => updateExtract(stepIndex, xi, { path: e.target.value })} placeholder={x.from === 'body' ? 'data.token' : x.from === 'header' ? 'X-Request-Id' : 'session'} aria-label={`Step ${stepIndex + 1} value ${xi + 1} location`} className={`flex-1 min-w-24 ${smallField}`} />
+                                <button onClick={() => updateStep(stepIndex, 'extract', step.extract.filter((_, i) => i !== xi))} className="p-1 text-gray-500 hover:text-rose-400" aria-label={`Remove value ${xi + 1}`}>
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                              {x.name.trim() && <p className="mt-1 text-xs text-gray-500">Use it in a later step as <code className="text-amber-400">{'${' + x.name.trim() + '}'}</code></p>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
 
                       {/* Assertions */}
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="text-xs text-gray-500">Assertions</span>
+                          <span className="text-xs text-gray-500">The step passes when</span>
                           <button onClick={() => addAssertion(stepIndex)} className="text-xs text-amber-400 hover:text-amber-300">+ Add</button>
                         </div>
                         {step.assertions.map((a, ai) => (
-                          <div key={ai} className="flex items-center gap-2">
+                          <div key={ai} className="flex flex-wrap items-center gap-2">
                             <select
                               value={a.type}
-                              onChange={(e) => updateAssertion(stepIndex, ai, 'type', e.target.value)}
-                              className="bg-gray-900 border border-gray-700/50 rounded px-2 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500/50"
+                              onChange={(e) => updateAssertion(stepIndex, ai, { type: e.target.value, target: '', ...(ASSERTION_STARTS[e.target.value] ?? { operator: 'equals', expected: '' }) })}
+                              aria-label={`Step ${stepIndex + 1} assertion ${ai + 1} type`}
+                              className={smallField}
                             >
-                              {ASSERTION_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                              {(a.type in ASSERTION_TYPES ? Object.keys(ASSERTION_TYPES) : [...Object.keys(ASSERTION_TYPES), a.type]).map(t => <option key={t} value={t}>{ASSERTION_TYPES[t] ?? t}</option>)}
                             </select>
+                            {(a.type === 'json_path' || a.type === 'header') && (
+                              <input
+                                type="text"
+                                value={a.target}
+                                onChange={(e) => updateAssertion(stepIndex, ai, { target: e.target.value })}
+                                placeholder={a.type === 'header' ? 'content-type' : 'data.items[0].id'}
+                                aria-label={`Step ${stepIndex + 1} assertion ${ai + 1} ${a.type === 'header' ? 'header name' : 'JSON path'}`}
+                                className={`flex-1 min-w-24 ${smallField}`}
+                              />
+                            )}
                             <select
                               value={a.operator}
-                              onChange={(e) => updateAssertion(stepIndex, ai, 'operator', e.target.value)}
-                              className="bg-gray-900 border border-gray-700/50 rounded px-2 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500/50"
+                              onChange={(e) => updateAssertion(stepIndex, ai, { operator: e.target.value })}
+                              aria-label={`Step ${stepIndex + 1} assertion ${ai + 1} comparison`}
+                              className={smallField}
                             >
-                              {ASSERTION_OPERATORS.map(o => <option key={o} value={o}>{o}</option>)}
+                              {assertionOperators(a.type, a.operator).map(o => <option key={o} value={o}>{COMPARISONS[o as keyof typeof COMPARISONS] ?? o}</option>)}
                             </select>
                             <input
                               type="text"
                               value={a.expected}
-                              onChange={(e) => updateAssertion(stepIndex, ai, 'expected', e.target.value)}
+                              onChange={(e) => updateAssertion(stepIndex, ai, { expected: e.target.value })}
                               placeholder="Expected"
-                              className="flex-1 bg-gray-900 border border-gray-700/50 rounded px-2 py-1.5 text-xs text-white placeholder:text-gray-500 focus:outline-none focus:border-amber-500/50"
+                              aria-label={`Step ${stepIndex + 1} assertion ${ai + 1} expected value`}
+                              className={`flex-1 min-w-24 ${smallField}`}
                             />
                             <button onClick={() => removeAssertion(stepIndex, ai)} className="p-1 text-gray-500 hover:text-rose-400" aria-label={`Remove assertion ${ai + 1}`}>
                               <X className="w-3 h-3" />
@@ -1018,6 +1238,7 @@ export function Journeys() {
             </div>
 
             <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-700/50">
+              {formError && <p role="alert" className="mr-auto text-sm text-rose-400">{formError}</p>}
               <button
                 onClick={() => { setShowCreateModal(false); resetForm() }}
                 className="px-5 py-2.5 text-gray-400 hover:text-white transition-colors"

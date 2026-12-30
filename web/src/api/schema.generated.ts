@@ -1021,6 +1021,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The identity provider cannot be reached or its metadata is unusable; a browser (Accept includes text/html) is sent to /login?sso_error=1 */
+                303: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description OIDC is not configured */
                 404: {
                     headers: {
@@ -1069,6 +1076,13 @@ export interface paths {
             responses: {
                 /** @description Reset requested (response is identical for unknown addresses) */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Authentication is temporarily unavailable (the cluster has no quorum); retry */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1899,8 +1913,10 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description active (open and acknowledged), open, acknowledged or resolved; omitted or all lists every incident. */
+                    /** @description active (open and acknowledged), open, acknowledged or resolved; omitted or all lists every incident. Resolved incidents are kept for 366 days. */
                     status?: string;
+                    /** @description Return at most this many resolved incidents, the newest ones. Incidents that are not resolved are always returned. */
+                    resolved_limit?: number;
                 };
                 header?: never;
                 path?: never;
@@ -1908,7 +1924,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description List of incidents */
+                /** @description List of incidents, the newest first */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -2827,7 +2843,7 @@ export interface paths {
         };
         /**
          * Update soul
-         * @description Update an existing soul
+         * @description Update an existing soul. A redacted value keeps the stored one, unless the target, type or method changes: then it must be entered again. Headers left out of a sent header map are removed.
          */
         put: {
             parameters: {
@@ -2853,6 +2869,7 @@ export interface paths {
                         "application/json": components["schemas"]["Soul"];
                     };
                 };
+                400: components["responses"]["BadRequestError"];
                 404: components["responses"]["NotFoundError"];
             };
         };
@@ -5951,6 +5968,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The account must change its initial password first */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;
@@ -6189,7 +6213,9 @@ export interface components {
             };
             /** @description Latency budget; slower responses are degraded. */
             feather?: components["schemas"]["Duration"];
+            /** @description Follow redirects and check the final answer. Off when omitted: the first answer is checked. The dashboard turns it on for new monitors. */
             follow_redirects?: boolean;
+            /** @description Redirects to follow before the check fails; 0 means 10. */
             max_redirects?: number;
             /** @description Only honoured when the server runs with --insecure-skip-verify. */
             insecure_skip_verify?: boolean;
@@ -6293,7 +6319,7 @@ export interface components {
             availability_percent: number | null;
             /** @description Estimated per bucket as bucket length x failed / checks. */
             downtime_seconds: number;
-            /** @description Alert incidents that started in the period. */
+            /** @description Alert incidents that started in the period. Incidents resolved more than 366 days ago are deleted and not counted. */
             incidents: number;
             /** @description Mean time to resolve over those incidents that are resolved. */
             mttr_seconds: number | null;
@@ -6471,6 +6497,8 @@ export interface components {
             name: string;
             type: components["schemas"]["AlertChannelType"];
             enabled: boolean;
+            /** @description Also report problems of the AnubisWatch servers themselves, such as low memory. Only in the default workspace. */
+            server_alerts?: boolean;
             workspace_id?: string;
             /** @description Type-specific settings; secret values are redacted. */
             config: {
@@ -6483,15 +6511,31 @@ export interface components {
             has_secrets?: {
                 [key: string]: boolean;
             };
+            delivery?: components["schemas"]["AlertChannelDelivery"];
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
         };
+        /** @description What the channel still has to deliver. Left out when nothing waits. Read only. */
+        AlertChannelDelivery: {
+            /** @description Notifications waiting for this channel. */
+            pending: number;
+            /**
+             * Format: date-time
+             * @description When the channel stopped accepting notifications. Left out while they only wait their turn.
+             */
+            failing_since?: string;
+            /**
+             * @description Why, in a few words, without the destination's address.
+             * @example connection refused
+             */
+            last_error?: string;
+        };
         AlertChannelCreate: {
             name: string;
             type: components["schemas"]["AlertChannelType"];
-            /** @description Type-specific settings, validated per type (for example url for webhook, webhook_url for slack and discord). On update, redacted secret values keep the stored secret. */
+            /** @description Type-specific settings, validated per type (for example url for webhook, webhook_url for slack and discord). On update, redacted secret values keep the stored secret. An empty username or server removes the stored one; an empty username also removes its password. */
             config?: {
                 [key: string]: unknown;
             };
@@ -6562,7 +6606,7 @@ export interface components {
             /** @enum {string} */
             type: "consecutive_failures" | "threshold" | "percentage" | "anomaly" | "compound" | "status_change" | "status_for" | "failure_rate" | "degraded" | "recovery";
             threshold?: number;
-            /** @description For threshold: latency, latency_ms, duration, status_code or tls_expiry_days. For anomaly: the same without tls_expiry_days. */
+            /** @description For threshold: latency, latency_ms, duration, status_code or tls_expiry_days (also tls_days_until_expiry). For anomaly: latency, latency_ms, duration or status_code. For percentage: failure_rate, uptime_percent or packet_loss_percent. */
             metric?: string;
             /** @description Comparison such as >, <, ==, >=, <=, !=. */
             operator?: string;
@@ -6588,6 +6632,8 @@ export interface components {
             rule_id: string;
             soul_id: string;
             soul_name?: string;
+            /** @description Check type of the monitor, or journey when soul_id is a journey. */
+            soul_type?: string;
             workspace_id: string;
             /** @enum {string} */
             status: "open" | "acknowledged" | "resolved";
@@ -6672,6 +6718,18 @@ export interface components {
             last_contact: string;
             is_leader: boolean;
             region: string;
+            /** @description Version the server runs; absent when it did not report it (v0.5.21 and older, or unreachable) */
+            version?: string;
+            memory?: components["schemas"]["PeerMemory"];
+        };
+        /** @description Memory of one server. Absent when the server did not report it: it runs an older version or cannot be reached. */
+        PeerMemory: {
+            /** @description Memory the server's data needs, without garbage not collected yet */
+            used_bytes: number;
+            /** @description The most the server may use (container or service limit, or the machine's memory); 0 when unknown */
+            limit_bytes: number;
+            /** @description Whether the server is close to running out of memory */
+            low: boolean;
         };
         UIConfig: {
             instance_name?: string;
@@ -6728,10 +6786,10 @@ export interface components {
              * @description Latest run (alive is passed, dead is failed); unknown before the first run.
              * @enum {string}
              */
-            last_status: "passed" | "failed" | "pending" | "unknown";
-            /** @description Mean duration of the recent runs, in milliseconds. */
+            last_status: "passed" | "degraded" | "failed" | "pending" | "unknown";
+            /** @description Mean duration of the last 100 runs, in milliseconds. */
             avg_duration: number;
-            /** @description Percentage of the recent runs that passed. */
+            /** @description Percentage of the last 100 runs that did not fail; degraded runs count as good. 0 before the first run. */
             success_rate: number;
         };
         JourneyRun: {
@@ -6812,11 +6870,11 @@ export interface components {
             assertions?: components["schemas"]["JourneyAssertion"][];
         };
         JourneyAssertion: {
-            /** @description status_code, body_contains, json_path, header, response_time, ... */
+            /** @description status_code, body_contains, json_path, header, regex, response_time. */
             type?: string;
             /** @description JSON path, header name, etc. */
             target?: string;
-            /** @description equals, not_equals, contains, greater_than, less_than, regex */
+            /** @description equals, not_equals, contains, not_contains, regex, greater_than, less_than, greater_equals, less_equals */
             operator?: string;
             expected?: string;
             message?: string;
@@ -7040,7 +7098,7 @@ export interface components {
             enabled?: boolean;
         };
         CustomDashboardInput: {
-            name?: string;
+            name: string;
             description?: string;
             refresh_sec?: number;
             widgets?: components["schemas"]["WidgetConfig"][];
@@ -7079,14 +7137,15 @@ export interface components {
         WidgetQuery: {
             /** @enum {string} */
             source: "souls" | "judgments" | "stats" | "alerts";
-            /** @description For souls, one of count, list, status_distribution. */
+            /** @description What to show; anything else answers 400. souls: count, list, status_distribution. judgments (a time series): count, latency, uptime. stats: total, alive, dead, degraded (monitors now), uptime, checks, failures, latency (over time_range). alerts: count (open incidents), channels, rules. */
             metric?: string;
-            /** @description For example soul_id. */
+            /** @description soul_id limits souls, judgments and stats to one monitor. */
             filters?: {
                 [key: string]: string;
             };
-            /** @description Number with an h, d or w suffix, such as 24h or 7d. */
+            /** @description Number with an h, d or w suffix, such as 24h or 7d, or 1y; at most a year. Default 24h. */
             time_range?: string;
+            /** @description Only avg. */
             aggregation?: string;
         };
         Workspace: {

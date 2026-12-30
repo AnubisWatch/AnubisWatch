@@ -8,7 +8,7 @@ func TestImpossibleCompound(t *testing.T) {
 		for i := 0; i < x; i++ {
 			cond.SubConditions = append(cond.SubConditions, AlertCondition{Type: "threshold"})
 		}
-		return (AlertRule{Name: "r", Channels: []string{"c"}, Conditions: []AlertCondition{cond}}).Validate() == nil
+		return (AlertRule{Name: "r", Channels: []string{"c"}, Conditions: []AlertCondition{cond}}).ValidateMetrics() == nil
 	}
 	for _, tc := range []struct {
 		input int

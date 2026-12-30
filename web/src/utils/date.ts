@@ -92,6 +92,58 @@ export function formatTime(value: string | number | Date): string {
   return new Date(value).toLocaleTimeString(undefined, zoneOptions())
 }
 
+export interface ZonedParts {
+  year: number
+  /** 1 to 12 */
+  month: number
+  day: number
+  hour: number
+  minute: number
+  /** 0 is Sunday */
+  weekday: number
+}
+
+/** Calendar fields of a moment in the display time zone. */
+export function zonedParts(value: string | number | Date): ZonedParts {
+  const parts: Record<string, string> = {}
+  for (const { type, value: text } of new Intl.DateTimeFormat('en-US', zoneOptions({
+    calendar: 'gregory', numberingSystem: 'latn', hourCycle: 'h23',
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric',
+  })).formatToParts(new Date(value))) parts[type] = text
+  const [year, month, day] = [Number(parts.year), Number(parts.month), Number(parts.day)]
+  return {
+    year, month, day,
+    hour: Number(parts.hour), minute: Number(parts.minute),
+    weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
+  }
+}
+
+/** Value for <input type="datetime-local"> in the display time zone. */
+export function toDateTimeInput(value: string | number | Date): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const p = zonedParts(date)
+  const pad = (n: number, size = 2) => String(n).padStart(size, '0')
+  return `${pad(p.year, 4)}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`
+}
+
+/** Minutes east of UTC of the display time zone at a moment, now by default. */
+export function displayUtcOffset(at: number = Date.now()): number {
+  if (!displayTimeZone) return -new Date(at).getTimezoneOffset()
+  return Math.round(Date.parse(`${toDateTimeInput(at)}Z`) / 60_000) - Math.floor(at / 60_000)
+}
+
+/** The moment that a datetime-local value names in the display time zone. */
+export function fromDateTimeInput(value: string): Date {
+  if (!displayTimeZone) return new Date(value)
+  const wall = Date.parse(`${value}Z`)
+  if (Number.isNaN(wall)) return new Date(NaN)
+  // The offset at the wall time read as UTC is off by one hour at most, near a
+  // clock change; the one at the result settles it.
+  const first = wall - displayUtcOffset(wall) * 60_000
+  return new Date(wall - displayUtcOffset(first) * 60_000)
+}
+
 const fallbackTimeZones = [
   'UTC', 'Europe/London', 'Europe/Berlin', 'Europe/Istanbul', 'Europe/Moscow',
   'Asia/Dubai', 'Asia/Kolkata', 'Asia/Shanghai', 'Asia/Tokyo', 'Australia/Sydney',

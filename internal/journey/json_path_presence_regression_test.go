@@ -19,7 +19,7 @@ func TestJourneyJSONPathAssertionRequiresResolvedValue(t *testing.T) {
 		{"malformed_not_equal", "not-json", "$.status", "not_equals", "error", false},
 		{"missing_empty_equal", `{"message":"ok"}`, "$.status", "equals", "", false},
 		{"missing_nested", `{"status":{}}`, "$.status.code", "not_equals", "error", false},
-		{"invalid_path_prefix", `{"status":""}`, "status", "equals", "", false},
+		{"path_without_key", `{"status":""}`, "$", "equals", "", false},
 		{"wrong_container", `{"status":"ok"}`, "$.status.code", "regex", ".*", false},
 		{"trailing_json", `{"status":""} {}`, "$.status", "equals", "", false},
 		{"empty_body", "", "$.status", "regex", "^$", false},

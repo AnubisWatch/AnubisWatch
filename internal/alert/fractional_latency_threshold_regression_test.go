@@ -14,7 +14,7 @@ func TestFractionalLatencyThreshold(t *testing.T) {
 			kind = "anomaly"
 			us = -us
 		}
-		return NewManager(nil, newTestLogger()).evaluateCondition(core.AlertCondition{Type: kind, Metric: "latency_ms", Operator: ">", Value: 10.5}, core.SoulAlive, &core.Judgment{Duration: time.Duration(us) * time.Microsecond})
+		return NewManager(nil, newTestLogger()).evaluateCondition("", core.AlertCondition{Type: kind, Metric: "latency_ms", Operator: ">", Value: 10.5}, core.SoulAlive, &core.Judgment{Duration: time.Duration(us) * time.Microsecond})
 	}
 	for _, tc := range []struct {
 		input int

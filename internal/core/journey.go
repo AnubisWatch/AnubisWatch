@@ -87,6 +87,10 @@ func (r *ExtractionRule) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
+// JourneyMonitorType is the soul type alert rules see for a journey: a rule
+// scoped to type "journey" covers every journey.
+const JourneyMonitorType CheckType = "journey"
+
 // JourneyRun represents the result of executing a journey
 type JourneyRun struct {
 	ID          string              `json:"id"`

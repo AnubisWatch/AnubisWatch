@@ -54,6 +54,28 @@ type AppendEntriesRequest struct {
 	// not yet know where its leader lives (a peer configured under a different
 	// ID, or one added at runtime) learns it here, so it can forward writes.
 	LeaderAddr string `json:"leader_addr,omitempty"`
+	// Memory is what every node last reported, by node ID, so each node can
+	// show the whole cluster. The field is named for its first use. Older nodes neither send nor read it.
+	Memory map[string]NodeReport `json:"memory,omitempty"`
+}
+
+// NodeReport is what a node tells about itself: the memory its data needs, the
+// most it may use and the version it runs, "" from v0.5.21 and older.
+// LimitBytes is 0 when the node cannot tell.
+type NodeReport struct {
+	UsedBytes  uint64 `json:"used_bytes"`
+	LimitBytes uint64 `json:"limit_bytes"`
+	Version    string `json:"version,omitempty"`
+}
+
+// memoryLowPercent is the share of its limit a node's data may take before the
+// node counts as short of memory. The rest is room for a snapshot, for changes
+// in flight and for garbage not collected yet.
+const memoryLowPercent = 70
+
+// Low reports whether the node is close to running out of memory.
+func (m NodeReport) Low() bool {
+	return m.LimitBytes > 0 && m.UsedBytes >= m.LimitBytes/100*memoryLowPercent
 }
 
 // AppendEntriesResponse is the response to an AppendEntries RPC
@@ -64,6 +86,8 @@ type AppendEntriesResponse struct {
 	// Used for log inconsistency optimization
 	ConflictTerm  uint64 `json:"conflict_term,omitempty"`
 	ConflictIndex uint64 `json:"conflict_index,omitempty"`
+	// Memory is the answering node's own; nil from older nodes.
+	Memory *NodeReport `json:"memory,omitempty"`
 }
 
 // Forward kinds: the leader-only operations a follower can ask the leader to
@@ -348,22 +372,6 @@ type HeartbeatResponse struct {
 	IsLeader  bool   `json:"is_leader"`
 	LeaderID  string `json:"leader_id"`
 	Timestamp int64  `json:"timestamp"`
-}
-
-// DiscoveryRequest is sent during service discovery
-type DiscoveryRequest struct {
-	NodeID       string           `json:"node_id"`
-	Region       string           `json:"region"`
-	Address      string           `json:"address"`
-	Capabilities NodeCapabilities `json:"capabilities"`
-	Version      string           `json:"version"`
-}
-
-// DiscoveryResponse is the response to a DiscoveryRequest
-type DiscoveryResponse struct {
-	KnownPeers []RaftPeer `json:"known_peers"`
-	LeaderID   string     `json:"leader_id,omitempty"`
-	ClusterID  string     `json:"cluster_id"`
 }
 
 // DistributionUpdateRequest updates soul distribution

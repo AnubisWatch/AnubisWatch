@@ -21,7 +21,8 @@ We implemented **multi-layer deduplication** with configurable windows.
 The manager shares deduplication and rate-limit state in cluster mode.
 Standalone mode persists eligible rule, recovery and flapping notifications in a per-channel outbox;
 deduplication itself remains in memory. Cluster mode uses a bounded in-memory
-queue and can drop events on overflow. Delivery is not guaranteed exactly once. See
+queue that can drop events on overflow, and replicates notifications a channel
+did not accept for retry by the monitor's owner. Delivery is not guaranteed exactly once. See
 `internal/alert/manager.go`, `internal/alert/replication.go` and the
 [architecture review](../ARCHITECTURE_REVIEW.md#data-and-consistency-contracts).
 The following original design sketch is illustrative; consult the code for the

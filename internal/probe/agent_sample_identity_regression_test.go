@@ -26,16 +26,16 @@ func TestAgentSampleIdentity(t *testing.T) {
 		if offset == 0 {
 			return j.Status == core.SoulDead && j.Details.Host != nil
 		}
-		return j.Status != core.SoulAlive || j.Details.Host != nil
+		return j.Status == core.SoulDead
 	}
 	for _, tc := range []struct {
 		input int
 		want  bool
 	}{
 		{0, true},
-		{1, false},
+		{1, true},
 		{-1, false},
-		{30, false},
+		{-30, false},
 	} {
 		got := run(tc.input)
 		if got != tc.want {

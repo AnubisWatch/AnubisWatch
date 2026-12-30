@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/memory"
 )
 
 // handleMetrics returns Prometheus-compatible metrics
@@ -157,6 +158,16 @@ func (s *RESTServer) buildSystemMetrics() string {
 	out += "# TYPE anubis_memory_sys_bytes gauge\n"
 	out += fmt.Sprintf("anubis_memory_sys_bytes %d\n", m.Sys)
 
+	used := memory.Usage()
+	out += "# HELP anubis_memory_needed_bytes Memory the data needs: what survived the last garbage collection and the runtime's own\n"
+	out += "# TYPE anubis_memory_needed_bytes gauge\n"
+	out += fmt.Sprintf("anubis_memory_needed_bytes %d\n", used.UsedBytes)
+	if used.LimitBytes > 0 {
+		out += "# HELP anubis_memory_limit_bytes Memory limit of the container or service, or the memory of the machine\n"
+		out += "# TYPE anubis_memory_limit_bytes gauge\n"
+		out += fmt.Sprintf("anubis_memory_limit_bytes %d\n", used.LimitBytes)
+	}
+
 	out += "# HELP anubis_goroutines Number of goroutines\n"
 	out += "# TYPE anubis_goroutines gauge\n"
 	out += fmt.Sprintf("anubis_goroutines %d\n", runtime.NumGoroutine())
@@ -279,16 +290,12 @@ func (s *RESTServer) buildJudgmentMetrics(workspace ...string) string {
 	totalChecks := 0
 	failedChecks := 0
 	for _, soul := range souls {
-		judgments, err := s.store.ListJudgmentsNoCtx(soul.ID, time.Now().Add(-24*time.Hour), time.Now(), 0)
+		checks, failed, err := s.countDayChecks(soul.ID, time.Now())
 		if err != nil {
 			continue
 		}
-		totalChecks += len(judgments)
-		for _, j := range judgments {
-			if j.Status == core.SoulDead {
-				failedChecks++
-			}
-		}
+		totalChecks += checks
+		failedChecks += failed
 	}
 
 	out := "# HELP anubis_judgments_in_24h Number of judgments in the last 24 hours\n"
@@ -300,6 +307,43 @@ func (s *RESTServer) buildJudgmentMetrics(workspace ...string) string {
 	out += fmt.Sprintf("anubis_judgments_failed_in_24h %d\n", failedChecks)
 
 	return out
+}
+
+// countDayChecks counts a soul's checks and failed checks in the 24 hours
+// before now. Hours in which every check found the soul alive are only
+// counted. The others are read, because the hourly summaries do not tell a
+// failed check from a degraded one.
+func (s *RESTServer) countDayChecks(soulID string, now time.Time) (checks, failed int, err error) {
+	var hours []core.TimeRange
+	for a := now.Add(-24 * time.Hour); a.Before(now); {
+		b := a.Truncate(time.Hour).Add(time.Hour)
+		if b.After(now) {
+			b = now
+		}
+		hours = append(hours, core.TimeRange{Start: a, End: b})
+		a = b
+	}
+	tallies, err := s.tallyChecks(soulID, hours)
+	if err != nil {
+		return 0, 0, err
+	}
+	for i, t := range tallies {
+		checks += t.checks
+		if t.up == t.checks {
+			continue
+		}
+		// ListJudgmentsNoCtx excludes its start bound; ranges include theirs.
+		judgments, err := s.store.ListJudgmentsNoCtx(soulID, hours[i].Start.Add(-time.Nanosecond), hours[i].End, 0)
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, j := range judgments {
+			if j != nil && j.Status == core.SoulDead {
+				failed++
+			}
+		}
+	}
+	return checks, failed, nil
 }
 
 // buildClusterMetrics returns cluster metrics

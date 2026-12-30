@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  ArrowUpCircle,
   Network,
   Crown,
   Server,
@@ -7,16 +8,21 @@ import {
   XCircle,
   Activity,
   Database,
+  MemoryStick,
   RefreshCw,
   Globe,
   Terminal,
   AlertCircle
 } from 'lucide-react'
-import { useClusterStatus, useClusterPeers, useStats } from '../api/hooks'
+import { useAuth, useChannels, useClusterStatus, useClusterPeers, useStats, type ClusterPeer } from '../api/hooks'
 import { formatDistanceToNow } from '../utils/date'
 import { getClusterStatusColor, getClusterStatusTextColor } from '../utils/statusUtils'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
+import { nobodyIsTold } from '../utils/serverAlerts'
 import { PageHeader } from '../components/PageHeader'
+import { MemoryUse, MemoryWarning } from '../components/ServerMemory'
+import { formatBytes } from '../utils/bytes'
+import { pendingUpdate } from '../utils/versions'
 
 // The commands of docs/deployment/guide.md, "Multi-Node Cluster".
 const setupCommands = [
@@ -50,7 +56,7 @@ export function Cluster() {
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([refetchCluster(), refetchPeers()])
+    await Promise.allSettled([refetchCluster(), refetchPeers()])
     later(() => setRefreshing(false), 500)
   }
 
@@ -60,21 +66,24 @@ export function Cluster() {
   const state = clusterData?.state || 'solo'
   const term = clusterData?.term || 0
 
-  const nodes = peersData && peersData.length > 0 ? peersData : [
+  const nodes: ClusterPeer[] = peersData && peersData.length > 0 ? peersData : [
     {
       id: nodeId,
       name: nodeId,
       address: 'localhost',
       state: state,
       last_contact: 'now',
+      is_leader: true,
       region: '',
     }
   ]
 
   const { data: overview } = useStats()
+  const channels = useChannels()
+  const { user } = useAuth()
   const stats = {
-    total_checks: overview?.judgments?.today ?? 0,
-    active_souls: overview?.souls?.total ?? 0,
+    total_checks: overview?.judgments?.today?.toLocaleString() ?? '—',
+    active_souls: overview?.souls?.total?.toLocaleString() ?? '—',
   }
   // The API reports RFC 3339 timestamps; anything else is shown as given.
   const lastContact = (value: string) => {
@@ -85,17 +94,25 @@ export function Cluster() {
 
   const healthyNodes = nodes.filter((node) => healthyState(node.state)).length
   const leader = nodes.find((node) => node.state === 'leader')
+  const ownMemory = nodes[0].memory
+  const update = isClustered ? pendingUpdate(nodes) : null
   const summary = isClustered
     ? [
         { label: 'Healthy servers', value: `${healthyNodes} of ${nodes.length}`, icon: Server, color: healthyNodes === nodes.length ? 'text-emerald-400' : 'text-amber-400' },
         { label: 'Leader', value: leader?.name || leader?.id || clusterData?.leader || 'None', icon: Crown, color: 'text-amber-400' },
-        { label: 'Monitors', value: stats.active_souls.toLocaleString(), icon: Database, color: 'text-white' },
+        { label: 'Monitors', value: stats.active_souls, icon: Database, color: 'text-white' },
         { label: 'Raft term', value: String(term), icon: Activity, color: 'text-white' },
       ]
     : [
         { label: 'Mode', value: 'Standalone', icon: Server, color: 'text-white' },
-        { label: 'Monitors', value: stats.active_souls.toLocaleString(), icon: Database, color: 'text-white' },
-        { label: "Today's Checks", value: stats.total_checks.toLocaleString(), icon: Activity, color: 'text-white' },
+        { label: 'Monitors', value: stats.active_souls, icon: Database, color: 'text-white' },
+        { label: "Today's Checks", value: stats.total_checks, icon: Activity, color: 'text-white' },
+        ...(ownMemory ? [{
+          label: 'Memory needed',
+          value: ownMemory.limit_bytes ? `${formatBytes(ownMemory.used_bytes)} of ${formatBytes(ownMemory.limit_bytes)}` : formatBytes(ownMemory.used_bytes),
+          icon: MemoryStick,
+          color: ownMemory.low ? 'text-amber-400' : 'text-white',
+        }] : []),
       ]
 
   return (
@@ -128,6 +145,21 @@ export function Cluster() {
         </div>
       ) : (
         <>
+      <MemoryWarning peers={nodes} untold={nobodyIsTold(user, channels)} />
+
+      {update && (
+        <section role="status" className="flex items-start gap-3 rounded-2xl border border-sky-500/40 bg-sky-500/10 p-5">
+          <ArrowUpCircle className="mt-0.5 h-5 w-5 shrink-0 text-sky-400" />
+          <div className="min-w-0 text-sm text-gray-300 [overflow-wrap:anywhere]">
+            <h2 className="text-base font-semibold text-white">The update to {update.newest} is not finished</h2>
+            <p className="mt-1">
+              Still on an older version: <span className="font-medium text-white">{update.behind.map((node) => node.name || node.id).join(', ')}</span>.
+              Run <code className="text-sky-300">sudo anubis upgrade</code> there, one server at a time.
+            </p>
+          </div>
+        </section>
+      )}
+
       {/* Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {summary.map(({ label, value, icon: Icon, color }) => (
@@ -159,6 +191,7 @@ export function Cluster() {
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Node</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Status</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Role</th>
+              <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Memory</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Address</th>
               <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Last Contact</th>
             </tr>
@@ -170,11 +203,11 @@ export function Cluster() {
                   <div className="flex items-center gap-3">
                     <div className={`w-2 h-2 rounded-full ${getClusterStatusColor(healthyState(node.state) ? 'healthy' : 'unhealthy')}`} />
                     <div>
-                      <p className="font-semibold text-white flex items-center gap-2">
+                      <p className="font-semibold text-white flex items-center gap-2 whitespace-nowrap">
                         {node.id}
                         {node.id === nodeId && <span className="px-2 py-0.5 bg-amber-500/10 text-amber-400 text-xs rounded font-medium">This server</span>}
                       </p>
-                      {node.region && <p className="text-xs text-gray-500 mt-0.5">{node.region}</p>}
+                      {(node.version || node.region) && <p className="text-xs text-gray-500 mt-0.5">{[node.version, node.region].filter(Boolean).join(' · ')}</p>}
                     </div>
                   </div>
                 </td>
@@ -195,13 +228,16 @@ export function Cluster() {
                   </span>
                 </td>
                 <td className="px-6 py-4">
+                  <MemoryUse memory={node.memory} />
+                </td>
+                <td className="px-6 py-4">
                   <div className="flex items-center gap-2 text-gray-400">
                     <Globe className="w-4 h-4" />
                     <span className="text-sm">{node.address || 'localhost'}</span>
                   </div>
                 </td>
                 <td className="px-6 py-4">
-                  <span className="text-sm text-gray-400 font-mono">{lastContact(node.last_contact)}</span>
+                  <span className="text-sm text-gray-400 whitespace-nowrap">{lastContact(node.last_contact)}</span>
                 </td>
               </tr>
             ))}

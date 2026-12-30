@@ -12,9 +12,14 @@ import (
 func TestRetentionStopBeforeStart(t *testing.T) {
 	run := func(mode string) bool {
 		var cleaned bool
+		db, err := NewEngine(core.StorageConfig{Path: t.TempDir()}, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
 		synctest.Test(t, func(t *testing.T) {
 			var logs bytes.Buffer
-			m := NewRetentionManager(nil, core.RetentionConfig{Day: "unlimited"}, "", slog.New(slog.NewTextHandler(&logs, nil)))
+			m := NewRetentionManager(db, core.RetentionConfig{Day: "unlimited"}, "", slog.New(slog.NewTextHandler(&logs, nil)))
 			if mode == "stop" || mode == "twice" {
 				m.Stop()
 			}

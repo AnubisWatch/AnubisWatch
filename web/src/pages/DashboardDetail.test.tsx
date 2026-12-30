@@ -113,7 +113,7 @@ describe("DashboardDetail", () => {
 		});
 	});
 
-	it("navigates from create controls and uses the untitled fallback", async () => {
+	it("navigates from create controls and names an unnamed dashboard", async () => {
 		renderAt("/dashboards/new");
 		fireEvent.click(screen.getByLabelText("Back to dashboards"));
 		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -122,7 +122,7 @@ describe("DashboardDetail", () => {
 
 		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "   " } });
 		fireEvent.click(screen.getByRole("button", { name: /create dashboard/i }));
-		await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/dashboards", expect.objectContaining({ name: "Untitled Dashboard" })));
+		await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/dashboards", expect.objectContaining({ name: "New Dashboard", widgets: [] })));
 	});
 
 	it("navigates out of the not-found state", async () => {
@@ -177,66 +177,143 @@ describe("DashboardDetail", () => {
 		}
 	});
 
-	it("opens and cancels the first-widget form, then submits default and sized values", async () => {
-		mockGet.mockResolvedValue({ ...dashboard, widgets: [] });
+	it("says when the server failed, and tries again", async () => {
+		mockGet.mockRejectedValueOnce(new Error("internal error"));
 		renderAt("/dashboards/dash-1");
-		await screen.findByText("No widgets yet");
-		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-		fireEvent.click(screen.getByRole("button", { name: "Add Your First Widget" }));
-		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-		expect(screen.queryByRole("heading", { name: "Add Widget" })).not.toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Add Widget" }));
-		const numbers = screen.getAllByRole("spinbutton");
-		fireEvent.change(numbers[0], { target: { value: "8" } });
-		fireEvent.change(numbers[1], { target: { value: "3" } });
-		fireEvent.click(screen.getAllByRole("button", { name: "Add Widget" })[1]);
-		await waitFor(() => expect(mockPut).toHaveBeenCalledWith("/dashboards/dash-1", expect.objectContaining({ widgets: [expect.objectContaining({ title: "Untitled", grid: { x: 0, y: 0, width: 8, height: 3 } })] })));
+		expect(await screen.findByText("Could Not Load the Dashboard")).toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent("internal error");
+		fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+		expect(await screen.findByText("Operations")).toBeInTheDocument();
 	});
 
-	it("adds and deletes widgets while editing an existing dashboard", async () => {
+	it("keeps the dashboard when a refresh fails", async () => {
 		renderAt("/dashboards/dash-1");
-
 		await screen.findByText("Operations");
-		fireEvent.click(screen.getByRole("button", { name: /edit/i }));
-		fireEvent.click(screen.getByRole("button", { name: /add widget/i }));
+		mockGet.mockRejectedValueOnce(new Error("offline"));
+		fireEvent.click(screen.getByLabelText("Refresh dashboard"));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh: offline");
+		expect(screen.getByText("Line Widget")).toBeInTheDocument();
+	});
 
-		fireEvent.change(screen.getByPlaceholderText("Widget title"), {
-			target: { value: "Open Incidents" },
-		});
-		fireEvent.change(screen.getByDisplayValue("Stat"), {
-			target: { value: "table" },
-		});
-		fireEvent.change(screen.getByDisplayValue("Monitors"), {
-			target: { value: "alerts" },
-		});
-		fireEvent.change(screen.getByPlaceholderText("metric"), {
-			target: { value: "open" },
-		});
-		fireEvent.click(screen.getAllByRole("button", { name: /add widget/i })[1]);
+	it("does not refresh over a form that is being filled in", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		mockGet.mockResolvedValue({ ...dashboard, refresh_sec: 1 });
+		renderAt("/dashboards/dash-1");
+		await screen.findByText("Operations");
+		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+		fireEvent.click(screen.getByRole("button", { name: "Add Widget" }));
+		fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Half typed" } });
+		const loads = mockGet.mock.calls.filter(([path]) => path === "/dashboards/dash-1").length;
+		await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+		expect(mockGet.mock.calls.filter(([path]) => path === "/dashboards/dash-1")).toHaveLength(loads);
+		expect(screen.getByLabelText("Title")).toHaveValue("Half typed");
+	});
 
-		await waitFor(() => {
-			expect(mockPut).toHaveBeenCalledWith(
-				"/dashboards/dash-1",
-				expect.objectContaining({
-					widgets: expect.arrayContaining([
-						expect.objectContaining({
-							title: "Open Incidents",
-							type: "table",
-							query: { source: "alerts", metric: "open", time_range: "24h" },
-						}),
-					]),
-				}),
-			);
-		});
+	const souls = { data: [{ id: "s1", name: "Shop" }] };
+	const withMonitors = (stored: object) => mockGet.mockImplementation((path: string) => Promise.resolve(path.startsWith("/souls") ? souls : stored));
+	const lastWidgets = () => (mockPut.mock.calls.at(-1)?.[1] as { widgets: Record<string, unknown>[] }).widgets;
 
-		fireEvent.click(screen.getByLabelText("Delete widget"));
-		await waitFor(() => {
-			expect(mockPut).toHaveBeenCalledWith(
-				"/dashboards/dash-1",
-				expect.objectContaining({
-					widgets: [],
-				}),
-			);
+	it("starts with a widget form, and cancels it", async () => {
+		withMonitors({ ...dashboard, widgets: [] });
+		renderAt("/dashboards/dash-1");
+		fireEvent.click(await screen.findByRole("button", { name: "Add Your First Widget" }));
+		expect(screen.getByRole("form", { name: "Add widget" })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.queryByRole("form")).not.toBeInTheDocument();
+		await act(async () => {});
+	});
+
+	it("adds the uptime of one monitor without a typed query", async () => {
+		withMonitors(dashboard);
+		mockPut.mockResolvedValue(undefined);
+		renderAt("/dashboards/dash-1");
+		await screen.findByText("Operations");
+		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+		fireEvent.click(screen.getByRole("button", { name: "Add Widget" }));
+		const form = screen.getByRole("form", { name: "Add widget" });
+		await screen.findByRole("option", { name: "Shop" });
+		fireEvent.change(screen.getByLabelText("Monitor"), { target: { value: "s1" } });
+		fireEvent.change(screen.getByLabelText("Period"), { target: { value: "7d" } });
+		fireEvent.change(screen.getByLabelText("As"), { target: { value: "stat" } });
+		fireEvent.change(screen.getByLabelText("Size"), { target: { value: "large" } });
+		fireEvent.submit(form);
+		await waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
+		expect(lastWidgets()).toHaveLength(2);
+		expect(lastWidgets()[1]).toMatchObject({
+			title: "Uptime: Shop", type: "stat", grid: { width: 12, height: 4 },
+			query: { source: "stats", metric: "uptime", time_range: "7d", filters: { soul_id: "s1" } },
 		});
+		expect(screen.getByText("Uptime: Shop")).toBeInTheDocument();
+	});
+
+	it("offers only displays that suit the measure", async () => {
+		withMonitors(dashboard);
+		renderAt("/dashboards/dash-1");
+		await screen.findByText("Operations");
+		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+		fireEvent.click(screen.getByRole("button", { name: "Add Widget" }));
+		fireEvent.change(screen.getByLabelText("Show"), { target: { value: "list" } });
+		expect(screen.getByLabelText("As")).toHaveValue("table");
+		expect(screen.getByLabelText("As")).toBeDisabled();
+		expect(screen.queryByLabelText("Monitor")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Period")).not.toBeInTheDocument();
+		await act(async () => {});
+	});
+
+	it("edits, moves and deletes widgets, and shows a failed save", async () => {
+		const second = { ...dashboard.widgets[0], id: "widget-2", title: "Old", type: "stat", grid: { x: 0, y: 0, width: 5, height: 1 }, query: { source: "stats", metric: "odd", time_range: "2w", filters: { soul_id: "gone" } } };
+		withMonitors({ ...dashboard, widgets: [dashboard.widgets[0], second] });
+		mockPut.mockResolvedValue(undefined);
+		renderAt("/dashboards/dash-1");
+		await screen.findByText("Operations");
+		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+		fireEvent.click(screen.getByRole("button", { name: "Edit Old" }));
+		expect(screen.getByText(/was not made with this form/)).toBeInTheDocument();
+		expect(await screen.findByRole("option", { name: "Deleted monitor" })).toBeInTheDocument();
+		expect(screen.getByLabelText("Size")).toHaveValue("keep");
+		mockPut.mockRejectedValueOnce(new Error("disk full"));
+		fireEvent.click(screen.getByRole("button", { name: "Save Widget" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
+		fireEvent.click(screen.getByRole("button", { name: "Save Widget" }));
+		await waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
+		expect(lastWidgets()[1]).toMatchObject({ id: "widget-2", title: "Old", grid: { width: 5, height: 1 }, query: { time_range: "2w" } });
+
+		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Move Old earlier" })); });
+		expect(lastWidgets().map((w) => w.id)).toEqual(["widget-2", "widget-1"]);
+		mockPut.mockRejectedValueOnce(new Error("no leader"));
+		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete Latency" })); });
+		expect(screen.getByRole("alert")).toHaveTextContent("Could not save: no leader");
+		expect(screen.getByRole("region", { name: "Latency" })).toBeInTheDocument();
+		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete Latency" })); });
+		expect(lastWidgets().map((w) => w.id)).toEqual(["widget-2"]);
+	});
+
+	it("changes the dashboard's settings", async () => {
+		mockGet.mockResolvedValue({ ...dashboard, refresh_sec: 15 });
+		renderAt("/dashboards/dash-1");
+		await screen.findByText("Operations");
+		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+		fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+		expect(screen.getByRole("option", { name: "15 seconds" })).toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Night shift" } });
+		fireEvent.change(screen.getByLabelText("Description"), { target: { value: "" } });
+		mockPut.mockRejectedValueOnce(new Error("no leader")).mockResolvedValueOnce(undefined);
+		fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("no leader");
+		fireEvent.click(screen.getByRole("button", { name: "Save Settings" }));
+		expect(await screen.findByRole("heading", { name: "Night shift" })).toBeInTheDocument();
+		expect(mockPut.mock.calls.at(-1)?.[1]).toMatchObject({ name: "Night shift", description: "", widgets: dashboard.widgets });
+	});
+
+	it("starts from a template, and says when creating failed", async () => {
+		const template = { id: "t", name: "Overview", description: "Key numbers", refresh_sec: 30, widgets: dashboard.widgets };
+		mockGet.mockResolvedValue([template]);
+		renderAt("/dashboards/new");
+		fireEvent.change(await screen.findByLabelText("Start with"), { target: { value: "t" } });
+		mockPost.mockRejectedValueOnce(new Error("quota reached"));
+		fireEvent.click(screen.getByRole("button", { name: "Create Dashboard" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("quota reached");
+		expect(mockPost).toHaveBeenLastCalledWith("/dashboards", expect.objectContaining({ name: "Overview", widgets: dashboard.widgets }));
 	});
 });

@@ -1,18 +1,72 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"strings"
+	"text/tabwriter"
 
 	"github.com/AnubisWatch/anubiswatch/internal/api"
 )
 
-func summonNode() {
+// clusterRequest calls the running server and returns its answer, which the
+// caller closes. Only a running server knows or can change the cluster's
+// members: they live in the Raft log, and nothing in the data directory of a
+// stopped server stands in for them.
+func clusterRequest(method, path string, body []byte) (*http.Response, error) {
+	apiURL, token := getAPIURL(), getAPIToken()
+	if token == "" {
+		return nil, fmt.Errorf("not signed in to the server at %s: run `anubis login` first", apiURL)
+	}
+	req, err := http.NewRequestWithContext(context.Background(), method, apiURL+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("the server at %s cannot be reached, and only a running server can do this: %w", apiURL, err)
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	var refusal struct {
+		Error string `json:"error"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&refusal) != nil || refusal.Error == "" {
+		refusal.Error = "unexpected answer from " + apiURL
+	}
+	hint := ""
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		hint = "\nSign in again with `anubis login`."
+	case refusal.Error == api.ErrClusterDisabled.Error():
+		hint = "\nSet up a cluster with `anubis cluster init` (experimental)."
+	}
+	return nil, fmt.Errorf("%s (HTTP %d)%s", refusal.Error, resp.StatusCode, hint)
+}
+
+func exitOnError(err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func summonNode()  { exitOnError(summon()) }
+func banishNode()  { exitOnError(banish()) }
+func showCluster() { exitOnError(printCluster()) }
+
+func summon() error {
 	if len(os.Args) < 3 {
 		fmt.Fprintf(os.Stderr, "Usage: anubis summon <address> [--name <node-id>] [--region <region>]\n")
 		os.Exit(1)
@@ -20,7 +74,7 @@ func summonNode() {
 
 	addr := os.Args[2]
 	nodeID := ""
-	region := "default"
+	region := ""
 	regionSet := false
 
 	// Parse flags
@@ -42,60 +96,30 @@ func summonNode() {
 
 	fmt.Printf("⚖️  Summoning Jackal at %s...\n", addr)
 
-	// Try API first. Without --name the server asks the node at addr for its
-	// real node ID, so the member is recorded under the ID it actually uses.
-	apiURL := getAPIURL()
-	token := getAPIToken()
-
-	if token != "" {
-		body := map[string]string{"address": addr}
-		if nodeID != "" {
-			body["node_id"] = nodeID
-		}
-		if regionSet {
-			body["region"] = region
-		}
-		reqBody, _ := json.Marshal(body)
-		resp, err := httpPost(apiURL+"/api/v1/cluster/nodes", "application/json", reqBody, token)
-		if err == nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated) {
-			var added struct {
-				NodeID string `json:"node_id"`
-			}
-			_ = json.NewDecoder(resp.Body).Decode(&added)
-			resp.Body.Close()
-			fmt.Printf("✓ Node '%s' added to cluster successfully via API\n", firstNonEmptyString(added.NodeID, nodeID, addr))
-			return
-		}
-		if resp != nil {
-			resp.Body.Close()
-		}
+	// Without --name the server asks the node at addr for its real node ID, so
+	// the member is recorded under the ID it actually uses.
+	body := map[string]string{"address": addr}
+	if nodeID != "" {
+		body["node_id"] = nodeID
 	}
-
-	// The offline fallback cannot ask the node, so it derives an ID.
-	if nodeID == "" {
-		nodeID = strings.ReplaceAll(addr, ":", "-")
-		nodeID = strings.ReplaceAll(nodeID, ".", "-")
+	if regionSet {
+		body["region"] = region
 	}
-
-	// Fall back to direct storage
-	store, err := openLocalStorage()
+	reqBody, _ := json.Marshal(body)
+	resp, err := clusterRequest(http.MethodPost, "/api/v1/cluster/nodes", reqBody)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error opening storage: %v\n", err)
-		os.Exit(1)
+		return err
 	}
-	defer store.Close()
-
-	ctx := context.Background()
-	if err := store.SaveJackal(ctx, nodeID, addr, region); err != nil {
-		fmt.Fprintf(os.Stderr, "Error saving node: %v\n", err)
-		os.Exit(1)
+	defer resp.Body.Close()
+	var added struct {
+		NodeID string `json:"node_id"`
 	}
-
-	fmt.Printf("✓ Node '%s' added to cluster configuration\n", nodeID)
-	fmt.Println("\nNote: Cluster changes require a server restart to take full effect.")
+	_ = json.NewDecoder(resp.Body).Decode(&added)
+	fmt.Printf("✓ Node '%s' added to cluster successfully via API\n", firstNonEmptyString(added.NodeID, nodeID, addr))
+	return nil
 }
 
-func banishNode() {
+func banish() error {
 	if len(os.Args) < 3 {
 		fmt.Fprintf(os.Stderr, "Usage: anubis banish <node-id>\n")
 		os.Exit(1)
@@ -104,139 +128,65 @@ func banishNode() {
 	nodeID := os.Args[2]
 	fmt.Printf("⚖️  Banishing Jackal %s...\n", nodeID)
 
-	// Try API first
-	apiURL := getAPIURL()
-	token := getAPIToken()
-
-	if token != "" {
-		req, err := http.NewRequestWithContext(context.Background(), "DELETE", apiURL+"/api/v1/cluster/nodes/"+url.PathEscape(nodeID), nil)
-		if err == nil {
-			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err := http.DefaultClient.Do(req)
-			if err == nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent) {
-				resp.Body.Close()
-				fmt.Printf("✓ Node '%s' removed from cluster via API\n", nodeID)
-				return
-			}
-			if resp != nil {
-				resp.Body.Close()
-			}
-		}
-	}
-
-	// Fall back to direct storage
-	store, err := openLocalStorage()
+	resp, err := clusterRequest(http.MethodDelete, "/api/v1/cluster/nodes/"+url.PathEscape(nodeID), nil)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error opening storage: %v\n", err)
-		os.Exit(1)
+		return err
 	}
-	defer store.Close()
-
-	// Delete the node from storage
-	key := fmt.Sprintf("system/jackals/%s", nodeID)
-	if err := store.Delete(key); err != nil {
-		fmt.Fprintf(os.Stderr, "Error removing node: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("✓ Node '%s' removed from cluster configuration\n", nodeID)
-	fmt.Println("\nNote: Cluster changes require a server restart to take full effect.")
+	resp.Body.Close()
+	fmt.Printf("✓ Node '%s' removed from cluster via API\n", nodeID)
+	return nil
 }
 
-func showCluster() {
+func printCluster() error {
 	fmt.Println("⚖️  AnubisWatch Necropolis — Cluster Status")
 	fmt.Println("────────────────────────────────────────────")
 	fmt.Println()
 
-	// Try API first
-	apiURL := getAPIURL()
-	token := getAPIToken()
-
-	var clusterData api.ClusterStatus
-	useAPI := false
-
-	if token != "" {
-		resp, err := httpGet(apiURL+"/api/v1/cluster/status", token)
-		if err == nil && resp.StatusCode == http.StatusOK {
-			if err := json.NewDecoder(resp.Body).Decode(&clusterData); err == nil {
-				useAPI = true
-			}
-		}
-		if resp != nil {
-			resp.Body.Close()
-		}
+	var status api.ClusterStatus
+	if err := clusterGet("/api/v1/cluster/status", &status); err != nil {
+		return err
 	}
-
-	if useAPI && !clusterData.IsClustered && clusterData.NodeID == "" {
+	if !status.IsClustered && (status.NodeID == "" || status.NodeID == "standalone") {
 		fmt.Println("Standalone: this server is not part of a cluster.")
 		fmt.Println()
 		fmt.Println("Use 'anubis cluster init' to set one up (experimental).")
-		return
+		return nil
 	}
+	fmt.Printf("%-16s %s\n", "Raft State:", status.State)
+	fmt.Printf("%-16s %s\n", "Current Node:", status.NodeID)
+	fmt.Printf("%-16s %s\n", "Current Leader:", firstNonEmptyString(status.Leader, "none"))
+	fmt.Printf("%-16s %d\n", "Term:", status.Term)
+	fmt.Printf("%-16s %d\n", "Peer Count:", status.PeerCount)
+	fmt.Printf("%-16s %v\n", "Clustered:", status.IsClustered)
 
-	if useAPI {
-		// Display API data
-		fmt.Printf("%-16s %s\n", "Raft State:", clusterData.State)
-		fmt.Printf("%-16s %s\n", "Current Node:", clusterData.NodeID)
-		fmt.Printf("%-16s %s\n", "Current Leader:", clusterData.Leader)
-		fmt.Printf("%-16s %d\n", "Term:", clusterData.Term)
-		fmt.Printf("%-16s %d\n", "Peer Count:", clusterData.PeerCount)
-		fmt.Printf("%-16s %v\n", "Clustered:", clusterData.IsClustered)
-	} else {
-		// Fall back to storage
-		store, err := openLocalStorage()
-		if err != nil {
-			// Used to print invented "Standalone / Term 1 / Pharaoh" output.
-			fmt.Fprintf(os.Stderr, "Error: cannot reach the server at %s and cannot open local storage: %v\n", getAPIURL(), err)
-			fmt.Fprintln(os.Stderr, "Start the server, or run `anubis login` if it requires authentication.")
-			os.Exit(1)
-		}
-		defer store.Close()
-
-		ctx := context.Background()
-		jackals, err := store.ListJackals(ctx)
-		if err != nil {
-			jackals = make(map[string]map[string]string)
-		}
-
-		// Get Raft state if available
-		currentTerm, votedFor, _ := store.GetRaftState(ctx)
-		if currentTerm == 0 {
-			currentTerm = 1
-		}
-
-		nodeCount := len(jackals) + 1 // +1 for this node
-
-		fmt.Printf("%-16s %s\n", "Raft State:", "Standalone")
-		fmt.Printf("%-16s %d\n", "Term:", currentTerm)
-		fmt.Printf("%-16s %d\n", "Nodes:", nodeCount)
-		if votedFor != "" {
-			fmt.Printf("%-16s %s\n", "Voted For:", votedFor)
-		}
-		fmt.Println()
-		fmt.Println("Jackals:")
-		fmt.Println("  ID              Region    Address           Role")
-		fmt.Println("  ──────────────  ────────  ────────────────  ────────")
-
-		// Show this node
-		fmt.Printf("  %-14s  %-8s  %-16s  %-8s\n", "(this node)", "default", "localhost:7946", "Pharaoh")
-
-		// Show other nodes
-		for id, node := range jackals {
-			region := node["region"]
-			if region == "" {
-				region = "default"
-			}
-			address := node["address"]
-			if address == "" {
-				address = "unknown"
-			}
-			fmt.Printf("  %-14s  %-8s  %-16s  %-8s\n", truncate(id, 14), region, address, "Jackal")
-		}
+	var peers []api.ClusterPeer
+	if err := clusterGet("/api/v1/cluster/peers", &peers); err != nil {
+		return fmt.Errorf("the members could not be listed: %w", err)
 	}
+	fmt.Println()
+	table := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(table, "NODE ID\tADDRESS\tREGION\tSTATE\tVERSION")
+	for _, p := range peers {
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", p.ID, firstNonEmptyString(p.Address, "-"),
+			firstNonEmptyString(p.Region, "-"), firstNonEmptyString(p.State, "unknown"), firstNonEmptyString(p.Version, "-"))
+	}
+	_ = table.Flush()
 
 	fmt.Println()
-	fmt.Println("Use 'anubis summon <address>' to add nodes to the cluster.")
+	fmt.Println("Add a node with 'anubis summon <address>', remove one with 'anubis banish <node-id>'.")
+	return nil
+}
+
+func clusterGet(path string, into any) error {
+	resp, err := clusterRequest(http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
+		return fmt.Errorf("unexpected answer from %s: %w", getAPIURL(), err)
+	}
+	return nil
 }
 
 func firstNonEmptyString(values ...string) string {

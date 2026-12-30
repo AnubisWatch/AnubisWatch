@@ -695,9 +695,10 @@ test.describe('AnubisWatch E2E Smoke', () => {
         target: '127.0.0.1:443',
         fill: async (dialog) => {
           await dialog.getByLabel('gRPC Service Name').fill('grpc.health.v1.Health')
+          await dialog.getByLabel('Connect with TLS').check()
         },
         expectPayload: (payload) => {
-          expect(payload.grpc).toEqual({ service: 'grpc.health.v1.Health', metadata: {} })
+          expect(payload.grpc).toEqual({ service: 'grpc.health.v1.Health', tls: true, metadata: {} })
         },
       },
       {
@@ -818,7 +819,7 @@ test.describe('AnubisWatch E2E Smoke', () => {
           await form.getByLabel('gRPC Service Name').fill('grpc.health.v1.Health')
         },
         expectPayload: (payload) => {
-          expect(payload.grpc).toEqual({ service: 'grpc.health.v1.Health', metadata: {} })
+          expect(payload.grpc).toEqual({ service: 'grpc.health.v1.Health', tls: false, metadata: {} })
         },
       },
       {

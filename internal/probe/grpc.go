@@ -136,11 +136,9 @@ func (c *gRPCChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgmen
 	if !cfg.TLS {
 		scheme = "http"
 	}
-	path := "/grpc.health.v1.Health/Check"
-	if cfg.Service != "" {
-		path = fmt.Sprintf("/grpc.health.v1.Health/Check?service=%s", cfg.Service)
-	}
-	url := fmt.Sprintf("%s://%s%s", scheme, soul.Target, path)
+	// The service name travels in the request message. gRPC servers route on the
+	// whole path, so a query string would name a method that does not exist.
+	url := fmt.Sprintf("%s://%s/grpc.health.v1.Health/Check", scheme, soul.Target)
 
 	// Build request body (protobuf HealthCheckRequest)
 	body := buildGRPCHealthCheckRequest(cfg.Service)

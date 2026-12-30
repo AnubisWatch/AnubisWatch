@@ -11,7 +11,7 @@ func TestNegativeConditionTiming(t *testing.T) {
 		if x < -1 {
 			c = AlertCondition{Type: "failure_rate", Window: Duration{Duration: -time.Minute}}
 		}
-		return (AlertRule{Name: "r", Channels: []string{"c"}, Conditions: []AlertCondition{c}}).Validate() == nil
+		return (AlertRule{Name: "r", Channels: []string{"c"}, Conditions: []AlertCondition{c}}).ValidateMetrics() == nil
 	}
 	for _, tc := range []struct {
 		input int

@@ -114,20 +114,9 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	// Expand environment variables: ${VAR} and ${VAR:-default}
-	expanded := expandEnvVars(string(data))
-
-	var config Config
-
-	// Try YAML first, then JSON
-	if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {
-		if err := yaml.Unmarshal([]byte(expanded), &config); err != nil {
-			return nil, fmt.Errorf("failed to parse YAML config: %w", err)
-		}
-	} else {
-		if err := json.Unmarshal([]byte(expanded), &config); err != nil {
-			return nil, fmt.Errorf("failed to parse JSON config: %w", err)
-		}
+	config, err := parseConfig(path, string(data))
+	if err != nil {
+		return nil, err
 	}
 
 	// Apply environment variable overrides
@@ -141,7 +130,106 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 
-	return &config, nil
+	return config, nil
+}
+
+// isYAMLPath reports whether the config file at path is YAML; others are JSON.
+func isYAMLPath(path string) bool {
+	return strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")
+}
+
+// parseConfig expands environment references in text and decodes it.
+func parseConfig(path, text string) (*Config, error) {
+	decode := func(expanded string) (*Config, error) {
+		var config Config
+		format, unmarshal := "JSON", json.Unmarshal
+		if isYAMLPath(path) {
+			format, unmarshal = "YAML", yaml.Unmarshal
+		}
+		if err := unmarshal([]byte(expanded), &config); err != nil {
+			return nil, fmt.Errorf("failed to parse %s config: %w", format, err)
+		}
+		if err := config.enableByDefault([]byte(expanded), unmarshal); err != nil {
+			return nil, fmt.Errorf("failed to parse %s config: %w", format, err)
+		}
+		return &config, nil
+	}
+	config, err := decode(expandEnvVars(text))
+	if err == nil {
+		return config, nil
+	}
+	// A quote or backslash in a variable, such as a password, ends or alters
+	// the string that holds the reference. Only then escape the values, so
+	// that every config that already loads keeps its meaning.
+	if escaped, escErr := decode(expandEnvVarsQuoted(text)); escErr == nil {
+		return escaped, nil
+	}
+	return nil, err
+}
+
+// expandEnvVarsQuoted is expandEnvVars with each value escaped for the quoted
+// string its reference stands in.
+func expandEnvVarsQuoted(s string) string {
+	var out strings.Builder
+	last := 0
+	for _, m := range envVarRegex.FindAllStringIndex(s, -1) {
+		value := expandEnvVars(s[m[0]:m[1]])
+		switch enclosingQuote(s[strings.LastIndexByte(s[:m[0]], '\n')+1 : m[0]]) {
+		case '"':
+			if b, err := json.Marshal(value); err == nil {
+				value = string(b[1 : len(b)-1])
+			}
+		case '\'':
+			value = strings.ReplaceAll(value, "'", "''")
+		}
+		out.WriteString(s[last:m[0]])
+		out.WriteString(value)
+		last = m[1]
+	}
+	out.WriteString(s[last:])
+	return out.String()
+}
+
+// enclosingQuote returns the quote still open at the end of a line's prefix.
+func enclosingQuote(prefix string) byte {
+	var open byte
+	for i := 0; i < len(prefix); i++ {
+		switch c := prefix[i]; {
+		case open == '"' && c == '\\':
+			i++
+		case open == c:
+			open = 0
+		case open == 0 && (c == '"' || c == '\'') && (i == 0 || strings.IndexByte(" \t:,[{", prefix[i-1]) >= 0):
+			open = c
+		}
+	}
+	return open
+}
+
+// enableByDefault enables the souls and journeys whose entry in the config text
+// has no "enabled" key, which decodes like an explicit false.
+func (c *Config) enableByDefault(text []byte, unmarshal func([]byte, any) error) error {
+	type entry struct {
+		Enabled *bool `json:"enabled" yaml:"enabled"`
+	}
+	var present struct {
+		Souls    []entry `json:"souls" yaml:"souls"`
+		Journeys []entry `json:"journeys" yaml:"journeys"`
+	}
+	if err := unmarshal(text, &present); err != nil {
+		return err
+	}
+	for i, soul := range present.Souls {
+		if soul.Enabled == nil && i < len(c.Souls) {
+			c.Souls[i].Enabled = true
+		}
+	}
+	for i, journey := range present.Journeys {
+		if journey.Enabled == nil && i < len(c.Journeys) {
+			c.Journeys[i].Enabled = true
+		}
+	}
+	return nil
 }
 
 // expandEnvVars expands ${VAR}, ${VAR:-default}, and ${VAR:+alternate} syntax in config.
@@ -288,9 +376,6 @@ func (c *Config) setDefaults() {
 	if c.Necropolis.BindAddr == "" {
 		c.Necropolis.BindAddr = "0.0.0.0:7946"
 	}
-	if c.Necropolis.Discovery.Mode == "" {
-		c.Necropolis.Discovery.Mode = "mdns"
-	}
 	if c.Necropolis.Raft.ElectionTimeout.Duration == 0 {
 		c.Necropolis.Raft.ElectionTimeout.Duration = 1000 * 1e6 // 1000ms
 	}
@@ -326,6 +411,14 @@ func (c *Config) setDefaults() {
 	}
 	if c.Necropolis.Distribution.RebalanceInterval.Duration == 0 {
 		c.Necropolis.Distribution.RebalanceInterval.Duration = 60 * 1e9 // 60s
+	}
+
+	// Protocol defaults match the REST creation path. A heartbeat soul must
+	// name its token: a generated one would change on every start.
+	for i := range c.Souls {
+		if soul := &c.Souls[i]; soul.Type != CheckHeartbeat {
+			soul.ApplyDefaults()
+		}
 	}
 
 	// Journey defaults match the REST creation path.
@@ -484,15 +577,12 @@ func (c *Config) validate() error {
 		return fmt.Errorf("config error: server.grpc_port must be 0, server.tls.enabled must be true, or server.host must be a loopback IP in %q; bearer-token gRPC must not use plaintext transport", environment)
 	}
 
-	// K9: gossip messages are authenticated by a shared-secret HMAC. With no
-	// secret the receiver accepts unsigned messages, so anyone who can reach
-	// the gossip port can inject peers. Fail fast here with an actionable
-	// message; raft.NewDiscovery enforces the same rule at startup for
-	// clustering enabled via CLI flags (which are applied after validation).
-	// Discovery mode "manual" never gossips, so it is exempt.
-	if c.Necropolis.Enabled && !c.Necropolis.SingleNode && c.Necropolis.gossips() &&
-		strings.TrimSpace(c.Necropolis.ClusterSecret) == "" {
-		return fmt.Errorf("config error: necropolis.cluster_secret must be set when necropolis.enabled is true and peer discovery is active (set ANUBIS_CLUSTER_SECRET, or use necropolis.discovery.mode=\"manual\" to disable gossip)")
+	// K9. Flags can still turn a node into a cluster member, so the server
+	// checks again once it has applied them.
+	if c.Necropolis.Enabled {
+		if err := c.Necropolis.CheckSecret(); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -526,6 +616,24 @@ func SaveConfig(path string, config *Config) error {
 		return err
 	}
 	return nil
+}
+
+// DefaultConfigFromEnv is the configuration of a server without a config file:
+// the defaults with the environment variables applied to them, as they are to
+// a file.
+func DefaultConfigFromEnv() (*Config, error) {
+	c := GenerateDefaultConfig()
+	c.applyEnvOverrides()
+	// Without a file a cluster has always been allowed to run without a secret.
+	c.Necropolis.Discovery.Mode = "manual"
+	c.setDefaults()
+	if err := c.Server.validate(); err != nil {
+		return nil, err
+	}
+	if err := c.Storage.validate(); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // GenerateDefaultConfig creates a default configuration file

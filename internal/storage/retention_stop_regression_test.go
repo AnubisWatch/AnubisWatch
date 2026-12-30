@@ -21,7 +21,9 @@ func TestAuditRetentionRepeatedStop(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rm := NewRetentionManager(nil, core.RetentionConfig{Day: "unlimited"}, "", newTestLogger())
+			db := newTestDB(t)
+			defer db.Close()
+			rm := NewRetentionManager(db, core.RetentionConfig{Day: "unlimited"}, "", newTestLogger())
 			rm.Start()
 			stopped := make(chan bool, 1)
 			go func() { stopped <- auditRetentionStopPanic(rm) }()

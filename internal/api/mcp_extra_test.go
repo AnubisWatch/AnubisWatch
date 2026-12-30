@@ -369,7 +369,7 @@ func TestMCPServer_handleReadResource_HandlerError(t *testing.T) {
 		Method: "resources/read",
 		Params: json.RawMessage(`{"uri": "test://error"}`),
 	}
-	resp := server.handleReadResource(req)
+	resp := server.handleReadResource(context.Background(), req)
 	if resp == nil {
 		t.Fatal("Expected non-nil response")
 	}

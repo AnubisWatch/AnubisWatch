@@ -146,8 +146,9 @@ func (s Soul) Validate() error {
 
 // ApplyDefaults fills in the protocol block and the fields API clients most
 // often leave out, so a minimal {"name","type","target"} soul is valid:
-// HTTP defaults to GET expecting 200, DNS to an A lookup, and every other
-// type gets an empty protocol block. Explicit values are never overwritten.
+// HTTP defaults to GET expecting 200, DNS to an A lookup, a TLS check without
+// a block to the 30 and 7 day expiry thresholds, and every other type gets an
+// empty protocol block. Explicit values are never overwritten.
 func (s *Soul) ApplyDefaults() {
 	switch s.Type {
 	case CheckHTTP:
@@ -199,7 +200,7 @@ func (s *Soul) ApplyDefaults() {
 		}
 	case CheckTLS:
 		if s.TLS == nil {
-			s.TLS = &TLSConfig{}
+			s.TLS = &TLSConfig{ExpiryWarnDays: 30, ExpiryCriticalDays: 7}
 		}
 	case CheckHeartbeat:
 		// crypto/rand does not fail on supported platforms; a soul left
@@ -786,8 +787,26 @@ func WriteOutcomeUnknown(err error) bool {
 	return errors.As(err, &raftErr) && raftErr.Code == ErrLeadershipLost
 }
 
+// RecordTooLargeError reports a write that does not fit in one storage record.
+type RecordTooLargeError struct {
+	Limit int // bytes, as encoded for the write-ahead log
+}
+
+func (e *RecordTooLargeError) Error() string {
+	return fmt.Sprintf("record too large: exceeds the maximum encoded size of %d bytes", e.Limit)
+}
+
+// IsRecordTooLarge reports whether err means that a write was refused for its
+// size, here or by the cluster's leader. Repeating it cannot succeed.
+func IsRecordTooLarge(err error) bool {
+	var tooLarge *RecordTooLargeError
+	var raftErr *RaftError
+	return errors.As(err, &tooLarge) || errors.As(err, &raftErr) && raftErr.Code == ErrRecordTooLarge
+}
+
 // Common Raft error codes
 const (
+	ErrRecordTooLarge     = "RECORD_TOO_LARGE"
 	ErrNotLeader          = "NOT_LEADER"
 	ErrNoLeader           = "NO_LEADER"
 	ErrLeadershipLost     = "LEADERSHIP_LOST"

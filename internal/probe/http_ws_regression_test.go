@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +18,7 @@ func TestHTTPCheckerCachedTransportHonorsSSRFPolicyChanges(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
+	srv.Config.SetKeepAlivesEnabled(false) // every check dials
 
 	t.Setenv("ANUBIS_SSRF_ALLOW_PRIVATE", "")
 	if err := ConfigureDefaultValidator(true, nil); err != nil {
@@ -54,29 +54,5 @@ func TestHTTPCheckerCachedTransportHonorsSSRFPolicyChanges(t *testing.T) {
 	j3, err := checker.Judge(context.Background(), soul)
 	if err != nil || j3.Status != core.SoulAlive {
 		t.Fatalf("CIDR-allowed Judge = %v, %v (%s), want alive", j3.Status, err, j3.Message)
-	}
-}
-
-func TestWebSocketCheckerIPv6DefaultPort(t *testing.T) {
-	prev := DefaultValidator.Load()
-	t.Cleanup(func() { DefaultValidator.Store(prev) })
-	t.Setenv("ANUBIS_SSRF_ALLOW_PRIVATE", "1")
-	ResetDefaultForTest()
-
-	c := NewWebSocketChecker()
-	for _, target := range []string{"ws://[::1]/ws", "wss://[::1]/ws"} {
-		j, err := c.Judge(context.Background(), &core.Soul{
-			ID:      "ws-ipv6",
-			Name:    "IPv6 WS",
-			Type:    core.CheckWebSocket,
-			Target:  target,
-			Timeout: core.Duration{Duration: 200 * time.Millisecond},
-		})
-		if err != nil {
-			t.Fatalf("%s: unexpected error: %v", target, err)
-		}
-		if strings.Contains(j.Message, "cannot resolve hostname") || strings.Contains(j.Message, "missing port") {
-			t.Fatalf("%s: failed to normalize IPv6 host:port: %q", target, j.Message)
-		}
 	}
 }

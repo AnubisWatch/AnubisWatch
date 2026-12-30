@@ -131,10 +131,34 @@ silently falling back.
 
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
-| `path` | string | - | **Yes** | Path to CobaltDB data directory |
+| `path` | string | - | **Yes** | Path to the data directory |
+| `engine` | string | - | No | `feather` or `sqlite`, see [Storage engines](#storage-engines). Unset keeps the engine the data directory already uses (`feather` for a new one). `ANUBIS_STORAGE_ENGINE` sets it when the file does not |
 | `encryption` | object | - | No | Disk encryption settings |
 | `timeseries` | object | - | No | Time-series compaction rules |
 | `retention` | object | - | No | Data retention policies |
+
+### Storage engines
+
+| Engine | Data | Use it for |
+|--------|------|------------|
+| `feather` | `wal.log`, with all data in memory while the server runs | the default; small installations |
+| `sqlite` (experimental) | `anubis.db`, an SQLite database on disk with a small cache in memory | many monitors or a long history |
+
+To change the engine, set `storage.engine` and restart. The server converts the
+data before it starts and keeps the previous file next to it
+(`wal.log.before-sqlite` or `anubis.db.before-feather`); delete that file once
+you are satisfied. Going back works the same way and takes everything recorded
+since with it. Make a backup first, and leave free disk space for a second copy
+of the data.
+
+With `sqlite`, `wal.log` is a directory with a note in it. It keeps versions
+from before v0.6.0, which know only that file, from starting without data. To
+go back to such a version, set `engine: feather` and start the current version
+once before.
+
+Encryption covers the values under both engines. The keys, which hold workspace,
+monitor and record IDs and times, are not encrypted. The nodes of a cluster may use
+different engines.
 
 ### `storage.encryption` Block
 
@@ -164,11 +188,14 @@ start.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `raw` | duration | `2160h` | Keep raw check results (judgments) |
+| `raw` | duration | `2160h` | Keep raw check results (judgments) and journey runs |
 | `minute` | duration | `720h` | Keep 1-minute summaries |
 | `five` | duration | `2160h` | Keep 5-minute summaries |
 | `hour` | duration | `8760h` | Keep hourly summaries |
 | `day` | duration | `unlimited` | Keep daily summaries |
+
+Incidents are deleted 366 days after they were resolved; this period is fixed.
+An SLA report over older periods does not count them.
 
 Status pages (90 days of uptime bars), soul logs and dashboard queries read raw
 check results, so a `raw` period shorter than 90 days leaves gaps in them.
@@ -211,10 +238,10 @@ storage:
 | `enabled` | boolean | `false` | No | Enable cluster mode |
 | `node_name` | string | Auto-generated | No | Human-readable node name |
 | `region` | string | `"default"` | No | Geographic region for routing |
-| `bind_addr` | string | `"0.0.0.0:7946"` | No | Address to bind Raft/gossip |
+| `bind_addr` | string | `"0.0.0.0:7946"` | No | Address to bind Raft |
 | `advertise_addr` | string | Auto-detected | No | `host:port` the other nodes reach this one at (`--advertise-addr`, `ANUBIS_ADVERTISE_ADDR`). A specific `bind_addr` is announced as it is; for a wildcard bind, the address this host uses to reach the join target or its default route. Set it behind NAT or when addresses change |
-| `cluster_secret` | string | - | Conditional | Shared HMAC secret. It authenticates gossip and **every Raft RPC** (votes, pre-votes, AppendEntries, heartbeats, snapshots, forwarded writes, joins); see *Cluster traffic authentication* below. Must be identical on every node. Without it cluster traffic is unauthenticated and the node logs a warning at startup. Leave empty in single-node mode (`anubis serve --single`); the Helm chart enforces presence when `config.necropolis.enabled=true` |
-| `discovery` | object | - | No | Node discovery configuration |
+| `cluster_secret` | string | - | Conditional | Shared HMAC secret. It authenticates **every Raft RPC** (votes, pre-votes, AppendEntries, heartbeats, snapshots, forwarded writes, joins); see *Cluster traffic authentication* below. Must be identical on every node. A cluster without it does not start unless `discovery.mode` is `manual`; its traffic is then unauthenticated and the node logs a warning at startup. Leave empty in single-node mode (`anubis serve --single`); the Helm chart enforces presence when `config.necropolis.enabled=true` |
+| `discovery` | object | - | No | Left over from automatic discovery, which was removed |
 | `raft` | object | - | No | Raft consensus tuning |
 | `distribution` | object | - | No | How souls are shared between nodes |
 
@@ -299,8 +326,8 @@ a different or missing secret cannot talk to the cluster. TLS
 
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
-| `mode` | string | `"gossip"` | No | `mdns`, `gossip`, or `manual` |
-| `seeds` | array | - | Conditional | Seed nodes for gossip/manual |
+| `mode` | string | - | No | `manual` allows a cluster without a `cluster_secret`, on a trusted network only. Any other value has no effect: nodes no longer look for each other, list the members in `raft.join` or `raft.peers` |
+| `seeds` | array | - | No | Not used; the server logs a warning when it is set. Use `raft.join` |
 
 ### `necropolis.raft` Block
 
@@ -317,7 +344,9 @@ necropolis:
   enabled: false
 ```
 
-### Example: 3-Node Cluster with Gossip
+### Example: 3-Node Cluster
+
+The first node, once, forms the cluster:
 
 ```yaml
 necropolis:
@@ -328,29 +357,30 @@ necropolis:
   advertise_addr: "203.0.113.10:7946"
   cluster_secret: "${ANUBIS_CLUSTER_SECRET}"
   discovery:
-    mode: "gossip"
-    seeds:
-      - "jackal-us-01.example.com:7946"
-      - "jackal-apac-01.example.com:7946"
+    mode: "manual"
   raft:
-    election_timeout: 1000ms
-    heartbeat_timeout: 300ms
+    bootstrap: true
 ```
 
-### Example: Manual Discovery
+Every other node joins it, with the same secret and its own name and address:
 
 ```yaml
 necropolis:
   enabled: true
   node_name: "jackal-us-01"
   region: "us-east"
+  bind_addr: "0.0.0.0:7946"
+  advertise_addr: "203.0.113.20:7946"
   cluster_secret: "${ANUBIS_CLUSTER_SECRET}"
   discovery:
     mode: "manual"
-    seeds:
-      - "10.0.1.10:7946"
-      - "10.0.1.11:7946"
+  raft:
+    join: ["203.0.113.10:7946"]
 ```
+
+A node with neither `raft.join` nor `raft.peers` forms a cluster of its own:
+it checks every monitor and sends every alert by itself. Once all three run,
+`anubis necropolis` lists all three on each of them.
 
 ---
 
@@ -429,7 +459,10 @@ mail:
 The configured `admin_password` seeds the account on first start. A password
 changed later (dashboard **Settings → Change Password** or the API) is stored
 hashed in `<storage.path>/sessions.json` and takes precedence over the config
-file after a restart. To recover a lost password, stop the server and run:
+file after a restart, until `admin_password` itself is changed: the new value
+then applies from the next start and signs the admin out everywhere. Naming
+another account in `admin_email` makes it an owner of `default`. Passwords are
+12 to 72 bytes long. To recover a lost password, stop the server and run:
 
 ```bash
 anubis admin reset-password            # prompts; or --password-stdin
@@ -473,22 +506,33 @@ pending invitations per workspace when `tenants.enabled` is set.
 | `issuer` | string | - | **Yes** | OIDC issuer URL |
 | `client_id` | string | - | **Yes** | OAuth client ID |
 | `client_secret` | string | - | **Yes** | OAuth client secret |
-| `redirect_uri` | string | Auto-generated | No | Callback URL |
-| `scopes` | array | `["openid", "email", "profile"]` | No | OAuth scopes |
+| `redirect_url` | string | - | **Yes** | Callback URL registered at the provider: `<server URL>/api/v1/auth/oidc/callback`. The scopes are always `openid profile email` |
 | `allow_unverified_email` | boolean | `false` | No | Accept identities without `email_verified: true`. Accounts are matched by email, so leave this off unless the provider never sends the claim and verifies addresses itself |
 
 ### `auth.ldap` Block
 
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
-| `host` | string | - | **Yes** | LDAP server hostname |
-| `port` | integer | `389` | No | LDAP port (389 or 636 for LDAPS) |
-| `use_tls` | boolean | `false` | No | Use LDAPS |
+| `url` | string | - | **Yes** | `ldaps://host:636`, or `ldap://host:389` |
 | `base_dn` | string | - | **Yes** | Base DN for searches |
-| `bind_dn` | string | - | Conditional | Service account DN |
-| `bind_password` | string | - | Conditional | Service account password |
-| `user_filter` | string | `(uid=%s)` | No | LDAP filter for user lookup |
-| `group_dn` | string | - | No | Required group DN |
+| `bind_dn` | string | - | No | Service account DN, used to look up the display name. If it contains `{{mail}}`, it is instead the pattern of the users' own DN |
+| `bind_password` | string | - | With `bind_dn` | Service account password |
+| `user_filter` | string | `(mail={{mail}})` | No | Filter for the display-name lookup; `{{mail}}` is the address the user signs in with |
+| `required_group` | string | - | No | Full DN of a group. Only its direct members may sign in; empty admits every directory user |
+
+A user signs in by binding as `CN=<part before the @>,<base_dn>`, or as the
+`{{mail}}` pattern in `bind_dn`. **Without `required_group` every directory user
+who can bind that way may sign in** and becomes a viewer of the `default`
+workspace. `user_filter` does not limit who may sign in.
+
+`required_group` looks for that same DN in the group's `member` or
+`uniqueMember` attribute. The service account must be able to read the group,
+or the users themselves without one. Members of a nested group, an Active
+Directory primary group (`Domain Users`) and `memberUid` groups do not count. A
+user the group does not list, or a group that cannot be read, is refused and
+the reason is in the server log. The group is checked at sign-in: a session
+that is already open lasts up to 24 hours. While the directory is unreachable
+only accounts with a local password can sign in.
 
 ### Example: Local Auth
 
@@ -509,11 +553,7 @@ auth:
     issuer: "https://accounts.google.com"
     client_id: "${GOOGLE_OAUTH_CLIENT_ID}"
     client_secret: "${GOOGLE_OAUTH_CLIENT_SECRET}"
-    redirect_uri: "https://anubis.example.com/oauth/callback"
-    scopes:
-      - "openid"
-      - "email"
-      - "profile"
+    redirect_url: "https://anubis.example.com/api/v1/auth/oidc/callback"
 ```
 
 ### Example: LDAP (Active Directory)
@@ -522,15 +562,17 @@ auth:
 auth:
   type: "ldap"
   ldap:
-    host: "dc01.example.com"
-    port: 636
-    use_tls: true
-    base_dn: "DC=example,DC=com"
+    url: "ldaps://dc01.example.com:636"
+    base_dn: "CN=Users,DC=example,DC=com"
     bind_dn: "CN=anubis,CN=Users,DC=example,DC=com"
     bind_password: "${LDAP_BIND_PASSWORD}"
-    user_filter: "(sAMAccountName=%s)"
-    group_dn: "CN=AnubisAdmins,CN=Users,DC=example,DC=com"
+    user_filter: "(userPrincipalName={{mail}})"
+    required_group: "CN=monitoring,OU=Groups,DC=example,DC=com"
 ```
+
+The administrator from `auth.local` always signs in with the local password,
+also while the directory is up. Directory users start as viewers; this
+administrator gives them other roles in the members list.
 
 ---
 
@@ -676,16 +718,16 @@ from the CLI.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `method` | string | `GET` | HTTP method |
-| `headers` | object | - | Custom headers |
+| `headers` | object | - | Custom headers; `Host` selects the virtual host |
 | `body` | string | - | Request body |
-| `valid_status` | array | `[200-299]` | Accepted status codes |
+| `valid_status` | array | `[200]` | Accepted status codes, each listed |
 | `body_contains` | string | - | Required body substring |
 | `body_regex` | string | - | Body regex pattern |
-| `json_path` | object | - | JSON path assertions |
-| `json_schema` | string | - | JSON Schema (draft 2020-12) |
+| `json_path` | object | - | JSON path assertions, such as `$.nodes[0].state` |
+| `json_schema` | string | - | JSON Schema limited to `type`, `required`, `properties` and `enum`; any other constraint fails the check |
 | `feather` | duration | - | Max response time budget |
-| `follow_redirects` | boolean | `true` | Follow redirects |
-| `max_redirects` | integer | `5` | Max redirect count |
+| `follow_redirects` | boolean | `false` | Follow redirects and check the final answer. Monitors added in the dashboard or with `anubis watch` have it on |
+| `max_redirects` | integer | `10` | Max redirect count |
 
 #### HTTP Example
 
@@ -713,9 +755,10 @@ souls:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `banner_match` | string | - | Expected banner regex |
-| `send` | string | - | Data to send (hex or text) |
-| `expect` | string | - | Expected response |
+| `banner_match` | string | - | Text the answer must contain, in any case |
+| `send` | string | - | Text to send |
+| `expect_regex` | string | - | Pattern the answer must match |
+| `protocol` | string | - | `postgres` or `mysql`: a handshake without credentials, instead of the other fields |
 
 #### TCP Example
 
@@ -728,7 +771,7 @@ souls:
     timeout: 5s
     tags: ["database", "critical"]
     tcp:
-      banner_match: "PostgreSQL"
+      protocol: postgres
 ```
 
 ### `dns` Block
@@ -737,7 +780,7 @@ souls:
 |-------|------|---------|-------------|
 | `record_type` | string | `A` | DNS record type |
 | `expected` | array | - | Expected values |
-| `nameservers` | array | System DNS | Nameservers to query |
+| `nameservers` | array | `8.8.8.8`, `1.1.1.1` | Nameservers to query. The next one is asked when one does not answer; with `propagation_check` all are |
 | `propagation_check` | boolean | `false` | Check propagation |
 | `propagation_threshold` | integer | `100` | Required agreement % |
 | `dnssec_validate` | boolean | `false` | Validate DNSSEC |
@@ -766,12 +809,12 @@ souls:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `expiry_warn_days` | integer | `30` | Days until warning |
-| `expiry_critical_days` | integer | `7` | Days until critical |
+| `expiry_warn_days` | integer | `30` | Days until warning. In a `tls` block that omits it: off |
+| `expiry_critical_days` | integer | `7` | Days until critical. In a `tls` block that omits it: off |
 | `min_protocol` | string | `TLS1.2` | Minimum TLS version |
 | `expected_issuer` | string | - | Expected CA issuer |
 | `check_ocsp` | boolean | `false` | Check OCSP stapling |
-| `min_key_bits` | integer | `2048` | Minimum key size |
+| `min_key_bits` | integer | - | Minimum key size. From 1024 up it is an RSA size, and an elliptic-curve key counts as the RSA key of equal strength |
 
 #### TLS Example
 
@@ -852,11 +895,12 @@ souls:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `count` | integer | `4` | Number of pings |
+| `count` | integer | `3` | Number of pings |
 | `interval` | duration | `200ms` | Between pings |
-| `max_loss_percent` | integer | `0` | Max packet loss % |
+| `max_loss_percent` | number | `0` | Loss above this is degraded; `0` sets no limit. Losing every packet is always down |
 | `feather` | duration | - | Latency budget |
-| `privileged` | boolean | `true` | Use raw sockets |
+| `ipv6` | boolean | `false` | Ping the name's IPv6 address |
+| `privileged` | boolean | `false` | Use raw sockets (needs `CAP_NET_RAW`) |
 
 #### ICMP Example
 
@@ -947,6 +991,8 @@ fi
 |-------|------|---------|----------|-------------|
 | `name` | string | - | **Yes** | Channel name |
 | `type` | string | - | **Yes** | Channel type |
+| `enabled` | bool | `true` | No | Whether the channel is used |
+| `server_alerts` | bool | `false` | No | Also report problems of the AnubisWatch servers themselves, such as low memory. Needs no rule |
 | `<type>` | object | - | **Yes** | Type-specific config |
 
 ### Supported Channel Types
@@ -971,7 +1017,7 @@ fi
 | `channel` | string | - | Override channel |
 | `username` | string | `AnubisWatch` | Bot username |
 | `icon_emoji` | string | `:anubis:` | Bot emoji icon |
-| `mention_on_critical` | array | - | Users/roles to mention |
+| `mention_on_critical` | array | - | Whom to mention in critical alerts: `@here`, `@channel`, a member ID (`U…`), a group ID (`S…`) or a name |
 
 #### Slack Example
 
@@ -1017,7 +1063,7 @@ channels:
 | `password` | string | - | SMTP password |
 | `from` | string | - | From address |
 | `to` | array | - | Recipients |
-| `subject_template` | string | - | Go template for subject |
+| `subject_template` | string | - | Subject with [placeholders](#template-placeholders) |
 
 #### Email Example
 
@@ -1043,8 +1089,7 @@ channels:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `integration_key` | string | - | PagerDuty integration key |
-| `severity_map` | object | - | Custom severity mapping |
-| `auto_resolve` | boolean | `true` | Auto-resolve an open incident on recovery and queue a recovery notification to the rule's channels |
+| `severity_map` | object | - | Alert severity to PagerDuty severity (`critical`, `error`, `warning`, `info`) |
 
 #### PagerDuty Example
 
@@ -1058,7 +1103,6 @@ channels:
         critical: "critical"
         warning: "warning"
         info: "info"
-      auto_resolve: true
 ```
 
 ### `ntfy` Block
@@ -1067,7 +1111,7 @@ channels:
 |-------|------|---------|-------------|
 | `server` | string | `https://ntfy.sh` | Ntfy server URL |
 | `topic` | string | - | Topic name |
-| `priority_map` | object | - | Priority mapping |
+| `priority_map` | object | - | Alert severity to ntfy priority |
 
 #### Ntfy Example
 
@@ -1091,8 +1135,7 @@ channels:
 | `url` | string | - | Webhook URL |
 | `method` | string | `POST` | HTTP method |
 | `headers` | object | - | Custom headers |
-| `body_template` | string | - | Go template for body |
-| `timeout` | duration | `10s` | Request timeout |
+| `body_template` | string | - | Body with [placeholders](#template-placeholders); in a JSON body their values are escaped |
 
 #### Generic Webhook Example
 
@@ -1114,6 +1157,17 @@ channels:
           "timestamp": "{{ .Judgment.Timestamp }}"
         }
 ```
+
+The default body has a `firing` field: `false` for a recovery, `true` for
+everything else. `status` is that of the monitor, which can be `alive` while an
+alert says that it is slow.
+
+### Template Placeholders
+
+`{{ .Soul.Name }}` (or `{{.SoulName}}`), `{{ .Soul.ID }}`, `{{ .Soul.Type }}`,
+`{{ .Judgment.Status }}` (or `{{.Status}}`), `{{ .Judgment.Message }}` (or
+`{{.Message}}`), `{{ .Judgment.Timestamp }}` (or `{{.Time}}`), `{{ .Severity }}`.
+Anything else is left as it is.
 
 ---
 
@@ -1142,21 +1196,22 @@ resolves names itself, so DNS-rebinding protection is the proxy's responsibility
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
 | `name` | string | - | **Yes** | Rule name |
-| `scope` | string | `"all"` | No | Target scope |
-| `condition` | object | - | **Yes** | Trigger condition |
+| `enabled` | bool | `false` | No | Set it to `true`: a rule without it never alerts |
+| `scope` | object | all | No | Which monitors it covers |
+| `conditions` | array | - | **Yes** | Trigger conditions; one that holds is enough |
 | `severity` | string | `"warning"` | No | Alert severity |
 | `channels` | array | - | No | Channels to notify |
+| `auto_resolve` | bool | `false` | No | Resolve the incident when the monitor recovers and notify the rule's channels, and those it was escalated to. Without it nobody hears of the recovery |
 | `cooldown` | duration | `5m` | No | Min time between alerts for one outage. A new outage after a recovery notice alerts at once |
 
 ### Scope Formats
 
-| Format | Description |
+| Scope | Covers |
 |--------|-------------|
-| `all` | All souls |
-| `tag:<tag>` | Souls with specific tag |
-| `type:<type>` | Souls of specific type |
-| `soul:<name>` | Specific soul by name |
-| `region:<region>` | Souls in specific region |
+| `type: all`, or no scope | All monitors and journeys |
+| `type: tag`, `tags: [...]` | Monitors with one of the tags |
+| `type: type`, `soul_types: [...]` | Monitors of these types |
+| `type: specific`, `soul_ids: [...]` | These monitors, by ID |
 
 ### Condition Types
 
@@ -1168,28 +1223,28 @@ resolves names itself, so DNS-rebinding protection is the proxy's responsibility
 | `threshold` | integer | - | Number of failures |
 
 ```yaml
-condition:
-  type: consecutive_failures
-  threshold: 3
+conditions:
+  - type: consecutive_failures
+    threshold: 3
 ```
 
 #### `threshold`
 
+Compares one check with a limit.
+
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | string | - | `threshold` |
-| `metric` | string | - | Metric name |
-| `operator` | string | - | `>`, `<`, `>=`, `<=`, `==` |
-| `value` | string | - | Threshold value |
-| `window` | duration | - | Evaluation window |
+| `metric` | string | `latency` | `latency` (milliseconds), `status_code` or `tls_days_until_expiry` |
+| `operator` | string | `>` | `>`, `<`, `>=`, `<=`, `==`, `!=` |
+| `value` | number or string | - | The limit; a latency can also be written as `"500ms"` |
 
 ```yaml
-condition:
-  type: threshold
-  metric: latency_p95
-  operator: ">"
-  value: "500ms"
-  window: 5m
+conditions:
+  - type: threshold
+    metric: latency
+    operator: ">"
+    value: "500ms"
 ```
 
 #### `percentage`
@@ -1197,33 +1252,19 @@ condition:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | string | - | `percentage` |
-| `metric` | string | - | Metric name |
-| `operator` | string | - | Comparison operator |
+| `metric` | string | `failure_rate` | `failure_rate` or `uptime_percent` over the window, or `packet_loss_percent` of an ICMP check |
+| `operator` | string | `>` | Comparison operator |
 | `threshold` | integer | - | Percentage threshold |
-| `window` | duration | - | Evaluation window |
+| `window` | duration | `5m` | Evaluation window |
 
 ```yaml
-condition:
-  type: percentage
-  metric: failure_rate
-  operator: ">"
-  threshold: 10
-  window: 5m
+conditions:
+  - type: percentage
+    metric: failure_rate
+    operator: ">"
+    threshold: 10
+    window: 5m
 ```
-
-### Available Metrics
-
-| Metric | Description |
-|--------|-------------|
-| `latency_p50` | 50th percentile latency |
-| `latency_p95` | 95th percentile latency |
-| `latency_p99` | 99th percentile latency |
-| `latency_max` | Maximum latency |
-| `failure_rate` | Failure percentage |
-| `uptime_percent` | Uptime percentage |
-| `tls_days_until_expiry` | Days until cert expiry |
-| `propagation_percent` | DNS propagation % |
-| `packet_loss_percent` | ICMP packet loss % |
 
 ### Example Rules
 
@@ -1231,36 +1272,46 @@ condition:
 verdicts:
   rules:
     - name: "Service Down - Critical"
-      scope: "all"
-      condition:
-        type: consecutive_failures
-        threshold: 3
+      enabled: true
+      scope:
+        type: all
+      conditions:
+        - type: consecutive_failures
+          threshold: 3
       severity: critical
       channels: ["ops-slack", "pagerduty-oncall"]
       cooldown: 5m
+      auto_resolve: true
 
     - name: "High Latency"
-      scope: "tag:production"
-      condition:
-        type: threshold
-        metric: latency_p95
-        operator: ">"
-        value: "1s"
-        window: 5m
+      enabled: true
+      scope:
+        type: tag
+        tags: ["production"]
+      conditions:
+        - type: threshold
+          metric: latency
+          operator: ">"
+          value: "1s"
       severity: warning
       channels: ["ops-slack"]
       cooldown: 15m
+      auto_resolve: true
 
     - name: "Certificate Expiring Soon"
-      scope: "tag:security"
-      condition:
-        type: threshold
-        metric: tls_days_until_expiry
-        operator: "<"
-        value: 14
+      enabled: true
+      scope:
+        type: tag
+        tags: ["security"]
+      conditions:
+        - type: threshold
+          metric: tls_days_until_expiry
+          operator: "<"
+          value: 14
       severity: warning
       channels: ["ops-email"]
       cooldown: 24h
+      auto_resolve: true
 ```
 
 ### Escalation Policies
@@ -1273,7 +1324,9 @@ notified when the incident opens; each stage then fires once, `wait` after
 the previous stage (the first one: after the incident opened), as long as
 its `condition` holds: `not_acknowledged` (the default) stops at
 acknowledgement, `not_resolved` continues until the incident resolves. An
-omitted or zero `wait` means 15 minutes.
+omitted or zero `wait` means 15 minutes. A stage without a channel that exists
+and is enabled is passed over. An escalation its channel does not accept is
+retried for up to 24 hours, while its `condition` holds.
 
 ```yaml
 verdicts:
@@ -1302,10 +1355,11 @@ verdicts:
 | Field | Type | Default | Required | Description |
 |-------|------|---------|----------|-------------|
 | `name` | string | - | **Yes** | Journey name |
-| `weight` | duration | `300s` | No | Run interval |
+| `weight` | duration | `60s` | No | Run interval |
 | `timeout` | duration | `30s` | No | Total timeout |
 | `continue_on_failure` | boolean | `false` | No | Continue on step failure |
 | `variables` | object | - | No | Journey variables |
+| `enabled` | boolean | `true` | No | Run the journey |
 | `steps` | array | - | **Yes** | Journey steps |
 
 ### `steps[]` Block
@@ -1317,6 +1371,15 @@ verdicts:
 | `target` | string | - | **Yes** | Target URL |
 | `http` | object | - | No | HTTP config |
 | `extract` | object | - | No | Variable extraction |
+| `assertions` | array | - | No | Checks on the response: `type`, `target`, `operator`, `expected` |
+
+`type` is `status_code`, `body_contains`, `json_path`, `header`, `regex` or
+`response_time` (milliseconds); `json_path` and `header` need a `target`.
+`operator` is `equals`, `not_equals`, `contains`, `not_contains`, `regex`,
+`greater_than`, `less_than`, `greater_equals` or `less_equals`; `body_contains`
+knows only `contains` and `not_contains`. A step without a `status_code`
+assertion accepts only the codes in `http.valid_status` (200 by default). A step
+that uses a variable an earlier step failed to extract fails and says so.
 
 ### `extract` Block
 
@@ -1329,10 +1392,21 @@ verdicts:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `from` | string | - | `body`, `header`, `cookie` |
-| `json_path` | string | - | JSON path (for body) |
+| `json_path` | string | - | JSON path (for body), such as `$.data.items[0].id`; the `$.` is optional |
 | `header_name` | string | - | Header name |
 | `cookie_name` | string | - | Cookie name |
 | `regex` | string | - | Regex pattern |
+
+### Alerts for Journeys
+
+Every scheduled run goes through the alert rules like a check of a monitor with
+the journey's ID and name. Scope `all` and `type:journey` cover journeys.
+Conditions on the result (`consecutive_failures`, `status_change`, `status_for`,
+`failure_rate`, `recovery`, `degraded`) apply; `threshold` and `anomaly` measure
+one check and never fire for a journey. Failure counts and rates of journeys are
+kept in memory: after a restart, or when another cluster node takes the journey
+over, they start again. Notifications show `${name}` in place of the values of
+journey variables.
 
 ### Journey Example
 
@@ -1396,7 +1470,9 @@ journeys:
 | `level` | string | `"info"` | No | Log level |
 | `format` | string | `"json"` | No | Log format |
 | `output` | string | `"stdout"` | No | Log output |
-| `file` | string | - | Conditional | Log file path |
+| `file` | string | `<storage.path>/logs/anubis.log` | No | Log file path |
+| `max_size_mb` | int | `100` | No | Size at which the log file is rotated |
+| `max_backups` | int | `5` | No | Rotated files kept |
 
 ### `level` Options
 
@@ -1413,7 +1489,9 @@ journeys:
 ### `output` Options
 
 - `stdout` - Standard output
-- `file` - File (requires `file` field)
+- `stderr` - Standard error
+- `file` - Log file
+- `both` - Standard output and the log file
 
 ### Example
 
@@ -1487,6 +1565,9 @@ Validate your configuration file:
 ```bash
 # Validate config syntax
 anubis config validate --config anubis.yaml
+
+# It also lists keys no setting has. The server ignores those and logs a
+# warning at startup, so a misspelled setting keeps its default.
 
 # Show the resolved config path
 anubis config path --config anubis.yaml
@@ -1567,10 +1648,13 @@ channels:
 verdicts:
   rules:
     - name: "Service Down"
-      scope: "tag:production"
-      condition:
-        type: consecutive_failures
-        threshold: 3
+      enabled: true
+      scope:
+        type: tag
+        tags: ["production"]
+      conditions:
+        - type: consecutive_failures
+          threshold: 3
       severity: critical
       channels: ["ops-slack"]
       cooldown: 5m

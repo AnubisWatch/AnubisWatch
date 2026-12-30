@@ -200,14 +200,8 @@ lsof /path/to/data/
 
 **Solution:**
 ```bash
-# Stop all anubis processes
-pkill anubis
-
-# Remove lock files
-rm -f /path/to/data/*.lock
-
-# Restart
-./anubis serve
+# Stop the other process. The lock ends with it; there is no file to remove.
+sudo systemctl stop anubis
 ```
 
 ### Disk Space Full
@@ -242,17 +236,12 @@ storage:
 
 **Solution:**
 ```bash
-# Backup current data
-cp -r /path/to/data /path/to/data.backup
+# All data is in wal.log. With the server stopped, keep a copy
+cp -a /path/to/data /path/to/data.backup
 
-# List souls to identify corrupted files
-./anubis judge
-
-# Remove corrupted soul files
-rm /path/to/data/default/souls/<corrupted-id>.json
-
-# Restart
-./anubis serve
+# then restore a backup into an empty data directory (docs/BACKUP.md), or, when
+# the error says the WAL is damaged, start once without the damaged entries:
+ANUBIS_WAL_SKIP_CORRUPT=1 ./anubis serve
 ```
 
 ---
@@ -311,16 +300,20 @@ necropolis:
 
 **Symptom:** Two nodes both think they're leader
 
-**Solution:**
+A node in the minority cannot be elected or change anything, so two lasting
+leaders mean two separate clusters: a node was started without `raft.join` or
+`raft.peers` and formed its own. `anubis necropolis` lists the members each one
+knows.
+
+**Solution:** choose the cluster to keep. On the node that formed its own,
+whose data is given up:
+
 ```bash
-# Identify healthy nodes
-./anubis necropolis
-
-# On minority partition nodes, stop and rejoin
-./anubis banish <old-leader-id>
-
-# Restart cluster with majority quorum
-./anubis serve
+sudo systemctl stop anubis
+sudo mv /var/lib/anubis /var/lib/anubis.separate   # storage.path
+sudo install -d -o anubis -g anubis -m 700 /var/lib/anubis
+# set necropolis.raft.join to a member of the other cluster, bootstrap: false
+sudo systemctl start anubis
 ```
 
 ---
@@ -392,17 +385,11 @@ go tool pprof http://localhost:8444/debug/pprof/heap
 
 **Solution:**
 ```yaml
-# Reduce judgment history
+# Keep raw check results for a shorter time (default 2160h)
 storage:
-  max_judgments_per_soul: 1000
-
-# Enable downsampling
-storage:
-  downsampling:
-    enabled: true
-    raw_retention: "24h"
-    hourly_retention: "168h"
-    daily_retention: "2160h"
+  timeseries:
+    retention:
+      raw: "168h"
 ```
 
 ### Slow API Responses
@@ -416,17 +403,7 @@ time curl -H "Authorization: Bearer $TOKEN" \
   http://localhost:8080/api/v1/souls
 ```
 
-**Solution:**
-```yaml
-# Enable pagination
-# Use ?limit=50 instead of fetching all
-
-# Add indexes for frequently queried fields
-storage:
-  indexes:
-    - field: "status"
-    - field: "workspace_id"
-```
+**Solution:** request pages (`?limit=50`) instead of everything.
 
 ### Check Latency Spikes
 
@@ -474,11 +451,7 @@ timeout: "30s"
 
 **Cause:** Too many API requests
 
-**Fix:** Wait and retry, or increase rate limit:
-```yaml
-api:
-  rate_limit: 200  # requests per minute
-```
+**Fix:** Wait and retry. The limit is not configurable.
 
 ### `no such file or directory`
 

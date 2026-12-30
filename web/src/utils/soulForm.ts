@@ -12,6 +12,9 @@ export type SoulFormData = {
   tags: string[]
   httpMethod: string
   httpValidStatus: string
+  httpFollowRedirects: boolean
+  httpHeaders: Array<{ name: string; value: string }>
+  httpBodyContains: string
   tcpSend: string
   tcpExpectRegex: string
   tcpProtocol: '' | 'postgres' | 'mysql'
@@ -29,6 +32,7 @@ export type SoulFormData = {
   imapUsername: string
   imapPassword: string
   grpcService: string
+  grpcTLS: boolean
   websocketPingCheck: boolean
   websocketSend: string
   websocketExpectContains: string
@@ -74,6 +78,9 @@ export const defaultSoulFormData: SoulFormData = {
   tags: [],
   httpMethod: 'GET',
   httpValidStatus: '200',
+  httpFollowRedirects: true,
+  httpHeaders: [],
+  httpBodyContains: '',
   tcpSend: '',
   tcpExpectRegex: '',
   tcpProtocol: '',
@@ -91,6 +98,7 @@ export const defaultSoulFormData: SoulFormData = {
   imapUsername: '',
   imapPassword: '',
   grpcService: '',
+  grpcTLS: false,
   websocketPingCheck: true,
   websocketSend: '',
   websocketExpectContains: '',
@@ -273,11 +281,15 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     type: soul.type || 'http',
     target: soul.target || '',
     enabled: soul.enabled ?? true,
-    weight: typeof soul.weight === 'number' ? soul.weight : 60,
-    timeout: typeof soul.timeout === 'number' ? soul.timeout : 10,
+    weight: typeof soul.weight === 'number' && soul.weight > 0 ? soul.weight : 60,
+    timeout: typeof soul.timeout === 'number' && soul.timeout > 0 ? soul.timeout : 10,
     tags: soul.tags || [],
     httpMethod: http?.method || 'GET',
     httpValidStatus: http?.valid_status?.join(', ') || '200',
+    // The server leaves it off when omitted; show what a stored monitor does.
+    httpFollowRedirects: http ? (http.follow_redirects ?? false) : soul.type !== 'http',
+    httpHeaders: Object.entries(http?.headers ?? {}).map(([name, value]) => ({ name, value: String(value) })),
+    httpBodyContains: http?.body_contains || '',
     tcpSend: tcp?.send || '',
     tcpExpectRegex: tcp?.expect_regex || '',
     tcpProtocol: tcp?.protocol === 'postgres' || tcp?.protocol === 'mysql' ? tcp.protocol : '',
@@ -295,6 +307,7 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     imapUsername: soul.imap?.auth?.username || '',
     imapPassword: soul.imap?.auth?.password || '',
     grpcService: soul.grpc?.service || '',
+    grpcTLS: soul.grpc?.tls ?? false,
     websocketPingCheck: soul.websocket?.ping_check ?? true,
     websocketSend: soul.websocket?.send || '',
     websocketExpectContains: soul.websocket?.expect_contains || '',
@@ -308,6 +321,11 @@ export function soulFormDataFromSoul(soul: Soul): SoulFormData {
     flapThreshold: soul.flap_detection?.threshold ?? 0,
     flapWindowMinutes: parseIntervalSeconds(soul.flap_detection?.window, 0) / 60,
   }
+}
+
+/** A 3xx code can never be the final answer while redirects are followed. */
+export function expectsUnreachableRedirect(formData: SoulFormData): boolean {
+  return formData.httpFollowRedirects && /\b30[12378]\b/.test(formData.httpValidStatus)
 }
 
 /** Adds https:// to a website typed without a scheme, as a browser does. */
@@ -337,7 +355,10 @@ export function buildSoulPayload(
       payload.http = {
         method: formData.httpMethod as HttpMethod,
         valid_status: parseNumberList(formData.httpValidStatus, [200]),
-        headers: {},
+        follow_redirects: formData.httpFollowRedirects,
+        headers: Object.fromEntries(formData.httpHeaders.filter((h) => h.name.trim()).map((h) => [h.name.trim(), h.value])),
+        // Always present, so that clearing it overrides the stored text.
+        body_contains: formData.httpBodyContains || undefined,
       }
       break
     case 'tcp':
@@ -389,6 +410,7 @@ export function buildSoulPayload(
     case 'grpc':
       payload.grpc = {
         service: formData.grpcService || undefined,
+        tls: formData.grpcTLS,
         metadata: {},
       }
       break
@@ -462,7 +484,7 @@ const protocolKeys = ['http', 'tcp', 'udp', 'dns', 'icmp', 'smtp', 'imap', 'grpc
 const legacyProtocolKeys = ['http_config', 'tcp_config', 'dns_config'] as const
 // Fields the server computes or owns; sending them back is pointless.
 const serverManagedSoulKeys = ['id', 'created_at', 'updated_at', 'status', 'last_check', 'latency', 'flapping'] as const
-// Maps the edit form never shows; an empty map from the form means
+// Maps the edit form never shows (HTTP headers it does); an empty map from the form means
 // "unchanged", not "delete every header".
 const preservedMapKeys = ['headers', 'metadata'] as const
 
@@ -527,10 +549,17 @@ export function mergeSoulEdit(
     const block: SoulRecord = { ...previous, ...next }
     if (key === 'heartbeat' && !('grace' in next)) delete block.grace
     for (const mapKey of preservedMapKeys) {
+      if (key === 'http') break
       const incoming = next[mapKey]
       if (isRecord(incoming) && Object.keys(incoming).length === 0 && isRecord(previous[mapKey])) {
         block[mapKey] = previous[mapKey]
       }
+    }
+    // A TXT value may contain commas, which the form's list cannot show apart.
+    // Untouched text means the stored values.
+    const stored = previous.expected
+    if (key === 'dns' && Array.isArray(stored) && parseDnsAnswers(stored.join(', '), payload.dns?.record_type ?? '').join() === parseDnsAnswers(payload.dns?.expected?.join(', ') ?? '', payload.dns?.record_type ?? '').join()) {
+      block.expected = stored
     }
     merged[key] = block
   }

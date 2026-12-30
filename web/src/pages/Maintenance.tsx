@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import {
  Wrench,
  Plus,
@@ -22,14 +22,8 @@ import { ConfirmDialog } from '../components/ConfirmDialog'
 import { api, type MaintenanceWindow, type MaintenanceWindowCreate, type MaintenanceWindowUpdate } from '../api/client'
 import { useSouls } from '../api/hooks'
 import { useCan } from '../utils/permissions'
-import { formatDateTime, useDisplayTimeZone } from '../utils/date'
+import { formatDateTime, fromDateTimeInput, toDateTimeInput, useDisplayTimeZone } from '../utils/date'
 import { PageHeader } from '../components/PageHeader'
-
-function toLocalDateTime(value: string) {
-  const date = new Date(value)
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-    .toISOString().slice(0, 16)
-}
 
 type WindowState = 'active' | 'scheduled' | 'ended' | 'disabled'
 
@@ -52,7 +46,7 @@ function defaultTimes(): [string, string] {
   const start = new Date()
   start.setHours(start.getHours() + 1, 0, 0, 0)
   const end = new Date(start.getTime() + 3_600_000)
-  return [toLocalDateTime(start.toISOString()), toLocalDateTime(end.toISOString())]
+  return [toDateTimeInput(start), toDateTimeInput(end)]
 }
 
 function useMaintenance() {
@@ -95,7 +89,7 @@ function useMaintenance() {
 
 export function Maintenance() {
   // Dates follow Settings → Timezone; re-render when it changes.
-  useDisplayTimeZone()
+  const timeZone = useDisplayTimeZone()
   const can = useCan()
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
@@ -117,9 +111,12 @@ export function Maintenance() {
   const [formSelectedSouls, setFormSelectedSouls] = useState<string[]>([])
 
   const { data, loading, error, refetch, create, update, remove } = useMaintenance()
-  const { souls } = useSouls()
+  const { souls, loading: soulsLoading, error: soulsError } = useSouls()
+  // Leaving the form gives up on its save: the answer must not touch the next one.
+  const saveGeneration = useRef(0)
 
   const resetForm = () => {
+    saveGeneration.current += 1
     setFormName('')
     setFormDescription('')
     setFormStartTime('')
@@ -148,8 +145,8 @@ export function Maintenance() {
     // The API always sends description ("" when unset); an older server
     // omitted an empty one, so fall back to "" rather than undefined.
     setFormDescription(w.description ?? '')
-    setFormStartTime(toLocalDateTime(w.start_time))
-    setFormEndTime(toLocalDateTime(w.end_time))
+    setFormStartTime(toDateTimeInput(w.start_time))
+    setFormEndTime(toDateTimeInput(w.end_time))
     setFormRecurring(w.recurring || 'none')
     setFormEnabled(w.enabled)
     setFormTags((w.tags || []).join(', '))
@@ -164,7 +161,7 @@ export function Maintenance() {
       setFormError('Name, start time, and end time are required')
       return
     }
-    if (new Date(formEndTime) <= new Date(formStartTime)) {
+    if (fromDateTimeInput(formEndTime) <= fromDateTimeInput(formStartTime)) {
       setFormError('End time must be after start time')
       return
     }
@@ -174,13 +171,14 @@ export function Maintenance() {
       return
     }
     setFormError(null)
+    const generation = saveGeneration.current
     setSaving(true)
     try {
       const payload = {
         name: formName,
         description: formDescription,
-        start_time: new Date(formStartTime).toISOString(),
-        end_time: new Date(formEndTime).toISOString(),
+        start_time: fromDateTimeInput(formStartTime).toISOString(),
+        end_time: fromDateTimeInput(formEndTime).toISOString(),
         recurring: (formRecurring === 'none' ? '' : formRecurring) as MaintenanceWindowCreate['recurring'],
         enabled: formEnabled,
         tags: formAllServices ? [] : tags,
@@ -192,12 +190,14 @@ export function Maintenance() {
       } else {
         await create(payload)
       }
+      if (generation !== saveGeneration.current) return
       setShowModal(false)
       resetForm()
     } catch (err) {
+      if (generation !== saveGeneration.current) return
       setFormError(err instanceof Error ? err.message : 'Failed to save')
     } finally {
-      setSaving(false)
+      if (generation === saveGeneration.current) setSaving(false)
     }
   }
 
@@ -244,7 +244,7 @@ export function Maintenance() {
   const targetNames = (w: MaintenanceWindow) => {
     const ids = w.soul_ids || []
     if (ids.length === 0) return (w.tags || []).length === 0 ? 'All services' : ''
-    return ids.map(id => souls.find(s => s.id === id)?.name ?? 'Deleted service').join(', ')
+    return ids.map(id => souls.find(s => s.id === id)?.name ?? (soulsLoading ? 'Loading…' : soulsError ? 'Unknown service' : 'Deleted service')).join(', ')
   }
 
   const stats = {
@@ -515,6 +515,7 @@ export function Maintenance() {
                 <label htmlFor="maintenance-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                 <input
                   id="maintenance-name"
+                  autoFocus
                   type="text"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
@@ -535,28 +536,30 @@ export function Maintenance() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="maintenance-start" className="block text-sm font-medium text-gray-300 mb-2">Start Time</label>
                   <input
                     id="maintenance-start"
-                  type="datetime-local"
+                    type="datetime-local"
                     value={formStartTime}
                     onChange={(e) => setFormStartTime(e.target.value)}
-                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
+                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-3 py-3 text-sm text-white focus:outline-none focus:border-amber-500/50"
                   />
                 </div>
                 <div>
                   <label htmlFor="maintenance-end" className="block text-sm font-medium text-gray-300 mb-2">End Time</label>
                   <input
                     id="maintenance-end"
-                  type="datetime-local"
+                    type="datetime-local"
                     value={formEndTime}
                     onChange={(e) => setFormEndTime(e.target.value)}
-                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
+                    className="w-full bg-gray-950 border border-gray-700/50 rounded-xl px-3 py-3 text-sm text-white focus:outline-none focus:border-amber-500/50"
                   />
                 </div>
               </div>
+
+              {timeZone && <p className="text-xs text-gray-400">Times are in {timeZone}, the timezone chosen in Settings.</p>}
 
               <div>
                 <label htmlFor="maintenance-recurrence" className="block text-sm font-medium text-gray-300 mb-2">Recurrence</label>
@@ -604,7 +607,7 @@ export function Maintenance() {
                 </label>
                 {souls.length === 0 ? (
                   <p className="text-sm text-gray-500 py-4 text-center border border-dashed border-gray-700/50 rounded-xl">
-                    No monitors yet.
+                    {soulsLoading ? 'Loading monitors…' : soulsError ? 'The monitors could not be loaded.' : 'No monitors yet.'}
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-44 overflow-y-auto">
@@ -615,6 +618,7 @@ export function Maintenance() {
                           key={soul.id}
                           type="button"
                           onClick={() => toggleSoul(soul.id)}
+                          aria-pressed={selected}
                           disabled={formAllServices}
                           className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all text-left ${
                             selected

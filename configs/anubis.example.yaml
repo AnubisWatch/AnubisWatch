@@ -47,11 +47,10 @@ storage:
 #   advertise_addr: "203.0.113.10:7946"
 #   cluster_secret: "${ANUBIS_CLUSTER_SECRET}"
 #   discovery:
-#     mode: "gossip"  # mdns | gossip | manual
-#     seeds:
-#       - "jackal-us-01.example.com:7946"
-#       - "jackal-apac-01.example.com:7946"
+#     mode: "manual"
 #   raft:
+#     bootstrap: true               # on the first node only
+#     # join: ["203.0.113.10:7946"] # on every other node, instead of bootstrap
 #     election_timeout: 1000ms
 #     heartbeat_timeout: 300ms
 
@@ -141,7 +140,7 @@ souls:
     timeout: 5s
     tags: ["database", "critical"]
     tcp:
-      banner_match: "PostgreSQL"
+      protocol: postgres
 
   # ICMP ping check
   - name: "Gateway Router"
@@ -271,7 +270,6 @@ channels:
         critical: "critical"
         warning: "warning"
         info: "info"
-      auto_resolve: true
 
   - name: "ntfy-push"
     type: ntfy
@@ -287,6 +285,7 @@ channels:
 verdicts:
   rules:
     - name: "Service Down - Critical"
+      enabled: true  # without it the rule never alerts
       scope:
         type: all
       conditions:
@@ -295,23 +294,26 @@ verdicts:
       severity: critical
       channels: ["ops-slack", "ntfy-push"]
       cooldown: 5m
+      auto_resolve: true  # tell the channels when it is over
       escalation:
         name: "production-escalation"  # a policy from verdicts.escalation below
 
     - name: "Service Degraded"
+      enabled: true  # without it the rule never alerts
       scope:
         type: all
       conditions:
         - type: threshold
-          metric: latency_p95
+          metric: latency
           operator: ">"
           value: "500ms"
-          window: 5m
       severity: warning
       channels: ["ops-slack", "dev-discord"]
       cooldown: 15m
+      auto_resolve: true  # tell the channels when it is over
 
     - name: "Certificate Expiring"
+      enabled: true  # without it the rule never alerts
       scope:
         type: tag
         tags: ["security"]
@@ -323,20 +325,20 @@ verdicts:
       severity: warning
       channels: ["ops-email", "ops-slack"]
       cooldown: 24h
+      auto_resolve: true  # tell the channels when it is over
 
     - name: "DNS Propagation Issues"
+      enabled: true  # without it the rule never alerts
       scope:
         type: type
         soul_types: ["dns"]
       conditions:
-        - type: threshold
-          metric: propagation_percent
-          operator: "<"
-          value: 100
-          window: 5m
+        - type: consecutive_failures
+          threshold: 1
       severity: warning
       channels: ["ops-slack"]
       cooldown: 30m
+      auto_resolve: true  # tell the channels when it is over
 
   escalation:
     - name: "production-escalation"

@@ -1,9 +1,12 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -235,7 +238,7 @@ func (db *CobaltDB) ListJourneys(ctx context.Context, workspaceID string) ([]*co
 	}
 
 	journeys := make([]*core.JourneyConfig, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -296,22 +299,44 @@ func (db *CobaltDB) SaveJourneyRun(ctx context.Context, run *core.JourneyRun) er
 	return db.Put(key, data)
 }
 
-// QueryJourneyRuns retrieves runs for a journey
+// QueryJourneyRuns retrieves the newest runs of a journey, newest first; a limit
+// of 0 means all. It picks them by key and reads only those: a journey keeps
+// months of runs, and lists need the last few.
 func (db *CobaltDB) QueryJourneyRuns(ctx context.Context, workspaceID, journeyID string, limit int) ([]*core.JourneyRun, error) {
 	if workspaceID == "" {
 		workspaceID = "default"
 	}
 
 	prefix := fmt.Sprintf("%s/journey-runs/%s/", workspaceID, journeyID)
-	results, err := db.PrefixScan(prefix)
+	keys, err := db.List(prefix)
 	if err != nil {
 		return nil, err
 	}
+	// Keys end in "<started_at>/<id>", or "<started_at>" before runs had an ID there.
+	startedAt := func(key string) int64 {
+		started, _, _ := strings.Cut(strings.TrimPrefix(key, prefix), "/")
+		ms, _ := strconv.ParseInt(started, 10, 64)
+		return ms
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if a, b := startedAt(keys[i]), startedAt(keys[j]); a != b {
+			return a > b
+		}
+		return keys[i] > keys[j]
+	})
 
-	runs := make([]*core.JourneyRun, 0, len(results))
-	for _, data := range results {
-		if data == nil {
-			continue
+	runs := []*core.JourneyRun{}
+	for _, key := range keys {
+		if limit > 0 && len(runs) == limit {
+			break
+		}
+		data, err := db.Get(key)
+		var notFound *core.NotFoundError
+		if errors.As(err, &notFound) {
+			continue // deleted since it was listed
+		}
+		if err != nil {
+			return nil, err
 		}
 		var run core.JourneyRun
 		if err := json.Unmarshal(data, &run); err != nil {
@@ -320,16 +345,6 @@ func (db *CobaltDB) QueryJourneyRuns(ctx context.Context, workspaceID, journeyID
 		}
 		runs = append(runs, &run)
 	}
-
-	// Sort by started time descending
-	sort.Slice(runs, func(i, j int) bool {
-		return runs[i].StartedAt > runs[j].StartedAt
-	})
-
-	if limit > 0 && len(runs) > limit {
-		runs = runs[:limit]
-	}
-
 	return runs, nil
 }
 
@@ -340,20 +355,21 @@ func (db *CobaltDB) GetJourneyRun(ctx context.Context, workspaceID, journeyID, r
 	}
 
 	prefix := fmt.Sprintf("%s/journey-runs/%s/", workspaceID, journeyID)
-	results, err := db.PrefixScan(prefix)
+	keys, err := db.List(prefix)
 	if err != nil {
 		return nil, err
 	}
-
-	for _, data := range results {
-		if data == nil {
+	for _, key := range keys {
+		// Only a key without an ID needs its record read to know whose it is.
+		if _, id, ok := strings.Cut(strings.TrimPrefix(key, prefix), "/"); ok && id != runID {
+			continue
+		}
+		data, err := db.Get(key)
+		if err != nil {
 			continue
 		}
 		var run core.JourneyRun
-		if err := json.Unmarshal(data, &run); err != nil {
-			continue
-		}
-		if run.ID == runID {
+		if json.Unmarshal(data, &run) == nil && run.ID == runID {
 			return &run, nil
 		}
 	}
@@ -402,7 +418,7 @@ func (db *CobaltDB) ListChannels(ctx context.Context, workspaceID string) ([]*co
 	}
 
 	channels := make([]*core.ChannelConfig, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -424,8 +440,39 @@ func (db *CobaltDB) DeleteChannel(ctx context.Context, id string) error {
 	return db.Delete(key)
 }
 
-// ListJudgments returns judgments for a soul within a time range
+// ListJudgments returns judgments for a soul within a time range, newest first.
 func (db *CobaltDB) ListJudgments(ctx context.Context, soulID string, start, end time.Time, limit int) ([]*core.Judgment, error) {
+	// The newest few lie at the end of the range. Look back from there in
+	// growing steps: a soul keeps months of checks, and decoding them all to
+	// show the last one took half a second per soul.
+	if soulID != "" && limit > 0 && end.After(minRangeScanTime) && end.Before(maxRangeScanTime) {
+		oldest := start
+		if oldest.Before(minRangeScanTime) {
+			oldest = minRangeScanTime
+		}
+		for back := time.Hour; end.Add(-back).After(oldest); back *= 2 {
+			judgments, err := db.scanJudgments(ctx, soulID, end.Add(-back), end)
+			if err != nil {
+				return nil, err
+			}
+			if len(judgments) >= limit {
+				return judgments[:limit], nil
+			}
+		}
+	}
+
+	judgments, err := db.scanJudgments(ctx, soulID, start, end)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(judgments) > limit {
+		judgments = judgments[:limit]
+	}
+	return judgments, nil
+}
+
+// scanJudgments reads the judgments after start and before end, newest first.
+func (db *CobaltDB) scanJudgments(ctx context.Context, soulID string, start, end time.Time) ([]*core.Judgment, error) {
 	workspaceID := core.WorkspaceIDFromContext(ctx)
 	prefix := fmt.Sprintf("%s/judgments/", workspaceID)
 	if soulID != "" {
@@ -474,9 +521,6 @@ func (db *CobaltDB) ListJudgments(ctx context.Context, soulID string, start, end
 		return judgments[i].Timestamp.After(judgments[j].Timestamp)
 	})
 
-	if limit > 0 && len(judgments) > limit {
-		judgments = judgments[:limit]
-	}
 	return judgments, nil
 }
 
@@ -623,7 +667,7 @@ func (db *CobaltDB) ListRules(ctx context.Context, workspaceID string) ([]*core.
 	}
 
 	rules := make([]*core.AlertRule, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -840,7 +884,7 @@ func (db *CobaltDB) ListAlertChannels(workspace string) ([]*core.AlertChannel, e
 	}
 
 	channels := make([]*core.AlertChannel, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -926,7 +970,7 @@ func (db *CobaltDB) ListAlertRules(workspace string) ([]*core.AlertRule, error) 
 	}
 
 	rules := make([]*core.AlertRule, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -1072,9 +1116,20 @@ func (db *CobaltDB) GetIncident(id string) (*core.Incident, error) {
 	return &incident, nil
 }
 
-// ListActiveIncidents returns all non-resolved incidents across workspaces
-// using the workspace index to avoid a full PrefixScan("") sweep.
+// ListActiveIncidents returns all non-resolved incidents across workspaces.
 func (db *CobaltDB) ListActiveIncidents() ([]*core.Incident, error) {
+	incidents, err := db.ListIncidents()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(incidents, func(incident *core.Incident) bool {
+		return incident.Status == core.IncidentResolved
+	}), nil
+}
+
+// ListIncidents returns every incident across workspaces, resolved ones
+// included, using the workspace index to avoid a full PrefixScan("") sweep.
+func (db *CobaltDB) ListIncidents() ([]*core.Incident, error) {
 	workspaces := db.ListWorkspaceIDs()
 	if len(workspaces) == 0 {
 		workspaces = []string{"default"}
@@ -1099,9 +1154,7 @@ func (db *CobaltDB) ListActiveIncidents() ([]*core.Incident, error) {
 			if incident.WorkspaceID == "" {
 				incident.WorkspaceID = strings.SplitN(key, "/", 2)[0]
 			}
-			if incident.Status != core.IncidentResolved {
-				incidents = append(incidents, &incident)
-			}
+			incidents = append(incidents, &incident)
 		}
 	}
 	return incidents, nil
@@ -1182,7 +1235,7 @@ func (db *CobaltDB) ListStatusPages() ([]*core.StatusPage, error) {
 		if err != nil {
 			return nil, err
 		}
-		for key, data := range results {
+		for key, data := range inKeyOrder(results) {
 			// Skip nested resources (subscriptions) — they're under the
 			// statuspages/ prefix but aren't status pages themselves.
 			if strings.Contains(key, "/statuspages/subscriptions/") {
@@ -1317,6 +1370,7 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 	}
 
 	rawDays := make(map[string]bool)
+	var rawStart, rawEnd time.Time // the days from the oldest raw one to the newest
 	for i := 0; i < days; i++ {
 		d := now.AddDate(0, 0, -i)
 		dayStart := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
@@ -1325,6 +1379,10 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 
 		if liveSince.IsZero() || dayStart.Before(liveSince) {
 			rawDays[date] = true // not (fully) covered by live day summaries
+			if rawEnd.IsZero() {
+				rawEnd = dayStart.Add(24 * time.Hour)
+			}
+			rawStart = dayStart
 			continue
 		}
 		key := fmt.Sprintf("%s/ts/%s/%s/%d", workspaceID, soulID, Resolution1Day, dayStart.Unix())
@@ -1348,16 +1406,11 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 	}
 
 	if len(rawDays) > 0 {
-		keyPrefix := fmt.Sprintf("%s/judgments/%s/", workspaceID, soulID)
-		results, err := db.PrefixScan(keyPrefix)
+		judgments, err := db.QueryJudgments(context.Background(), workspaceID, soulID, rawStart, rawEnd, 0)
 		if err != nil {
 			return nil, err
 		}
-		for _, data := range results {
-			var judgment core.Judgment
-			if err := json.Unmarshal(data, &judgment); err != nil {
-				continue
-			}
+		for _, judgment := range judgments {
 			day := judgment.Timestamp.UTC().Format("2006-01-02")
 			if judgment.Status != core.SoulEmbalmed && rawDays[day] && !sla.Overlaps(maintenance, judgment.Timestamp, judgment.Timestamp.Add(1)) {
 				stats := dayStats[day]
@@ -1467,7 +1520,7 @@ func (db *CobaltDB) ListDashboards() ([]*core.CustomDashboard, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, data := range results {
+		for _, data := range inKeyOrder(results) {
 			var dashboard core.CustomDashboard
 			if err := json.Unmarshal(data, &dashboard); err != nil {
 				db.logger.Warn("failed to unmarshal dashboard", "err", err)
@@ -1556,7 +1609,7 @@ func (db *CobaltDB) ListMaintenanceWindows() ([]*core.MaintenanceWindow, error) 
 		if err != nil {
 			return nil, err
 		}
-		for _, data := range results {
+		for _, data := range inKeyOrder(results) {
 			if data == nil {
 				continue
 			}
@@ -1632,35 +1685,41 @@ func (db *CobaltDB) ApplyFSMCommand(cmd *core.FSMCommand) error {
 // DurableState reports that CobaltDB's contents survive a restart (WAL).
 func (db *CobaltDB) DurableState() bool { return true }
 
-// ReplaceApplicationState replaces every key outside "raft/" with data, in
-// batched WAL frames. Like the per-key restore it replaces, it is not atomic:
-// a crash midway leaves a mix, which the node repairs by restoring again.
+// ReplaceApplicationState replaces every key outside "raft/" with data.
 func (db *CobaltDB) ReplaceApplicationState(data map[string][]byte) error {
-	keys, err := db.List("")
+	return db.ReplaceApplicationStateFrom(func(fn func(string, []byte) error) error {
+		for key, value := range data {
+			if err := fn(key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ReplaceApplicationStateFrom replaces every key outside "raft/" with those
+// that each passes to its callback, in batched WAL frames. It holds one batch
+// at a time and writes only values that differ: a node that lagged behind has
+// most of them already. It is not atomic: a crash midway leaves a mix, which
+// the node repairs by restoring again.
+func (db *CobaltDB) ReplaceApplicationStateFrom(each func(fn func(key string, value []byte) error) error) error {
+	existing, err := db.List("") // sorted
 	if err != nil {
 		return err
 	}
-	var stale []string
-	for _, key := range keys {
-		if strings.HasPrefix(key, "raft/") {
-			continue
-		}
-		if _, kept := data[key]; !kept {
-			stale = append(stale, key)
-		}
-	}
-	for len(stale) > 0 {
-		n := min(len(stale), 2048)
-		if err := db.deleteMany(stale[:n]); err != nil {
-			return err
-		}
-		stale = stale[n:]
-	}
+	kept := make([]bool, len(existing))
 	values := make(map[string][]byte)
 	size := 0
-	for key, value := range data {
+	err = each(func(key string, value []byte) error {
 		if strings.HasPrefix(key, "raft/") {
-			continue
+			return nil
+		}
+		if i, found := slices.BinarySearch(existing, key); found {
+			kept[i] = true
+			// A value that cannot be read is replaced.
+			if old, err := db.Get(key); err == nil && value != nil && bytes.Equal(old, value) {
+				return nil
+			}
 		}
 		cost := walBatchCost(key, value)
 		if size > 0 && size+cost > walBatchBudget {
@@ -1671,9 +1730,26 @@ func (db *CobaltDB) ReplaceApplicationState(data map[string][]byte) error {
 		}
 		values[key] = value
 		size += cost
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	if len(values) > 0 {
-		return db.putMany(values)
+	if err := db.putMany(values); err != nil {
+		return err
+	}
+	var stale []string
+	for i, key := range existing {
+		if !kept[i] && !strings.HasPrefix(key, "raft/") {
+			stale = append(stale, key)
+		}
+	}
+	for len(stale) > 0 {
+		n := min(len(stale), 2048)
+		if err := db.deleteMany(stale[:n]); err != nil {
+			return err
+		}
+		stale = stale[n:]
 	}
 	return nil
 }
@@ -1753,7 +1829,9 @@ func (db *CobaltDB) updateIndexForSet(key string) {
 	db.recordWorkspaceLocked(workspaceID)
 	switch resourceType {
 	case "judgment-idx":
-		db.judgmentIndex[resourceID] = key
+		if db.kv == nil {
+			db.judgmentIndex[resourceID] = key
+		}
 	case "events":
 		db.alertEventIndex[resourceID] = workspaceID
 	case "souls":

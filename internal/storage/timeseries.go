@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
@@ -30,6 +31,7 @@ type TimeSeriesStore struct {
 	stopCh       chan struct{}
 	stopMu       sync.Mutex // protects stopCh and compactionWG lifecycle
 	compactionWG sync.WaitGroup
+	stopping     atomic.Bool // a running pass gives up; the next one resumes
 
 	// liveMarked caches which souls already have a live-since marker, so the
 	// marker costs one lookup per soul rather than one per judgment.
@@ -438,6 +440,7 @@ func (ts *TimeSeriesStore) StartCompaction() {
 		return
 	}
 
+	ts.stopping.Store(false)
 	ts.stopCh = make(chan struct{})
 	ts.compactionWG.Add(1)
 	go ts.compactionLoop(ts.stopCh)
@@ -453,6 +456,7 @@ func (ts *TimeSeriesStore) StopCompaction() {
 		return
 	}
 
+	ts.stopping.Store(true)
 	close(ts.stopCh)
 	ts.compactionWG.Wait()
 	ts.stopCh = nil
@@ -560,33 +564,50 @@ func (ts *TimeSeriesStore) compactToResolution(srcRes, tgtRes TimeResolution, th
 		workspaces = []string{"default"}
 	}
 
-	// Group summaries by soul and target bucket
+	// The sources of one target bucket at a time: copying every summary first,
+	// on each of the four passes, tripled the memory of the server.
 	type targetKey struct {
 		workspaceID string
 		soulID      string
 		bucketTime  time.Time
 	}
-	// Current sources per target bucket, keyed by source bucket Unix time.
-	aggregations := make(map[targetKey]map[string]*JudgmentSummary)
 	tgtSpan := resolutionSpan(tgtRes)
+	segment := "/" + string(srcRes) + "/"
+	var target targetKey
+	// Current sources of target, keyed by source bucket Unix time.
+	var current map[string]*JudgmentSummary
+	build := func() {
+		if len(current) == 0 {
+			return
+		}
+		tgtStoreKey := fmt.Sprintf("%s/ts/%s/%s/%d", target.workspaceID, target.soulID, tgtRes, target.bucketTime.Unix())
+		if sources, changed := ts.rollupSources(tgtStoreKey, current); changed {
+			if err := ts.aggregateAndSave(target.workspaceID, target.soulID, tgtRes, target.bucketTime, sources); err != nil {
+				ts.logger.Warn("failed to save aggregated summary", "err", err)
+			}
+		}
+		current = nil
+	}
 
 	for _, ws := range workspaces {
-		// Pattern: {workspace}/ts/{soul}/{srcRes}/{timestamp}
-		prefix := fmt.Sprintf("%s/ts/", ws)
-		results, err := ts.db.PrefixScan(prefix)
+		// Pattern: {workspace}/ts/{soul}/{srcRes}/{timestamp}. The keys are
+		// sorted, so the sources of a target bucket follow each other. If they
+		// ever did not, rollupSources would add the later ones to the rollup.
+		keys, err := ts.db.List(fmt.Sprintf("%s/ts/", ws))
 		if err != nil {
 			return err
 		}
 
-		for key, data := range results {
+		for _, key := range keys {
+			if !strings.Contains(key, segment) {
+				continue
+			}
 			// Parse key: {workspace}/ts/{soul}/{resolution}/{timestamp}
 			parts := strings.Split(key, "/")
 			if len(parts) != 5 || parts[1] != "ts" || parts[3] != string(srcRes) {
 				continue
 			}
 
-			workspaceID := parts[0]
-			soulID := parts[2]
 			tsUnix, err := strconv.ParseInt(parts[4], 10, 64)
 			if err != nil {
 				continue
@@ -598,38 +619,42 @@ func (ts *TimeSeriesStore) compactToResolution(srcRes, tgtRes TimeResolution, th
 			}
 
 			tKey := targetKey{
-				workspaceID: workspaceID,
-				soulID:      soulID,
+				workspaceID: parts[0],
+				soulID:      parts[2],
 				bucketTime:  truncateToResolution(bucketTime, tgtRes),
 			}
 			if tKey.bucketTime.Add(tgtSpan).After(cutoff) {
 				continue // target bucket still open: some sources may be newer
 			}
+			if tKey != target {
+				build()
+				if ts.stopping.Load() {
+					return nil
+				}
+				target = tKey
+			}
 
+			data, err := ts.db.Get(key)
+			if err != nil {
+				var missing *core.NotFoundError
+				if errors.As(err, &missing) {
+					continue // retention deleted it since the keys were listed
+				}
+				return err
+			}
 			var summary JudgmentSummary
 			if err := json.Unmarshal(data, &summary); err != nil {
 				ts.logger.Warn("failed to unmarshal summary for compaction", "err", err)
 				continue
 			}
 			summary.BucketTime = bucketTime
-			if aggregations[tKey] == nil {
-				aggregations[tKey] = make(map[string]*JudgmentSummary)
+			if current == nil {
+				current = make(map[string]*JudgmentSummary)
 			}
-			aggregations[tKey][parts[4]] = &summary
+			current[parts[4]] = &summary
 		}
 	}
-
-	for tKey, current := range aggregations {
-		tgtStoreKey := fmt.Sprintf("%s/ts/%s/%s/%d", tKey.workspaceID, tKey.soulID, tgtRes, tKey.bucketTime.Unix())
-		sources, changed := ts.rollupSources(tgtStoreKey, current)
-		if !changed {
-			continue
-		}
-		if err := ts.aggregateAndSave(tKey.workspaceID, tKey.soulID, tgtRes, tKey.bucketTime, sources); err != nil {
-			ts.logger.Warn("failed to save aggregated summary", "err", err)
-			continue
-		}
-	}
+	build()
 
 	return nil
 }

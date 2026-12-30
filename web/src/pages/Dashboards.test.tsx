@@ -97,6 +97,16 @@ describe('Dashboards', () => {
     })
   })
 
+  it('says when deleting failed', async () => {
+    mockUseDashboards.mockReturnValue({ dashboards: [{ id: 'dash-1', name: 'Team', widgets: [{ id: 'w', type: 'stat', title: 'T' }], refresh_sec: 0 }], loading: false, deleteDashboard: mockDeleteDashboard })
+    mockDeleteDashboard.mockRejectedValueOnce(new Error('no leader'))
+    render(<MemoryRouter><Dashboards /></MemoryRouter>)
+    expect(screen.getByText('1 widget')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Delete dashboard Team'))
+    fireEvent.click(await screen.findByRole('button', { name: /confirm/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('no leader')
+  })
+
   it('cancels delete when user declines confirm', async () => {
     const dashboards = [{ id: 'dash-1', name: 'Test Dashboard', widgets: [], refresh_sec: 0 }]
     mockUseDashboards.mockReturnValue({ dashboards, loading: false, deleteDashboard: mockDeleteDashboard })

@@ -105,12 +105,21 @@ func logoutCommand() {
 		return
 	}
 	token := strings.TrimSpace(string(data))
-	if resp, err := httpPost(getAPIURL()+"/api/v1/auth/logout", "application/json", nil, token); err == nil {
+	apiURL := getAPIURL()
+	resp, reqErr := httpPost(apiURL+"/api/v1/auth/logout", "application/json", nil, token)
+	if reqErr == nil {
 		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			reqErr = errors.New(resp.Status)
+		}
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintf(os.Stderr, "Error removing token: %v\n", err)
 		os.Exit(1)
+	}
+	if reqErr != nil {
+		fmt.Printf("The saved token was removed, but the server did not end the session (%s: %v).\nIt stays valid for up to 24 hours; changing the password ends it.\n", apiURL, reqErr)
+		return
 	}
 	fmt.Println("✓ Logged out")
 }

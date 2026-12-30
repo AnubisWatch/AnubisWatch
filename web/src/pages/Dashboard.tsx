@@ -15,7 +15,8 @@ import {
   Clock,
   Download
 } from 'lucide-react'
-import { useChannels, useRules, useSouls, useStats, useClusterStatus, useActivity } from '../api/hooks'
+import { useAuth, useChannels, useRules, useSouls, useStats, useClusterStatus, useClusterPeers, useActivity } from '../api/hooks'
+import { useDisplayTimeZone, zonedParts } from '../utils/date'
 import { Link } from 'react-router-dom'
 import {
   AreaChart,
@@ -30,14 +31,16 @@ import {
 } from 'recharts'
 import { EventsFeed } from '../components/EventsFeed'
 import { GettingStarted } from '../components/GettingStarted'
+import { nobodyIsTold } from '../utils/serverAlerts'
 import { PageHeader } from '../components/PageHeader'
+import { MemoryWarning } from '../components/ServerMemory'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { useCan } from '../utils/permissions'
 import { getStatusColor, getStatusLabel, getStatusText } from '../utils/statusUtils'
 
 interface SystemStatus {
   name: string
-  status: 'operational' | 'degraded' | 'down'
+  status: 'operational' | 'degraded' | 'down' | 'unknown'
   value: string
   icon: typeof Server
   color: string
@@ -79,19 +82,23 @@ const StatCard = ({ title, value, subtext, icon: Icon, color }: StatCardProps) =
 }
 
 export function Dashboard() {
+  // The chart's hours follow Settings → Timezone.
+  useDisplayTimeZone()
   const later = useSafeTimeout()
   const { souls, loading: soulsLoading, error: soulsError, refetch: refetchSouls } = useSouls()
   const { data: statsData, error: statsError, refetch: refetchStats } = useStats()
   const { data: clusterData, error: clusterError } = useClusterStatus()
+  const { data: peers, refetch: refetchPeers } = useClusterPeers()
   const { data: activity, refetch: refetchActivity } = useActivity('24h')
   const { rules, loading: rulesLoading } = useRules()
-  const { channels, loading: channelsLoading } = useChannels()
+  const { channels, loading: channelsLoading, error: channelsError } = useChannels()
+  const { user } = useAuth()
   const can = useCan()
   const [refreshing, setRefreshing] = useState(false)
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([refetchSouls(), refetchStats(), refetchActivity()])
+    await Promise.allSettled([refetchSouls(), refetchStats(), refetchActivity(), refetchPeers()])
     later(() => setRefreshing(false), 500)
   }
 
@@ -104,7 +111,7 @@ export function Dashboard() {
   const stats = useMemo(() => {
     const soulsArray = soulList
     const total = soulsArray.length
-    const healthy = soulsArray.filter(s => s.status === 'healthy').length
+    const healthy = soulsArray.filter(s => s.enabled && s.status === 'healthy').length
     const failed = soulsArray.filter(s => s.enabled && s.status === 'unhealthy').length
     const enabled = soulsArray.filter(s => s.enabled).length
 
@@ -119,7 +126,7 @@ export function Dashboard() {
   }, [soulList, statsData])
 
   const chartData = useMemo(() => (activity?.points ?? []).map(point => ({
-    time: `${String(new Date(point.start).getHours()).padStart(2, '0')}:00`,
+    time: `${String(zonedParts(point.start).hour).padStart(2, '0')}:00`,
     // null leaves a gap: an hour without checks is not an hour at 0 ms.
     latency: point.checks > 0 ? Math.round(point.avg_latency_ms) : null,
     passed: point.up,
@@ -127,6 +134,9 @@ export function Dashboard() {
   })), [activity])
   const hasActivity = chartData.some(point => point.latency !== null)
 
+  const failingChannels = channels.filter(channel => channel.enabled && channel.delivery?.failing_since).length
+  // Nothing is operational before the server has said so.
+  const unknown = (failed: unknown) => ({ status: 'unknown' as const, value: failed ? 'Unavailable' : 'Loading…', color: 'text-gray-400' })
   const systemStatus: SystemStatus[] = [
     {
       name: 'Probe Engine',
@@ -134,7 +144,8 @@ export function Dashboard() {
       status: 'operational',
       value: `${stats.checksToday.toLocaleString()} checks`,
       icon: Activity,
-      color: 'text-emerald-400'
+      color: 'text-emerald-400',
+      ...(!statsData && unknown(statsError)),
     },
     {
       name: clusterData?.is_clustered ? 'Cluster' : 'Standalone',
@@ -142,7 +153,8 @@ export function Dashboard() {
       status: clusterError ? 'down' : clusterData?.is_clustered && !clusterData.leader ? 'degraded' : 'operational',
       value: clusterError ? 'Unreachable' : clusterData?.is_clustered ? `${(clusterData.peer_count ?? 0) + 1} nodes` : 'Active',
       icon: Globe,
-      color: clusterError ? 'text-rose-400' : 'text-blue-400'
+      color: clusterError ? 'text-rose-400' : 'text-blue-400',
+      ...(!clusterData && !clusterError && unknown(false)),
     },
     {
       name: 'Storage',
@@ -150,21 +162,29 @@ export function Dashboard() {
       status: statsError ? 'down' : 'operational',
       value: statsError ? 'Unavailable' : 'Healthy',
       icon: Server,
-      color: statsError ? 'text-rose-400' : 'text-purple-400'
+      color: statsError ? 'text-rose-400' : 'text-purple-400',
+      ...(!statsData && !statsError && unknown(false)),
     },
     {
       name: 'Alerts',
-      // Failed deliveries are the one thing the counters can flag.
-      status: (statsData?.alerts?.failed_alerts ?? 0) > 0 ? 'degraded' : 'operational',
-      value: `${statsData?.alerts?.sent_alerts ?? 0} sent · ${statsData?.alerts?.failed_alerts ?? 0} failed`,
+      // A channel that accepts nothing now is a problem; a send that failed
+      // once and was delivered later is not.
+      status: failingChannels > 0 ? 'degraded' : 'operational',
+      value: failingChannels > 0
+        ? `${failingChannels} channel${failingChannels === 1 ? '' : 's'} not delivering`
+        : `${statsData?.alerts?.sent_alerts ?? 0} sent`,
       icon: Shield,
-      color: (statsData?.alerts?.failed_alerts ?? 0) > 0 ? 'text-amber-400' : 'text-emerald-400'
+      color: failingChannels > 0 ? 'text-amber-400' : 'text-emerald-400',
+      ...(failingChannels === 0 && (!statsData || (channels.length === 0 && (channelsLoading || channelsError))) && unknown(statsError || channelsError)),
     },
   ]
 
   // Problems first, then in the order of the Monitors page.
   const urgency = (soul: (typeof souls)[number]) => !soul.enabled ? 3 : soul.status === 'unhealthy' ? 0 : soul.status === 'degraded' ? 1 : 2
   const recentSouls = [...soulList].sort((a, b) => urgency(a) - urgency(b)).slice(0, 5)
+  // Until the monitors are here, "0" and "Nothing is down" would be untrue.
+  const soulsUnknown = soulList.length === 0 && (soulsLoading || Boolean(soulsError))
+  const unknownText = soulsError ? 'Could not be loaded' : 'Loading…'
   const setupLoading = soulsLoading || rulesLoading || channelsLoading
 
   return (
@@ -200,6 +220,8 @@ export function Dashboard() {
           </Link>
       </PageHeader>
 
+      <MemoryWarning peers={peers} untold={nobodyIsTold(user, { channels, loading: channelsLoading, error: channelsError })} />
+
       {!setupLoading && !soulsError && (
         <GettingStarted
           hasMonitor={soulList.length > 0}
@@ -212,22 +234,22 @@ export function Dashboard() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Monitors"
-          value={stats.total}
-          subtext={stats.total === stats.enabled ? 'All being checked' : `${stats.total - stats.enabled} paused`}
+          value={soulsUnknown ? '—' : stats.total}
+          subtext={soulsUnknown ? unknownText : stats.total === stats.enabled ? 'All being checked' : `${stats.total - stats.enabled} paused`}
           icon={Target}
               color="gold"
         />
         <StatCard
           title="Healthy"
-          value={stats.healthy}
-          subtext="Responding normally"
+          value={soulsUnknown ? '—' : stats.healthy}
+          subtext={soulsUnknown ? unknownText : 'Responding normally'}
           icon={CheckCircle2}
           color="turquoise"
         />
         <StatCard
           title="Down"
-          value={stats.failed}
-          subtext={stats.failed > 0 ? 'Need attention' : 'Nothing is down'}
+          value={soulsUnknown ? '—' : stats.failed}
+          subtext={soulsUnknown ? unknownText : stats.failed > 0 ? 'Need attention' : 'Nothing is down'}
           icon={AlertTriangle}
           color={stats.failed > 0 ? 'rose' : 'emerald'}
         />
@@ -257,7 +279,7 @@ export function Dashboard() {
             <div className="flex items-center gap-2">
               <span className="flex items-center gap-1.5 text-sm text-gray-400">
                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                Checks: {stats.checksToday}
+                Checks: {statsData ? stats.checksToday : '—'}
               </span>
             </div>
           </div>
@@ -415,7 +437,7 @@ export function Dashboard() {
             </div>
             <div className="space-y-2">
               {recentSouls.length === 0 ? (
-                <p className="text-sm text-gray-500 text-center py-4">No monitors yet</p>
+                <p className="text-sm text-gray-500 text-center py-4">{soulsUnknown ? unknownText : 'No monitors yet'}</p>
               ) : (
                 recentSouls.map((soul) => (
                   <Link

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/memory"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -208,6 +211,9 @@ func (s *RESTServer) SetBuildInfo(version, commit, date string) {
 	s.metricsMu.Lock()
 	defer s.metricsMu.Unlock()
 	s.buildVersion, s.buildCommit, s.buildDate = version, commit, date
+	if s.mcp != nil {
+		s.mcp.setVersion(version)
+	}
 }
 
 // Router handles HTTP routing
@@ -1266,6 +1272,10 @@ func (s *RESTServer) handleOIDCLogin(ctx *Context) error {
 	loginURL, state, nonce, err := oidcAuth.OIDCLoginURL()
 	if err != nil {
 		s.logger.Error("OIDC login failed", "error", err)
+		if oidcCallbackWantsBrowserRedirect(ctx.Request) {
+			http.Redirect(ctx.Response, ctx.Request, oidcLoginFailedPath, http.StatusSeeOther)
+			return nil
+		}
 		return ctx.Error(http.StatusInternalServerError, "OIDC login failed: "+err.Error())
 	}
 
@@ -1587,6 +1597,9 @@ func (s *RESTServer) handleUpdateSoul(ctx *Context) error {
 	soul.CreatedAt = existing.CreatedAt
 	soul.UpdatedAt = time.Now()
 	mergeSoulSecrets(existing, &soul)
+	if key := redactedSoulKey(&soul); key != "" {
+		return ctx.Error(http.StatusBadRequest, "enter "+key+" again: stored values are not reused for another address, type or method")
+	}
 	soul.ApplyDefaults()
 
 	if err := soul.Validate(); err != nil {
@@ -1632,8 +1645,18 @@ func (s *RESTServer) handleDeleteSoul(ctx *Context) error {
 	if s.probe != nil {
 		s.probe.RemoveSoul(id)
 	}
+	s.closeIncidentsOf(id)
 
 	return ctx.JSON(http.StatusNoContent, nil)
+}
+
+// closeIncidentsOf closes what a deleted monitor or journey left open, so it
+// is gone from the incident list with the monitor. The alert manager also
+// finds deletions on its own, within a minute.
+func (s *RESTServer) closeIncidentsOf(id string) {
+	if closer, ok := s.alert.(interface{ MonitorDeleted(id string) }); ok {
+		closer.MonitorDeleted(id)
+	}
 }
 
 func (s *RESTServer) syncProbeSoul(soul *core.Soul) {
@@ -1778,7 +1801,7 @@ func (s *RESTServer) handleGetJudgment(ctx *Context) error {
 
 func (s *RESTServer) handleListAllJudgments(ctx *Context) error {
 	// Get all souls in the user's workspace
-	souls, err := s.store.ListSoulsNoCtx(ctx.Workspace, 0, 1000)
+	souls, err := s.store.ListSoulsNoCtx(ctx.Workspace, 0, 0)
 	if err != nil {
 		return s.internalError(ctx, err, "failed to list souls")
 	}
@@ -1852,8 +1875,9 @@ func (s *RESTServer) handleListChannels(ctx *Context) error {
 	nextOffset := offset + limit
 
 	redacted := make([]*redactedChannelDTO, 0, len(channels))
+	deliveries := s.channelDeliveries(ctx.Workspace)
 	for _, channel := range channels {
-		redacted = append(redacted, channelDTO(ctx, channel))
+		redacted = append(redacted, withDelivery(channelDTO(ctx, channel), deliveries))
 	}
 
 	response := PaginatedResponse{
@@ -1871,6 +1895,26 @@ func (s *RESTServer) handleListChannels(ctx *Context) error {
 	}
 
 	return ctx.JSON(http.StatusOK, response)
+}
+
+// channelDeliveries returns what the workspace's channels still have to
+// deliver, when the alert manager keeps track of it.
+func (s *RESTServer) channelDeliveries(workspace string) map[string]core.AlertChannelDelivery {
+	if tracker, ok := s.alert.(interface {
+		ChannelDeliveries(workspace string) map[string]core.AlertChannelDelivery
+	}); ok {
+		return tracker.ChannelDeliveries(workspace)
+	}
+	return nil
+}
+
+func withDelivery(dto *redactedChannelDTO, deliveries map[string]core.AlertChannelDelivery) *redactedChannelDTO {
+	if dto != nil {
+		if state, ok := deliveries[dto.ID]; ok {
+			dto.Delivery = &state
+		}
+	}
+	return dto
 }
 
 func (s *RESTServer) handleCreateChannel(ctx *Context) error {
@@ -1911,7 +1955,7 @@ func (s *RESTServer) handleGetChannel(ctx *Context) error {
 		if ch.WorkspaceID != "" && ch.WorkspaceID != ctx.Workspace {
 			return ctx.Error(http.StatusForbidden, "access denied: channel belongs to another workspace")
 		}
-		return ctx.JSON(http.StatusOK, channelDTO(ctx, ch))
+		return ctx.JSON(http.StatusOK, withDelivery(channelDTO(ctx, ch), s.channelDeliveries(ctx.Workspace)))
 	}
 	// Fallback to storage with user's workspace
 	channel, err := s.store.GetChannelNoCtx(id, ctx.Workspace)
@@ -2345,13 +2389,22 @@ func (s *RESTServer) handleStats(ctx *Context) error {
 }
 
 func (s *RESTServer) handleStatsOverview(ctx *Context) error {
-	workspace := contextWorkspace(ctx)
+	overview, err := s.statsOverview(contextWorkspace(ctx))
+	if err != nil {
+		return s.internalError(ctx, err, "failed to compute stats")
+	}
+	return ctx.JSON(http.StatusOK, overview)
+}
+
+// statsOverview counts the workspace's souls by status and its checks of the
+// last 24 hours.
+func (s *RESTServer) statsOverview(workspace string) (map[string]interface{}, error) {
 	start := time.Now().Add(-24 * time.Hour)
 	end := time.Now()
 
-	souls, err := s.store.ListSoulsNoCtx(workspace, 0, 1000)
+	souls, err := s.store.ListSoulsNoCtx(workspace, 0, 0)
 	if err != nil {
-		return s.internalError(ctx, err, "failed to list souls for stats")
+		return nil, fmt.Errorf("list souls: %w", err)
 	}
 
 	healthy := 0
@@ -2359,16 +2412,14 @@ func (s *RESTServer) handleStatsOverview(ctx *Context) error {
 	dead := 0
 	unknown := 0
 	embalmed := 0
-	today := 0
-	failures := 0
-	var totalLatency time.Duration
+	var today uptimeTally
 	windows := s.activeMaintenanceWindows(end)
 
 	for _, soul := range souls {
 		if soul == nil {
 			continue
 		}
-		judgments, err := s.store.ListJudgmentsNoCtx(soul.ID, start, end, 1000)
+		judgments, err := s.store.ListJudgmentsNoCtx(soul.ID, start, end, 1)
 		if err != nil {
 			judgments = nil
 		}
@@ -2388,21 +2439,21 @@ func (s *RESTServer) handleStatsOverview(ctx *Context) error {
 		default:
 			unknown++
 		}
-		for _, judgment := range judgments {
-			if judgment == nil {
-				continue
-			}
-			today++
-			totalLatency += judgment.Duration
-			if judgment.Status != core.SoulAlive {
-				failures++
-			}
+		if len(judgments) == 0 {
+			continue // nothing in the window to count
 		}
+		tallies, err := s.tallyChecks(soul.ID, []core.TimeRange{{Start: start, End: end}})
+		if err != nil {
+			return nil, fmt.Errorf("count judgments: %w", err)
+		}
+		today.checks += tallies[0].checks
+		today.up += tallies[0].up
+		today.latencySumMs += tallies[0].latencySumMs
 	}
 
 	avgLatencyMs := 0.0
-	if today > 0 {
-		avgLatencyMs = float64(totalLatency) / float64(today) / float64(time.Millisecond)
+	if today.checks > 0 {
+		avgLatencyMs = today.latencySumMs / float64(today.checks)
 	}
 
 	overview := map[string]interface{}{
@@ -2415,14 +2466,14 @@ func (s *RESTServer) handleStatsOverview(ctx *Context) error {
 			"embalmed": embalmed,
 		},
 		"judgments": map[string]interface{}{
-			"today":          today,
-			"failures":       failures,
+			"today":          today.checks,
+			"failures":       today.checks - today.up,
 			"avg_latency_ms": avgLatencyMs,
 		},
 		"alerts": s.alert.GetStats(),
 	}
 
-	return ctx.JSON(http.StatusOK, overview)
+	return overview, nil
 }
 
 // Cluster handlers
@@ -2457,6 +2508,26 @@ type ClusterPeer struct {
 	LastContact string `json:"last_contact"`
 	IsLeader    bool   `json:"is_leader"`
 	Region      string `json:"region"`
+	// Version is "" when the node did not report it.
+	Version string `json:"version,omitempty"`
+	// Memory is nil when the node did not report it.
+	Memory *ClusterPeerMemory `json:"memory,omitempty"`
+}
+
+// ClusterPeerMemory is the memory a node's data needs, the most the node may
+// use (0 when unknown) and whether the two are close.
+type ClusterPeerMemory struct {
+	UsedBytes  uint64 `json:"used_bytes"`
+	LimitBytes uint64 `json:"limit_bytes"`
+	Low        bool   `json:"low"`
+}
+
+// NewClusterPeerMemory converts what a node reported; nil stays nil.
+func NewClusterPeerMemory(m *core.NodeReport) *ClusterPeerMemory {
+	if m == nil {
+		return nil
+	}
+	return &ClusterPeerMemory{UsedBytes: m.UsedBytes, LimitBytes: m.LimitBytes, Low: m.Low()}
 }
 
 // clusterPeerLister is implemented by cluster managers that can enumerate
@@ -2474,7 +2545,13 @@ func (s *RESTServer) handleClusterPeers(ctx *Context) error {
 		}
 	}
 
+	own := memory.Usage()
+	s.metricsMu.RLock()
+	version := s.buildVersion
+	s.metricsMu.RUnlock()
 	self := ClusterPeer{
+		Memory:      NewClusterPeerMemory(&own),
+		Version:     version,
 		ID:          "standalone",
 		State:       "leader",
 		LastContact: time.Now().UTC().Format(time.RFC3339),
@@ -2636,6 +2713,23 @@ func (s *RESTServer) handleListIncidents(ctx *Context) error {
 		if incident.WorkspaceID == "" || incident.WorkspaceID == ctx.Workspace {
 			incidents = append(incidents, incident)
 		}
+	}
+	slices.SortFunc(incidents, func(a, b *core.Incident) int {
+		return cmp.Or(b.StartedAt.Compare(a.StartedAt), strings.Compare(a.ID, b.ID))
+	})
+	// A year of resolved incidents is kept; a page asks for the newest ones.
+	if raw := ctx.Request.URL.Query().Get("resolved_limit"); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 0 {
+			return ctx.Error(http.StatusBadRequest, "resolved_limit must be a number, 0 or more")
+		}
+		incidents = slices.DeleteFunc(incidents, func(incident *core.Incident) bool {
+			if incident.Status != core.IncidentResolved {
+				return false
+			}
+			limit--
+			return limit < 0
+		})
 	}
 	return ctx.JSON(http.StatusOK, incidents)
 }
@@ -3273,6 +3367,7 @@ func (s *RESTServer) handleMCP(ctx *Context) error {
 	// user could invoke the mutating tools and bypass the REST RBAC model.
 	reqCtx := core.ContextWithWorkspaceID(ctx.Request.Context(), contextWorkspace(ctx))
 	reqCtx = core.ContextWithUserRole(reqCtx, ctx.User.Role)
+	reqCtx = context.WithValue(reqCtx, mcpUserKey{}, ctx.User.ID)
 	req := ctx.Request.WithContext(reqCtx)
 	s.mcp.ServeHTTP(ctx.Response, req)
 	return nil
@@ -3511,7 +3606,10 @@ func (s *RESTServer) loggingMiddleware(handler Handler) Handler {
 			userID = ctx.User.ID
 		}
 		if s.audit != nil {
-			s.audit.LogRequest(redactHeartbeatRequest(ctx.Request), userID, recorder.statusCode, duration, ctx.RequestID)
+			// The event names the client, not the trusted proxy in front.
+			auditReq := *redactHeartbeatRequest(ctx.Request)
+			auditReq.RemoteAddr = s.realIP(ctx.Request)
+			s.audit.LogRequest(&auditReq, userID, recorder.statusCode, duration, ctx.RequestID)
 		}
 
 		s.logger.Info("HTTP request",
@@ -3753,14 +3851,6 @@ func (s *RESTServer) validateJSONMiddleware(handler Handler) Handler {
 					return ctx.Error(http.StatusBadRequest, "Content-Type must be application/json")
 				}
 
-				// Check for common injection patterns
-				if containsInjectionPatterns(string(bodyBytes)) {
-					s.logger.Warn("Potential injection attack detected",
-						"ip", ctx.Request.RemoteAddr,
-						"path", ctx.Request.URL.Path)
-					return ctx.Error(http.StatusBadRequest, "Invalid characters in request")
-				}
-
 				// Validate it's valid JSON
 				var jsonCheck interface{}
 				if err := json.Unmarshal(bodyBytes, &jsonCheck); err != nil {
@@ -3770,35 +3860,6 @@ func (s *RESTServer) validateJSONMiddleware(handler Handler) Handler {
 		}
 		return handler(ctx)
 	}
-}
-
-// containsInjectionPatterns checks for common injection attack patterns
-func containsInjectionPatterns(input string) bool {
-	// Check for path traversal
-	if strings.Contains(input, "../") || strings.Contains(input, "..\\") {
-		return true
-	}
-	// Check for null bytes
-	if strings.Contains(input, "\x00") {
-		return true
-	}
-	// Check for common SQL injection patterns
-	sqlPatterns := []string{
-		";--", "/*", "*/", "@@", "@variable",
-		"EXEC(", "SELECT * FROM", "INSERT INTO", "DELETE FROM", "DROP TABLE",
-		"UNION SELECT", "OR 1=1", "' OR '", "'='",
-	}
-	lowerInput := strings.ToLower(input)
-	for _, pattern := range sqlPatterns {
-		if strings.Contains(lowerInput, strings.ToLower(pattern)) {
-			return true
-		}
-	}
-	// Check for script tags (XSS)
-	if strings.Contains(lowerInput, "<script") || strings.Contains(lowerInput, "javascript:") {
-		return true
-	}
-	return false
 }
 
 // defaultContentSecurityPolicy covers the API, the embedded dashboard and the
@@ -4236,6 +4297,9 @@ func (s *RESTServer) internalError(ctx *Context, err error, context string) erro
 	}
 	if refused, werr := quotaExceeded(ctx, err); refused {
 		return werr
+	}
+	if core.IsRecordTooLarge(err) {
+		return ctx.Error(http.StatusRequestEntityTooLarge, "too large to save: make it smaller or split it up")
 	}
 	s.logger.Error("internal server error", "context", context, "error", err, "path", ctx.Request.URL.Path)
 	return ctx.Error(http.StatusInternalServerError, "internal server error")

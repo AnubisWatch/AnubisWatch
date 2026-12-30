@@ -52,6 +52,22 @@ retention and check cadence together: 1,000 monitors at 60 seconds generate
 approximately 1.44 million results a day. The retained dataset must fit the
 instance's tested memory and recovery budget.
 
+AnubisWatch keeps all its data in memory, so the memory it needs grows with the
+number of monitors and the history kept. It reads the memory limit of its
+container or systemd service at startup, or the memory of the machine, and aims
+to stay below 90% of it; the log line `memory limit found` shows both numbers. Set `GOMEMLIMIT` (for example
+`600MiB`) to choose the target yourself. As a reference, cluster nodes with
+9,184 monitors and 135 MB of stored state ran within 768 MB.
+
+The Cluster page shows what each server's data needs. From 70% of the limit on,
+the Overview and Cluster pages and the log warn: in tests a server used about
+three times the CPU from there on, and at about 90% it was killed. A channel
+with "Also report server problems" turned on gets one message when a server runs
+low and one when it is over, also when a restart with more memory ended it. Give it more
+memory or shorten `storage.timeseries.retention`. For Prometheus, compare
+`anubis_memory_needed_bytes` with `anubis_memory_limit_bytes`; the size of the
+process says little, because it includes garbage that is collected when needed.
+
 ## Docker installation
 
 Set `ANUBIS_IMAGE` to the release's immutable image reference, preferably
@@ -127,13 +143,15 @@ rule, recovery and flapping notifications successfully admitted to the
 persistent outbox are retried after
 restart; `anubis_alert_outbox_pending` reports an approximate per-channel
 backlog at the last completed scan. The in-memory queue metrics do not count
-that backlog. Escalations, channel tests and status-page mail use separate
+that backlog. Channel tests and status-page mail use separate
 delivery paths. The gauge can be stale during a long scan or after a scan error,
 and starts at zero until the first scan completes. A changed or
 deleted destination leaves its pending messages fenced. Receiver acceptance
 before the completion write can result in duplicates. Failures before admission
 and crash losses not detected by the process are not counted. Cluster mode
-still uses the in-memory queue; these metrics do not guarantee delivery.
+sends from the in-memory queue and shares what a channel did not accept, so the
+node that owns the monitor retries it; the backlog gauge then counts what this
+node has to retry. These metrics do not guarantee delivery.
 `anubis_alert_transition_retry_pending` and
 `anubis_alert_transition_retry_capacity` show the volatile retry state for
 failed transition-triggered admissions. A pending value means intervention may

@@ -1,3 +1,4 @@
+import { displayUtcOffset, useDisplayTimeZone } from '../utils/date'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { api, ApiError, ApiResponse, Soul, Judgment, SoulUptime, UptimeRange, AlertChannel, AlertRule, Incident, Stats, ClusterStatus, StatusPage, User, CustomDashboard } from './client'
 import { fetchAllPages } from './pagination'
@@ -130,9 +131,13 @@ export function useSoul(id: string | undefined) {
 
   const updateSoul = async (soul: Partial<Soul>) => {
     if (!id) return
-    const payload = { ...soul, id }
+    // PUT replaces the whole monitor. The edit form sends a complete one, with
+    // the settings it dropped left out; anything less is a change to the stored.
+    const payload = soul.type ? { ...soul, id } : { ...data, ...soul, id }
     const result = await api.put<Soul>(`/souls/${id}`, payload)
-    refetch()
+    refetch().catch(() => {
+      // The mutation succeeded; the hook's error state has the failed refresh.
+    })
     return result
   }
 
@@ -168,22 +173,20 @@ export function useSoulJudgments(soulId: string | undefined) {
 }
 
 export function useSoulUptime(soulId: string | undefined, range: UptimeRange = '7d') {
+  const timeZone = useDisplayTimeZone()
   return useApi<SoulUptime>(
-    async () => {
-      // Buckets align to the browser's time zone; getTimezoneOffset is
-      // minutes west of UTC, the API wants minutes east.
-      const offset = -new Date().getTimezoneOffset()
-      return api.get<SoulUptime>(`/souls/${soulId}/uptime?range=${range}&tz_offset_minutes=${offset}`)
-    },
-    [soulId, range]
+    // Buckets align to the time zone that their labels are shown in.
+    () => api.get<SoulUptime>(`/souls/${soulId}/uptime?range=${range}&tz_offset_minutes=${displayUtcOffset()}`),
+    [soulId, range, timeZone]
   )
 }
 
 /** The workspace's checks in equal buckets, oldest first. */
 export function useActivity(range: UptimeRange = '24h') {
+  const timeZone = useDisplayTimeZone()
   const result = useApi<SoulUptime['series']>(
-    () => api.get<SoulUptime['series']>(`/stats/activity?range=${range}&tz_offset_minutes=${-new Date().getTimezoneOffset()}`),
-    [range]
+    () => api.get<SoulUptime['series']>(`/stats/activity?range=${range}&tz_offset_minutes=${displayUtcOffset()}`),
+    [range, timeZone]
   )
   // Hourly buckets change slowly; a busy install must not recount a day of
   // checks on every result.
@@ -222,7 +225,8 @@ export function useChannels() {
 
   const updateChannel = async (id: string, channel: Partial<AlertChannel>) => {
     const existing = data?.data.find((c) => c.id === id)
-    const payload = existing ? { ...existing, ...channel, id } : channel
+    // What waits for the channel is reported by the server, not a setting.
+    const payload = existing ? { ...existing, ...channel, id, delivery: undefined } : channel
     const result = await api.put<AlertChannel>(`/channels/${id}`, payload)
     await refreshChannels()
     return result
@@ -302,11 +306,16 @@ export function useStats() {
 }
 
 // Incidents API hooks
-export function useIncidents() {
+// Every incident that is not resolved, and the newest of those that are: a
+// year of them is kept.
+export const RESOLVED_INCIDENTS_SHOWN = 200
+export const INCIDENT_LIST = `/incidents?resolved_limit=${RESOLVED_INCIDENTS_SHOWN}`
+
+export function useIncidents(path = INCIDENT_LIST) {
   // useApi owns the request sequence, so a stale response can no longer
   // overwrite a newer one; it also surfaces a null body as [] for us.
   const { data, loading, error, refetch: fetchIncidents } = useApi<Incident[]>(
-    () => api.get<Incident[] | null>('/incidents').then((r) => r ?? [])
+    () => api.get<Incident[] | null>(path).then((r) => r ?? [])
   )
 
   // Keep incident list live: refresh when alerts fire or incidents change

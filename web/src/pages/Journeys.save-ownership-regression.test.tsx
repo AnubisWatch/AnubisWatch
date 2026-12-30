@@ -4,7 +4,7 @@ import { Journeys } from './Journeys'
 const mocks = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 vi.mock('../api/client', () => ({ api: mocks }))
 function deferred() { let resolve!: () => void; let reject!: (e: Error) => void; const promise = new Promise<void>((a,b) => { resolve=a; reject=b }); return { promise, resolve, reject } }
-function open(name = 'First draft') { fireEvent.click(screen.getByRole('button', { name: 'Create Journey' })); fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } }); fireEvent.click(screen.getByRole('button', { name: 'Add Step' })) }
+function open(name = 'First draft') { fireEvent.click(screen.getByRole('button', { name: 'Create Journey' })); fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } }); fireEvent.click(screen.getByRole('button', { name: 'Add Step' })); fireEvent.change(screen.getByLabelText('Step 1 target'), { target: { value: 'https://example.com' } }) }
 async function setup() { mocks.post.mockReset(); mocks.get.mockResolvedValue([]); vi.spyOn(window, 'alert').mockImplementation(() => {}); const ui=render(<Journeys />); await act(async () => {}); return ui }
 function submit() { fireEvent.click(screen.getAllByRole('button', { name: 'Create Journey' }).at(-1)!) }
 afterEach(() => { cleanup(); vi.restoreAllMocks() })

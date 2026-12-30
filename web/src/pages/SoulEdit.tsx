@@ -4,6 +4,7 @@ import { ArrowLeft, Save, X } from 'lucide-react'
 import { useSoul } from '../api/hooks'
 import { SoulProtocolFields } from '../components/SoulProtocolFields'
 import { SoulReliabilityFields } from '../components/SoulReliabilityFields'
+import { TagsField } from '../components/TagsField'
 import {
   buildSoulPayload,
   defaultSoulFormData,
@@ -97,8 +98,9 @@ export function SoulEdit() {
 
       <form onSubmit={handleSubmit} className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-6 space-y-5">
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">Name</label>
+          <label htmlFor="edit-soul-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
           <input
+            id="edit-soul-name"
             type="text"
             required
             value={formData.name}
@@ -144,26 +146,30 @@ export function SoulEdit() {
 
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">{formData.type === 'heartbeat' ? (formData.agentEnabled ? 'Sample Interval (seconds)' : 'Expected Every (seconds)') : 'Interval (seconds)'}</label>
+            <label htmlFor="edit-soul-interval" className="block text-sm font-medium text-gray-300 mb-2">{formData.type === 'heartbeat' ? (formData.agentEnabled ? 'Sample Interval (seconds)' : 'Expected Every (seconds)') : 'Interval (seconds)'}</label>
             <input
+              id="edit-soul-interval"
               type="number"
               min="10"
-              value={formData.weight}
-              onChange={(e) => setFormData({ ...formData, weight: parseInt(e.target.value) || 60 })}
+              value={Number.isNaN(formData.weight) ? '' : formData.weight}
+              onChange={(e) => setFormData({ ...formData, weight: parseInt(e.target.value) })}
               className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Timeout (seconds)</label>
+            <label htmlFor="edit-soul-timeout" className="block text-sm font-medium text-gray-300 mb-2">Timeout (seconds)</label>
             <input
+              id="edit-soul-timeout"
               type="number"
               min="1"
-              value={formData.timeout}
-              onChange={(e) => setFormData({ ...formData, timeout: parseInt(e.target.value) || 10 })}
+              value={Number.isNaN(formData.timeout) ? '' : formData.timeout}
+              onChange={(e) => setFormData({ ...formData, timeout: parseInt(e.target.value) })}
               className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
             />
           </div>
         </div>
+
+        <TagsField tags={formData.tags} onChange={(tags) => setFormData({ ...formData, tags })} />
 
         <SoulReliabilityFields formData={formData} setFormData={setFormData} />
 

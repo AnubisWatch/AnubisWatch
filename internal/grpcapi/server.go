@@ -1162,6 +1162,7 @@ func (s *Server) DeleteSoul(ctx context.Context, req *v1.DeleteSoulRequest) (*em
 // predicate the REST API answers with 503) is codes.Unavailable, which
 // clients treat as retryable; a workspace quota refusal is
 // codes.ResourceExhausted naming the quota and its limit (REST answers 409);
+// a record over the storage limit is codes.InvalidArgument (REST answers 413);
 // anything else is codes.Internal. Every mutating RPC reports its store
 // failure through here.
 func writeError(err error, what string) error {
@@ -1177,6 +1178,9 @@ func writeError(err error, what string) error {
 			msg += " (leader " + raftErr.NodeID + ")"
 		}
 		return status.Error(codes.Unavailable, msg)
+	}
+	if core.IsRecordTooLarge(err) {
+		return status.Error(codes.InvalidArgument, what+": too large to save")
 	}
 	return status.Errorf(codes.Internal, "%s: %v", what, err)
 }
@@ -2190,6 +2194,10 @@ func (s *Server) StreamVerdicts(req *v1.StreamRequest, stream v1.AnubisWatchServ
 	}
 }
 
+// errInitialPassword refuses an account that still has its initial password.
+// It can only be changed over REST, which refuses everything else as well.
+var errInitialPassword = status.Error(codes.PermissionDenied, "password change required: set a new password with PUT /api/v1/auth/change-password")
+
 // authInterceptor is a gRPC unary interceptor for authentication
 func (s *Server) authInterceptor(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
 	// Extract token from metadata
@@ -2215,6 +2223,10 @@ func (s *Server) authInterceptor(ctx context.Context, req interface{}, info *grp
 			s.logger.Warn("gRPC authentication failed", "error", err, "method", info.FullMethod)
 		}
 		return nil, authError(err, "invalid token")
+	}
+
+	if user.MustChangePassword {
+		return nil, errInitialPassword
 	}
 
 	// Add user to context
@@ -2249,6 +2261,10 @@ func (s *Server) authStreamInterceptor(srv interface{}, ss grpc.ServerStream, in
 			s.logger.Warn("gRPC stream authentication failed", "error", err, "method", info.FullMethod)
 		}
 		return authError(err, "invalid token")
+	}
+
+	if user.MustChangePassword {
+		return errInitialPassword
 	}
 
 	// Add user to context, and the token so the stream can re-check it

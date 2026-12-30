@@ -7,6 +7,485 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-29
+
+### Fixed
+
+- `anubis backup create` copied every stored record into memory, check results
+  included, before it left most of them out.
+- A backup is written, checked and restored without building the whole file in
+  memory several times. Creating one with 118,000 check results took about 160 MB
+  instead of 380 to 520.
+- Status pages, maintenance windows and dashboards were listed in a different order
+  each time a page was loaded. They now come oldest first.
+
+## [0.6.0] - 2026-12-29
+
+### Added
+
+- `storage.engine: sqlite` (experimental) keeps the data in an SQLite database on
+  disk instead of in memory. With 500,000 records of 450 bytes that took 45 MB of
+  memory instead of 600. Existing data is converted at the next start, in both
+  directions, and the previous file is kept. The default stays as it was.
+
+## [0.5.30] - 2026-12-29
+
+### Security
+
+- The values a journey uses, such as a password or a session token read from a
+  response, are no longer written into its saved runs. They were masked in the
+  dashboard and the API, but stood in clear text in the data directory, the
+  cluster log and in backups. Runs saved earlier keep them until the retention of
+  raw results (`storage.timeseries.retention.raw`, 90 days by default) removes them.
+
+### Fixed
+
+- Each request to `/metrics` read every check of the last 24 hours. The totals now
+  come from the hourly summaries, with the same numbers; only hours in which
+  a check did not find the monitor up are still read.
+
+## [0.5.29] - 2026-12-29
+
+### Fixed
+
+- Restoring a backup with history took far longer than the backup: with 118,000
+  check results it was not done after five minutes, and now takes seven seconds.
+- `anubis restore` says what to do about an archive that another server signed.
+  `--allow-unsigned` alone does not help on a server that has made a backup itself.
+- A backup is written through to the disk before it is reported as finished.
+- Every five minutes the server copied all of its minute, hour and day summaries
+  into memory: with five monitors it rose from 150 to 450 MB for a moment, and one
+  near its memory limit could be killed. It now reads them piece by piece.
+- Each view of a status page read the whole history of every monitor on it, about
+  0.3 seconds and 95 MB per monitor with 90 days of checks. It now reads the last
+  result and the days that it shows.
+- With a timezone chosen in Settings, the forms for maintenance windows, status
+  page announcements and report periods still took times in the browser's own, and
+  so did the hours and days of the charts. They now follow the setting.
+
+## [0.5.28] - 2026-12-28
+
+Read this before you upgrade:
+
+- Automatic node discovery is gone. It never formed a cluster; servers join with
+  `raft.join`. A config file that names it still works and logs a warning.
+- Incidents are deleted 366 days after they were resolved.
+
+### Added
+
+- `auth.ldap.required_group` limits LDAP sign-in to the members of one group.
+
+### Fixed
+
+- Resolved incidents disappeared from the incident list and from the SLA reports'
+  incident figures with every restart or upgrade. They are back, those from before
+  this version too.
+- `anubis_active_incidents` counted resolved incidents.
+- The incident list changed its order with every refresh. The newest is now first,
+  and the page shows the last 200 resolved ones.
+- The API and the dashboard refused ordinary text with "Invalid characters in
+  request": an `Accept: */*` header, a comment in the CSS of a status page, `@@` in
+  a password or `select * from` in a request body.
+- `anubis necropolis` lists the members with their IDs. Without a running server,
+  it, `summon` and `banish` now fail with the reason. They used to report a
+  success that changed nothing, or an invented standalone server.
+
+## [0.5.27] - 2026-12-28
+
+Read this before you upgrade:
+
+- A server without a config file now deletes old data like every other server:
+  check results after 90 days, from the first start on. Until now it kept
+  everything. To keep more, set `storage.timeseries.retention` in a config file.
+- Journey runs are deleted with the check results, after 90 days by default.
+- A changed admin password in the config file signs the administrator out
+  everywhere. An existing account named in `admin_email` becomes an owner.
+- Passwords longer than 72 bytes are refused, and an account that still has its
+  initial password gets no live events and no gRPC access.
+- Headers and variables left out of a map in an API update are removed. The API
+  refuses `[REDACTED]` as a value where it has no stored one to use.
+- UDP monitors without `send_hex` and HEAD monitors that check the page's text
+  are refused: they could never work.
+
+### Added
+
+- Monitors have request headers, a text the page must contain and tags in the
+  dashboard. Alert rules can be limited to chosen monitors, a tag or a type.
+
+### Fixed
+
+Sign-in
+
+- Correct passwords with `@@`, `/*` or `<script` in them were refused.
+- A password reset by email ends the lockout.
+- Single sign-on works right after the provider changes its keys, and with
+  providers that only accept HTTP Basic.
+- With LDAP, the administrator of the config file can sign in with the local
+  password; nobody could manage such a server. A directory that does not answer
+  no longer blocks every sign-in.
+- The audit log names the client instead of the reverse proxy, and `anubis logout`
+  says when the server did not end the session.
+
+Cluster and storage
+
+- One very large record, such as a journey run that extracted a whole page,
+  stopped the replication of everything after it on that server.
+- The documented cluster examples gave every server a cluster of its own. They now
+  join, and `discovery.seeds`, which was never used, is reported at the start.
+- `anubis summon` and `banish` show the server's reason for a refusal.
+- Stopping a server no longer waits for a long cleanup to finish.
+
+Monitors
+
+- HTTP checks open a new connection each time, so a server that accepts no new
+  connections is noticed.
+- DNS checks ask the next nameserver when one does not answer. A record that no
+  nameserver has is down, and `dnssec_validate` works with `propagation_check`.
+
+Dashboard
+
+- A mistyped current password signed the user out. After a password change, the
+  sign-in page says why it is there.
+- Changing a monitor's address stored `[REDACTED]` as its secret headers, and a
+  monitor with a login in its address lost it when saved.
+- Pages showed 0, "Disabled", "No open incidents" or the numbers of the previous
+  period for what they did not know. The checks table no longer disappears at each
+  refresh, and its cards follow the chosen period.
+- Long addresses, invitation links and API keys fit on a phone.
+
+## [0.5.26] - 2026-12-28
+
+Read this before you upgrade:
+
+- Without a config file, `anubis serve` ignored `ANUBIS_ENCRYPTION_KEY` and the
+  other documented variables and stored the data unencrypted. Such a server now
+  refuses to start on that data while the key is set.
+- A config file that was named but cannot be read now stops the start. Until now
+  an empty server started on the default port.
+- Monitors and journeys in the config file are on unless they say
+  `enabled: false`, as documented. Monitors without an `id` get a fixed one, so
+  their history starts anew. Copies of a journey left by earlier restarts have
+  to be deleted by hand.
+- The alert rules API refuses conditions that could never fire.
+
+### Security
+
+- `anubis upgrade` does not pass the environment of the service on to the
+  programs it starts as root.
+
+### Fixed
+
+Monitors
+
+- Of the monitors in a config file without an `id`, a standalone server checked
+  only the last. Paused monitors were checked again after a restart.
+- Healthy services were reported down: gRPC checks with a service name, DNSSEC
+  checks, SOA checks, pings with one lost packet, hosts with one dead address,
+  pages over 1 MB, and valid EC certificates with `min_key_bits`.
+- Broken services were reported up: a dead host when another host answered a
+  privileged ping, a removed CNAME, and `expect_contains` on a WebSocket without
+  `send`.
+- In a cluster, a check that ran while the monitors were reloaded lost its
+  result.
+- A `Host` header, array paths such as `$.items[0].id`, JSON schemas with a title
+  and a banner wait longer than 5 seconds work. "Check now" on a target that
+  times out answers with the result.
+
+Alerts
+
+- An alert about a slow service or an expiring certificate was sent as a
+  recovery: PagerDuty and Opsgenie closed it, and chats said "Up".
+- Limits in the config file, such as `value: "500ms"` or 14 days, were read as 0.
+- The recovery also reaches the channels an outage was escalated to.
+- With several SMS recipients only one got the message, and one refused email
+  address stopped the mail for all.
+- A webhook that answers with a redirect no longer counts as delivered, Opsgenie
+  alerts are no longer sent again and again, and long or empty texts are no longer
+  refused by Discord, Telegram, PagerDuty and Opsgenie.
+- An outage that began during maintenance alerts after it. `anomaly` rules
+  compare with the monitor's history instead of alerting on every check.
+- The documented options `mention_on_critical`, `severity_map`, `priority_map`,
+  `subject_template` and `body_template` work. Every rule of the example
+  configuration was off.
+
+Dashboard
+
+- Pause and Resume on a monitor's page always failed.
+- When the server refuses a change, the form stays open and says why.
+- Pages kept saying "Live" but stopped updating on busy servers and after an
+  outage of about a minute. A monitor's page updates by itself.
+- Lists no longer say that there is nothing yet while they load or when they
+  could not be loaded, and paused monitors no longer count as healthy.
+- gRPC monitors have a TLS option and journey steps a "Follow redirects" option.
+- Status codes such as `200-299` are refused instead of being saved as 200.
+
+Operation
+
+- An accounts file that cannot be read stops the start. The next save used to
+  replace it, and with it every account.
+- `anubis upgrade` no longer puts back a healthy version when the port is set
+  only in the environment of the service.
+- A full disk does not keep a server with an intact log from starting, and one
+  failed log rotation does not end logging.
+- A password with a quote or a backslash works in the container's configuration.
+- Misspelled settings are reported at the start and by `anubis config validate`.
+- `<command> --help` shows help instead of running the command. `config set`,
+  `init`, `watch`, `logs`, `restore` and `admin reset-password` refuse what they
+  used to ignore.
+- The settings for LDAP and OIDC, the Docker command and the troubleshooting guide
+  in the documentation work as written.
+
+Assistants and API
+
+- Assistants connected over MCP got wrong answers: `list_incidents` was always
+  empty, the status resource always said "operational", and `list_souls` ignored
+  its status filter and left the status out. They now see what the dashboard
+  shows. The MCP guide described addresses and tools that did not exist and is
+  rewritten.
+- `/api/v1/stats` and the MCP `get_stats` tool counted monitors that were never
+  checked as down, stopped at 1000 monitors and always gave 0 % uptime.
+
+## [0.5.25] - 2026-12-28
+
+### Fixed
+
+- `anubis upgrade` works when root's umask is strict, such as 077. The service
+  user could not run the new version, so the upgrade was undone. The fix is in
+  the version that runs the upgrade: from v0.5.24 or older, run
+  `umask 022` first.
+
+## [0.5.24] - 2026-12-28
+
+### Changed
+
+- New HTTP monitors follow redirects, so an address that answers 301 and leads
+  to a working page is up. The monitor form has a "Follow redirects" checkbox.
+  Existing monitors keep their setting; edit one to turn it on.
+
+### Fixed
+
+- When a redirect is why a check fails, the message says so and names where it
+  leads.
+- The configuration guide gave wrong defaults for `follow_redirects` and
+  `max_redirects`.
+
+## [0.5.23] - 2026-12-27
+
+### Added
+
+- A notification channel can also report problems of the AnubisWatch servers
+  themselves (`server_alerts`, off by default): one message when a server runs
+  low on memory and one when it is over. The memory warning says so when no
+  channel does.
+
+## [0.5.22] - 2026-12-27
+
+### Added
+
+- The Cluster page shows the version each server runs, and names the servers
+  that still need the update when the versions differ.
+
+### Fixed
+
+- Closing a dashboard tab no longer writes an error to the log.
+
+## [0.5.21] - 2026-12-27
+
+### Added
+
+- The Cluster page shows how much memory each server's data needs and how much
+  it may use. The Overview and Cluster pages and the log warn when a server
+  comes close to its limit, before it is killed. Prometheus gets
+  `anubis_memory_needed_bytes` and `anubis_memory_limit_bytes`. During an update
+  servers on an older version show "Unknown".
+
+### Changed
+
+- Without a container or service limit, AnubisWatch now respects the memory of
+  the machine.
+
+### Fixed
+
+- The Overview page no longer says "0 monitors" and "Nothing is down" while the
+  monitors are still loading or could not be loaded.
+
+## [0.5.20] - 2026-12-27
+
+### Fixed
+
+- One large record, such as a dashboard of 400 kB, no longer stops a cluster
+  from accepting changes. The leader could store it and the other nodes could
+  not. Updating also frees a cluster that is stuck this way.
+- Saving something too large is answered with "too large to save" (413) instead
+  of "internal server error".
+
+## [0.5.19] - 2026-12-27
+
+### Fixed
+
+- Cluster nodes with a memory limit are no longer killed when they take, send or
+  receive a snapshot. A snapshot was held in memory several times over, and a
+  killed node tried again after every restart. A cluster of three with 768 MB
+  each and 135 MB of data stopped accepting changes that way.
+- AnubisWatch respects the memory limit of its container or systemd service.
+  `GOMEMLIMIT` still overrides it.
+- A node that receives a snapshot writes only what differs from its own data.
+
+## [0.5.18] - 2026-12-26
+
+### Security
+
+- Theme values of a status page cannot leave the page's style block any more. A
+  workspace admin could put a script tag into the public page with them.
+- OIDC login refuses ID tokens without an expiry or a signing algorithm, and
+  tokens whose algorithm is not the one of the provider's key.
+- An email channel with an unknown `tls` value is refused. It was sent without
+  encryption. Valid are `auto`, `implicit`, `starttls` and `none`.
+- Pinging `0.0.0.0` counts as a private target.
+
+### Fixed
+
+- Status page badges and widgets show active incidents and maintenance, like the
+  page does.
+- `consecutive_failures` works inside a `compound` alert condition. It never
+  matched there.
+- WebSocket monitors on an IPv6 address without a port are checked.
+- A monitor with the ID of one deleted in another workspace is found again after
+  a restart.
+- Stopping a cluster node no longer hangs when a change is being applied, and
+  waiting writes end at once.
+- LDAP and OIDC users see their role in the new workspace right after switching.
+- `anubis verdict test`, `judge`, `verdict ack` and `banish` work with names and
+  IDs that contain quotes or slashes.
+- gRPC treats a user without a workspace as a member of the default one.
+
+## [0.5.17] - 2026-12-26
+
+### Fixed
+
+- Deleting a monitor or a journey closes its open incidents and drops the
+  notifications that wait for a channel. The incidents stayed open for good.
+  Those left from earlier deletions are closed too, within a minute.
+
+## [0.5.16] - 2026-12-26
+
+### Fixed
+
+- An escalation whose channel is down is kept and delivered when the channel is
+  back. It counted as sent and was lost. One that waits is dropped when the
+  incident is resolved, or acknowledged where that ends the stage.
+- In a cluster only the node that owns the monitor escalates its incident. Every
+  node did, so one stage could notify several times.
+- An escalation stage whose channels are deleted or disabled no longer stops the
+  stages after it.
+- An older copy of an incident no longer sets its escalation back.
+
+## [0.5.15] - 2026-12-26
+
+### Added
+
+- The Alerts page and the overview show a channel that accepts no notifications:
+  since when, why, and how many notifications wait for it.
+
+### Fixed
+
+- Clusters keep a notification its channel did not accept, and deliver it when
+  the channel is back, also when another node has taken the monitor over. Lost
+  until now: recoveries, the second channel of a rule when the first one worked,
+  and rules on a change of status.
+- Clusters no longer send to a dead channel again on every check. Tries to a
+  channel that fails are at most a minute apart, on single servers too.
+- A send the channel refused no longer uses up its rate limit on a single
+  server, which delayed the retry to the next window.
+- The overview no longer calls alerts degraded for good after one failed send.
+
+## [0.5.14] - 2026-12-26
+
+### Fixed
+
+- The monitors page no longer slows down as history grows. It read every stored
+  check of a monitor to show the last one: 450 ms per monitor with 90 days of
+  one check a minute, now less than 1 ms. Saving a monitor, heartbeat monitors
+  and `anubis judge` did the same.
+- A page of monitors reads only its own monitors from the store, not all.
+- The overview counts all checks of the last 24 hours. It stopped at 1000 per
+  monitor, so a check every minute was undercounted, and at 1000 monitors.
+
+## [0.5.13] - 2026-12-26
+
+### Fixed
+
+- Every scheduled journey run is stored. A journey that reads values from a JSON
+  response skipped runs with the same result as the last, so its success rate,
+  its last run and its history were wrong.
+- The journeys page reads the last 100 runs of each journey instead of all of
+  them: with 90 days of runs, one a minute, 15 ms instead of 650 ms per journey.
+- A journey that never ran no longer shows a success rate of 0% or lowers the
+  average. A degraded run is shown as such and does not count as failed.
+
+## [0.5.12] - 2026-12-26
+
+### Security
+
+- A dashboard's monitor table returned the monitors' request headers and other
+  settings unmasked. A member who may only read could see credentials in them.
+  It now returns name, status, type, target and response time.
+
+### Added
+
+- Widgets are chosen from a list (uptime, response time, failed checks, monitors
+  by status and more), for all monitors or one, over a chosen period. The form
+  asked for the name of a metric, and showed something else when it was wrong.
+- Widgets can be edited and moved, and a dashboard's name, description and
+  refresh changed. A new dashboard can start from a template.
+
+### Changed
+
+- Dashboard query API: an unknown metric, period or aggregation answers 400.
+  `stats` counts monitors in `alive`, `dead` and `degraded`, and checks in
+  `checks` and `failures`. Time series hold every bucket of the period, with null
+  for the latency of one without checks. `alerts` no longer returns totals of
+  other workspaces.
+
+### Fixed
+
+- Dashboards showed wrong uptime: only the newest 100 checks of each monitor
+  counted, so a day with 20 hours of outage could read 100%. They now show the
+  same figures as the monitor's page.
+- A gauge without data says so instead of showing 0%, and a widget that could not
+  load shows the error.
+- The response time chart drew the number of checks.
+- A refresh no longer closes the form being filled in or blanks the page.
+- Dashboards fit phones, and more than one row of widgets.
+
+## [0.5.11] - 2026-12-26
+
+### Added
+
+- The journey form sets a step's method, headers and request body, saves values
+  from a response for later steps, and names the JSON value or header to check.
+  A journey that signs in could only be made through the API or a config file.
+- Journey steps can check that a response does not contain a text.
+- Alert rules cover journeys. A failing journey opens an incident and notifies
+  the rule's channels with the step that failed, and its recovery is reported.
+  Until now nobody was told. **After updating, existing rules for all monitors
+  also alert for journeys that already fail.** Slow-response and certificate
+  rules do not apply to journeys.
+
+### Fixed
+
+- Journeys can be switched off and on in the dashboard. The button failed
+  without a message.
+- The run history of a journey says why a step failed.
+- A journey step can expect a status code other than 200.
+- JSON paths work without the leading `$.` and reach into lists
+  (`data.items[0].id`). Such a path silently found nothing.
+- A step that uses a value an earlier step did not find fails with that reason,
+  instead of sending the text `${token}`.
+- The API refuses journey durations without a unit: `30` means 30 nanoseconds,
+  and every run timed out.
+- The manual describes journeys as they work.
+
 ## [0.5.10] - 2026-12-25
 
 ### Fixed

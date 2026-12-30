@@ -64,7 +64,10 @@ func (db *CobaltDB) verifyEncryptionKey() error {
 
 	// No key check yet: either a new store or one encrypted before the check
 	// was introduced. Prove the key against stored records first.
-	samples := db.sampleStoredValues(keyCheckSamples)
+	samples, err := db.sampleStoredValues(keyCheckSamples)
+	if err != nil {
+		return fmt.Errorf("read stored records: %w", err)
+	}
 	if len(samples) > 0 {
 		ok := false
 		for _, v := range samples {
@@ -82,13 +85,21 @@ func (db *CobaltDB) verifyEncryptionKey() error {
 }
 
 // sampleStoredValues returns up to n live physical values in key order.
-func (db *CobaltDB) sampleStoredValues(n int) [][]byte {
+func (db *CobaltDB) sampleStoredValues(n int) ([][]byte, error) {
+	if db.kv != nil {
+		var out [][]byte
+		err := db.kv.scan("", "", false, func(_ string, value []byte) bool {
+			out = append(out, value)
+			return len(out) < n
+		})
+		return out, err
+	}
 	db.data.mu.RLock()
 	defer db.data.mu.RUnlock()
 	node := db.data.root
 	for node != nil && !node.isLeaf {
 		if len(node.children) == 0 {
-			return nil
+			return nil, nil
 		}
 		node = node.children[0]
 	}
@@ -103,7 +114,7 @@ func (db *CobaltDB) sampleStoredValues(n int) [][]byte {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // writeKeyCheck atomically writes a fresh key-check record (0600).

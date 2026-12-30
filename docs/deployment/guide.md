@@ -112,13 +112,14 @@ previous binary back but keeps its data: a voter must not go back in time.
 docker run -d \
   --name anubis \
   -p 8080:8080 \
+  -e ANUBIS_ADMIN_PASSWORD='<choose-a-strong-password>' \
   -v anubis-data:/data \
   ghcr.io/anubiswatch/anubiswatch:latest \
   serve --single
 ```
 
 No `ANUBIS_CLUSTER_SECRET` is required in single-node mode. The
-binary self-elects as leader and the gossip/join path is disabled.
+binary self-elects as leader and the join path is disabled.
 Set the secret only when scaling to multiple nodes (see "Join
 Additional Nodes" above).
 

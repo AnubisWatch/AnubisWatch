@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
@@ -33,11 +32,7 @@ func TestQuerySoulsListRedactsSecretsAndParseTimeRangeRejectsNonPositive(t *test
 	if err != nil {
 		t.Fatalf("querySouls failed: %v", err)
 	}
-	souls, ok := res.([]*core.Soul)
-	if !ok || len(souls) != 1 {
-		t.Fatalf("expected []*core.Soul of len 1, got %T", res)
-	}
-	raw, _ := json.Marshal(souls)
+	raw, _ := json.Marshal(res)
 	body := string(raw)
 	for _, secret := range []string{"super-secret-token", "pass123", "tok123", "body-secret", "smtp-password-secret"} {
 		if strings.Contains(body, secret) {
@@ -52,8 +47,8 @@ func TestQuerySoulsListRedactsSecretsAndParseTimeRangeRejectsNonPositive(t *test
 	}
 
 	for _, bad := range []string{"-5h", "0h", "-1d", "0w"} {
-		if got := parseTimeRange(bad); got != 24*time.Hour {
-			t.Fatalf("parseTimeRange(%q) = %v, want 24h", bad, got)
+		if got, err := parseTimeRange(bad); err == nil {
+			t.Fatalf("parseTimeRange(%q) = %v, want an error", bad, got)
 		}
 	}
 }

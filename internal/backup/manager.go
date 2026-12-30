@@ -3,6 +3,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/aes"
@@ -63,6 +64,13 @@ type BackupStorage interface {
 // later are included without a typed section for each.
 type RecordSource interface {
 	PrefixScan(prefix string) (map[string][]byte, error)
+}
+
+// RecordSelector is a RecordSource that can leave records out while it reads.
+// Check results and the Raft log are most of a store and in no backup's
+// records; copying them first took 196 MB of memory for a 26 kB archive.
+type RecordSelector interface {
+	SelectRecords(want func(key string) bool) (map[string][]byte, error)
 }
 
 // RecordSink is the restore-side counterpart of RecordSource.
@@ -722,13 +730,11 @@ func (m *Manager) calculateChecksum(backup *Backup) (string, error) {
 	data.Checksum = ""
 	data.Signature = ""
 
-	jsonData, err := json.Marshal(data)
-	if err != nil {
+	hash := sha256.New()
+	if err := encodeBackup(hash, &data, false); err != nil {
 		return "", fmt.Errorf("failed to serialize backup for checksum: %w", err)
 	}
-
-	hash := sha256.Sum256(jsonData)
-	return hex.EncodeToString(hash[:]), nil
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func (m *Manager) verifyChecksum(backup *Backup) error {
@@ -770,19 +776,21 @@ func (m *Manager) writeBackupFile(backup *Backup, path string, opts Options) err
 		return err
 	}
 
-	// Serialize backup to JSON
-	jsonData, err := json.MarshalIndent(backup, "", "  ")
-	if err != nil {
-		return fmt.Errorf("failed to serialize backup: %w", err)
-	}
-
-	// Encrypt if requested
+	write := func(w io.Writer) error { return encodeBackup(w, backup, true) }
 	if opts.Encrypt && encryptionKey != nil {
-		encrypted, err := encryptData(encryptionKey, jsonData)
+		// AES-GCM seals the archive as a whole, so it has to be in memory.
+		var plain bytes.Buffer
+		if err := write(&plain); err != nil {
+			return fmt.Errorf("failed to serialize backup: %w", err)
+		}
+		encrypted, err := encryptData(encryptionKey, plain.Bytes())
 		if err != nil {
 			return fmt.Errorf("failed to encrypt backup: %w", err)
 		}
-		jsonData = encrypted
+		write = func(w io.Writer) error {
+			_, err := w.Write(encrypted)
+			return err
+		}
 	}
 
 	// Write to a private temporary file first, then rename it into place.
@@ -808,7 +816,7 @@ func (m *Manager) writeBackupFile(backup *Backup, path string, opts Options) err
 		writer = gzipWriter
 	}
 
-	if _, err := writer.Write(jsonData); err != nil {
+	if err := write(writer); err != nil {
 		file.Close()
 		os.Remove(tmpPath)
 		return fmt.Errorf("failed to write backup data: %w", err)
@@ -820,6 +828,11 @@ func (m *Manager) writeBackupFile(backup *Backup, path string, opts Options) err
 			os.Remove(tmpPath)
 			return closeErr
 		}
+	}
+	// The caller reports a finished backup next, so it must survive a power cut.
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
 	}
 	if closeErr := file.Close(); closeErr != nil {
 		os.Remove(tmpPath)
@@ -1217,13 +1230,11 @@ func signBackup(backup *Backup, key []byte) (string, error) {
 	data := *backup
 	data.Checksum = ""
 	data.Signature = ""
-	jsonData, err := json.Marshal(data)
-	if err != nil {
-		return "", fmt.Errorf("failed to serialize backup for signature: %w", err)
-	}
 	macKey := sha256.Sum256(append([]byte("anubiswatch-backup-signature-v1\x00"), key...))
 	mac := hmac.New(sha256.New, macKey[:])
-	mac.Write(jsonData)
+	if err := encodeBackup(mac, &data, false); err != nil {
+		return "", fmt.Errorf("failed to serialize backup for signature: %w", err)
+	}
 	return signaturePrefix + hex.EncodeToString(mac.Sum(nil)), nil
 }
 
@@ -1268,7 +1279,8 @@ func (m *Manager) verifySignature(backup *Backup, path string, decryptKey []byte
 			return nil
 		}
 	}
-	return fmt.Errorf("backup signature does not match: the archive was modified or signed with a different backup key")
+	return fmt.Errorf("backup signature does not match: the archive was changed, or another server wrote it. For another server's archive set %s to the content of that server's backup.key. If that key is lost and you trust the archive, move %s away and restore with --allow-unsigned",
+		backupKeyEnv, m.keyFilePath())
 }
 
 // writePrivateFile atomically writes data to path with mode 0600.

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,6 +101,17 @@ func (rm *RetentionManager) runCleanup() {
 		}
 	}
 
+	// Journey runs are raw results too.
+	if rm.config.Raw.Duration > 0 {
+		if err := rm.purgeJourneyRuns(time.Now().Add(-rm.config.Raw.Duration)); err != nil {
+			rm.logger.Error("failed to purge journey runs", "err", err)
+		}
+	}
+
+	if err := rm.purgeIncidents(time.Now()); err != nil {
+		rm.logger.Error("failed to purge old incidents", "err", err)
+	}
+
 	// Clean 1-minute summaries
 	if rm.config.Minute.Duration > 0 {
 		cutoff := time.Now().Add(-rm.config.Minute.Duration)
@@ -140,6 +152,21 @@ func (rm *RetentionManager) runCleanup() {
 	rm.logger.Info("retention cleanup complete", "duration", time.Since(start))
 }
 
+// purgeFrameKeys is how many keys one purge frame deletes: one fsync each,
+// and Stop waits for at most one frame of each kind of record.
+const purgeFrameKeys = 512
+
+// stopping reports whether Stop was called. A cleanup then leaves the rest to
+// the next start.
+func (rm *RetentionManager) stopping() bool {
+	select {
+	case <-rm.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
 // purgeRawData removes raw judgments older than cutoff
 func (rm *RetentionManager) purgeRawData(cutoff time.Time) error {
 	// Iterate known workspaces and scan each {ws}/judgments/ prefix.
@@ -151,13 +178,26 @@ func (rm *RetentionManager) purgeRawData(cutoff time.Time) error {
 
 	deleted := 0
 	for _, ws := range workspaces {
-		prefix := fmt.Sprintf("%s/judgments/", ws)
-		results, err := rm.db.PrefixScan(prefix)
+		keys, err := rm.db.List(fmt.Sprintf("%s/judgments/", ws))
 		if err != nil {
 			return err
 		}
 
-		for key := range results {
+		// A judgment and its ID index entry are deleted in the same frame.
+		var frame, ids []string
+		flush := func() error {
+			if err := rm.db.deleteMany(frame); err != nil {
+				return fmt.Errorf("delete old judgments: %w", err)
+			}
+			rm.db.mu.Lock()
+			for _, id := range ids {
+				delete(rm.db.judgmentIndex, id)
+			}
+			rm.db.mu.Unlock()
+			frame, ids = frame[:0], ids[:0]
+			return nil
+		}
+		for _, key := range keys {
 			// Parse timestamp from key: {workspace}/judgments/{soul}/{timestamp}
 			parts := strings.Split(key, "/")
 			if len(parts) < 4 {
@@ -185,20 +225,37 @@ func (rm *RetentionManager) purgeRawData(cutoff time.Time) error {
 				continue
 			}
 
-			if err := rm.db.Delete(key); err != nil {
-				rm.logger.Warn("failed to delete old judgment", "key", key, "err", err)
-				continue
-			}
-
+			frame = append(frame, key)
 			// SaveJudgment creates both a durable ID index key and an in-memory
-			// lookup entry. Retention must remove both after deleting the primary.
+			// lookup entry. Retention must remove both with the primary.
 			if judgment.ID != "" {
 				idxKey := fmt.Sprintf("%s/judgment-idx/%s", ws, judgment.ID)
-				if err := rm.db.removeExpiredIndex(judgment.ID, idxKey, key); err != nil {
-					return fmt.Errorf("delete judgment index %q: %w", idxKey, err)
+				target, err := rm.db.Get(idxKey)
+				var missing *core.NotFoundError
+				if err != nil && !errors.As(err, &missing) {
+					return fmt.Errorf("read judgment index %q: %w", idxKey, err)
+				}
+				// A later save of the same ID may already point to another primary.
+				if err != nil || string(target) == key {
+					frame = append(frame, idxKey)
+					ids = append(ids, judgment.ID)
 				}
 			}
 			deleted++
+			if len(frame) >= purgeFrameKeys {
+				if err := flush(); err != nil {
+					return err
+				}
+				if rm.stopping() {
+					return nil
+				}
+			}
+		}
+		if err := flush(); err != nil {
+			return err
+		}
+		if rm.stopping() {
+			return nil
 		}
 	}
 
@@ -206,35 +263,65 @@ func (rm *RetentionManager) purgeRawData(cutoff time.Time) error {
 	return nil
 }
 
-// A later save of the same ID may already point to another primary.
-func (db *CobaltDB) removeExpiredIndex(id, idxKey, primary string) error {
-	db.writeMu.Lock()
-	defer db.writeMu.Unlock()
-	target, err := db.Get(idxKey)
-	var missing *core.NotFoundError
-	if err != nil && !errors.As(err, &missing) {
+// purgeJourneyRuns removes journey runs started before cutoff.
+func (rm *RetentionManager) purgeJourneyRuns(cutoff time.Time) error {
+	return rm.purgeKeys("journey-runs", func(parts []string) bool {
+		// {workspace}/journey-runs/{journey}/{started_ms}[/{id}]
+		if len(parts) != 4 && len(parts) != 5 {
+			return false
+		}
+		ms, err := strconv.ParseInt(parts[3], 10, 64)
+		return err == nil && time.UnixMilli(ms).Before(cutoff)
+	})
+}
+
+// purgeIncidents removes incidents resolved longer ago than
+// core.IncidentRetention.
+func (rm *RetentionManager) purgeIncidents(now time.Time) error {
+	incidents, err := rm.db.ListIncidents()
+	if err != nil {
 		return err
 	}
-	if err == nil {
-		if string(target) != primary {
-			return nil
-		}
-		if err := db.deleteLocked(idxKey); err != nil {
-			return err
+	expired := make(map[string]bool)
+	for _, incident := range incidents {
+		if incident.Expired(now) {
+			expired[incident.WorkspaceID+"/"+incident.ID] = true
 		}
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	if db.judgmentIndex[id] == idxKey {
-		delete(db.judgmentIndex, id)
+	if len(expired) == 0 {
+		return nil
+	}
+	if err := rm.purgeKeys("alerts/incidents", func(parts []string) bool {
+		// {workspace}/alerts/incidents/{id}
+		return len(parts) == 4 && expired[parts[0]+"/"+parts[3]]
+	}); err != nil {
+		return err
+	}
+	rm.db.mu.Lock()
+	defer rm.db.mu.Unlock()
+	for id := range rm.db.incidentIndex {
+		if expired[rm.db.incidentIndex[id]+"/"+id] {
+			delete(rm.db.incidentIndex, id)
+		}
 	}
 	return nil
 }
 
 // purgeSummaries removes aggregated summaries older than cutoff
 func (rm *RetentionManager) purgeSummaries(resolution string, cutoff time.Time) error {
-	// Iterate known workspaces and scan each {ws}/ts/{resolution}/ prefix.
-	// Avoids the previous PrefixScan("") which walked the entire B+Tree.
+	return rm.purgeKeys("ts", func(parts []string) bool {
+		// Only keys for the requested resolution: {ws}/ts/{soul}/{resolution}/{ts}
+		if len(parts) != 5 || parts[3] != resolution {
+			return false
+		}
+		ts, err := strconv.ParseInt(parts[4], 10, 64)
+		return err == nil && time.Unix(ts, 0).Before(cutoff)
+	})
+}
+
+// purgeKeys deletes the keys under {workspace}/{kind}/ that expired accepts,
+// given their segments, in every workspace.
+func (rm *RetentionManager) purgeKeys(kind string, expired func(parts []string) bool) error {
 	workspaces := rm.db.ListWorkspaceIDs()
 	if len(workspaces) == 0 {
 		workspaces = []string{"default"}
@@ -242,36 +329,23 @@ func (rm *RetentionManager) purgeSummaries(resolution string, cutoff time.Time) 
 
 	deleted := 0
 	for _, ws := range workspaces {
-		prefix := fmt.Sprintf("%s/ts/", ws)
-		results, err := rm.db.PrefixScan(prefix)
+		keys, err := rm.db.List(fmt.Sprintf("%s/%s/", ws, kind))
 		if err != nil {
 			return err
 		}
-
-		for key := range results {
-			// Only keys for the requested resolution: {ws}/ts/{soul}/{resolution}/{ts}
-			parts := strings.Split(key, "/")
-			if len(parts) != 5 || parts[3] != resolution {
-				continue
+		keys = slices.DeleteFunc(keys, func(key string) bool { return !expired(strings.Split(key, "/")) })
+		for frame := range slices.Chunk(keys, purgeFrameKeys) {
+			if err := rm.db.deleteMany(frame); err != nil {
+				return fmt.Errorf("delete old %s: %w", kind, err)
 			}
-
-			ts, err := strconv.ParseInt(parts[4], 10, 64)
-			if err != nil {
-				continue
-			}
-
-			summaryTime := time.Unix(ts, 0)
-			if summaryTime.Before(cutoff) {
-				if err := rm.db.Delete(key); err != nil {
-					rm.logger.Warn("failed to delete old summary", "key", key, "err", err)
-				} else {
-					deleted++
-				}
+			deleted += len(frame)
+			if rm.stopping() {
+				return nil
 			}
 		}
 	}
 
-	rm.logger.Debug("purged summaries", "resolution", resolution, "count", deleted, "cutoff", cutoff)
+	rm.logger.Debug("purged old records", "kind", kind, "count", deleted)
 	return nil
 }
 

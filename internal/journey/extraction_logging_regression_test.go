@@ -68,7 +68,7 @@ func TestJourneyExtractionLogsOmitResponseValues(t *testing.T) {
 					t.Fatal("fixture logger is not active")
 				}
 				for name, want := range values {
-					if run.Variables[name] != want || records[0].Variables[name] != want {
+					if run.Variables[name] != want || records[0].Variables[name] != storedValue {
 						t.Errorf("extraction/persistence for %s was changed", name)
 					}
 					if strings.Contains(logText, want) {

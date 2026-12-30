@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"math/big"
 	"net/http"
 	"net/http/cookiejar"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,13 +36,17 @@ type journeyRun struct {
 }
 
 type Executor struct {
-	db       *storage.CobaltDB
-	logger   *slog.Logger
-	mu       sync.RWMutex
-	running  map[string]*journeyRun // journey ID -> current run token
-	nodeID   string                 // identifier of this jackal node
-	region   string                 // region of this jackal node
-	lastHash map[string]string      // journey ID -> last dedup hash
+	db      *storage.CobaltDB
+	logger  *slog.Logger
+	mu      sync.RWMutex
+	running map[string]*journeyRun // journey ID -> current run token
+	nodeID  string                 // identifier of this jackal node
+	region  string                 // region of this jackal node
+	// lastStatus is the status last reported to alerter. Starting a journey
+	// clears it: the stored runs then say what the status was, also when
+	// another node ran the journey or this one restarted.
+	lastStatus map[string]core.SoulStatus
+	alerter    Alerter
 
 	// saveRun persists a finished run; nil means e.db.SaveJourneyRun. Cluster
 	// mode replaces it so runs replicate to every node.
@@ -91,12 +97,12 @@ func NewExecutorWithNodeID(db *storage.CobaltDB, logger *slog.Logger, nodeID, re
 		region = "default"
 	}
 	return &Executor{
-		db:       db,
-		logger:   logger.With("component", "duat"),
-		running:  make(map[string]*journeyRun),
-		lastHash: make(map[string]string),
-		nodeID:   nodeID,
-		region:   region,
+		db:         db,
+		logger:     logger.With("component", "duat"),
+		running:    make(map[string]*journeyRun),
+		lastStatus: make(map[string]core.SoulStatus),
+		nodeID:     nodeID,
+		region:     region,
 	}
 }
 
@@ -124,6 +130,7 @@ func (e *Executor) startLocked(ctx context.Context, journey *core.JourneyConfig,
 	journeyCtx, cancel := context.WithCancel(ctx)
 	run := &journeyRun{cancel: cancel, done: journeyCtx.Done(), fingerprint: fingerprint}
 	e.running[journey.ID] = run
+	delete(e.lastStatus, journey.ID)
 
 	go e.runJourneyLoop(journeyCtx, journey, run)
 
@@ -271,6 +278,8 @@ func (e *Executor) RunOnce(ctx context.Context, journey *core.JourneyConfig) (*c
 type JourneyContext struct {
 	Variables map[string]string
 	CookieJar http.CookieJar
+	// extractedBy names the step that reads each variable from a response.
+	extractedBy map[string]string
 }
 
 // executeJourney executes a single scheduled journey run.
@@ -278,15 +287,15 @@ func (e *Executor) executeJourney(ctx context.Context, journey *core.JourneyConf
 	e.executeJourneyRun(ctx, journey, true)
 }
 
-func (e *Executor) executeJourneyRun(ctx context.Context, journey *core.JourneyConfig, allowDedupSkip bool) *core.JourneyRun {
-	run, _ := e.executeJourneyRunResult(ctx, journey, allowDedupSkip)
+func (e *Executor) executeJourneyRun(ctx context.Context, journey *core.JourneyConfig, scheduled bool) *core.JourneyRun {
+	run, _ := e.executeJourneyRunResult(ctx, journey, scheduled)
 	return run
 }
 
 // executeJourneyRunResult keeps the completed check separate from its storage
 // outcome. Manual callers need both; scheduled failures are logged and retried
-// by later executions without advancing dedup state.
-func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.JourneyConfig, allowDedupSkip bool) (*core.JourneyRun, error) {
+// by later executions.
+func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.JourneyConfig, scheduled bool) (*core.JourneyRun, error) {
 	startTime := time.Now()
 
 	e.logger.Debug("executing journey", "journey_id", journey.ID, "name", journey.Name)
@@ -311,8 +320,14 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 	// Create shared journey context with cookie jar
 	jar, _ := cookiejar.New(nil)
 	journeyCtx := &JourneyContext{
-		Variables: run.Variables,
-		CookieJar: jar,
+		Variables:   run.Variables,
+		CookieJar:   jar,
+		extractedBy: make(map[string]string),
+	}
+	for _, step := range journey.Steps {
+		for name := range step.Extract {
+			journeyCtx.extractedBy[name] = step.Name
+		}
 	}
 
 	// Share one execution budget across all steps. Keep the caller's context
@@ -332,7 +347,7 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 		// Scheduled work loses ownership when stopped or reassigned. Do not
 		// publish its interrupted check as downtime. A journey-budget timeout
 		// cancels executionCtx only and must still be recorded.
-		if allowDedupSkip && ctx.Err() != nil {
+		if scheduled && ctx.Err() != nil {
 			return nil, nil
 		}
 		run.Steps = append(run.Steps, stepResult)
@@ -384,46 +399,27 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 		run.Status = core.SoulAlive
 	}
 
-	// Deduplicate before saving; the hash represents the last persisted run.
-	hash := e.computeDedupHashFromRun(journey, run)
-	if allowDedupSkip && hash != "" {
-		e.mu.RLock()
-		lastHash := e.lastHash[journey.ID]
-		e.mu.RUnlock()
-		if lastHash == hash {
-			e.logger.Debug("skipping journey run save - health and extracted values unchanged", "journey_id", journey.ID)
-			return nil, nil
-		}
+	// Manual runs do not alert; any node may take them.
+	if scheduled {
+		e.reportStatus(ctx, journey, run)
 	}
 
 	// Save the journey run with retry. Failed saves must remain retryable.
 	e.mu.RLock()
 	save := e.saveRun
-	if !allowDedupSkip && e.saveRunOnce != nil {
+	if !scheduled && e.saveRunOnce != nil {
 		save = e.saveRunOnce
 	}
 	e.mu.RUnlock()
 	if save == nil {
 		save = e.db.SaveJourneyRun
 	}
+	stored := withoutValues(run)
 	if err := retryWithBackoff(ctx, 3, 100*time.Millisecond, func() error {
-		return save(ctx, run)
+		return save(ctx, stored)
 	}); err != nil {
 		e.logger.Error("failed to save journey run after retries", "journey_id", journey.ID, "err", err)
 		return run, fmt.Errorf("save journey run: %w", err)
-	} else {
-		e.mu.Lock()
-		// Assign/Stop cancel a retired scheduled generation under this lock.
-		// Its already in-flight saver may finish after the successor saved;
-		// that late completion must not replace the successor's dedup hash.
-		if !allowDedupSkip || ctx.Err() == nil {
-			if hash == "" {
-				delete(e.lastHash, journey.ID)
-			} else {
-				e.lastHash[journey.ID] = hash
-			}
-		}
-		e.mu.Unlock()
 	}
 
 	e.logger.Debug("completed journey execution",
@@ -432,6 +428,31 @@ func (e *Executor) executeJourneyRunResult(ctx context.Context, journey *core.Jo
 		"duration_ms", run.Duration)
 
 	return run, nil
+}
+
+// storedValue stands in a saved run for a value the journey used.
+const storedValue = "[REDACTED]"
+
+// withoutValues copies run for saving. The values a journey uses are passwords
+// and session tokens as often as not, and no view of a run shows them: the
+// record keeps only which ones there were, and which were empty.
+func withoutValues(run *core.JourneyRun) *core.JourneyRun {
+	mask := func(values map[string]string) map[string]string {
+		masked := maps.Clone(values)
+		for name, value := range masked {
+			if strings.TrimSpace(value) != "" {
+				masked[name] = storedValue
+			}
+		}
+		return masked
+	}
+	out := *run
+	out.Variables = mask(run.Variables)
+	out.Steps = slices.Clone(run.Steps)
+	for i := range out.Steps {
+		out.Steps[i].Extracted = mask(out.Steps[i].Extracted)
+	}
+	return &out
 }
 
 // executeStep executes a single journey step
@@ -445,6 +466,11 @@ func (e *Executor) executeStep(ctx context.Context, jctx *JourneyContext, step c
 	if err := ctx.Err(); err != nil {
 		result.Status = core.SoulDead
 		result.Message = fmt.Sprintf("check failed: %v", err)
+		return result
+	}
+	if name := unresolvedVariable(jctx, step); name != "" {
+		result.Status = core.SoulDead
+		result.Message = fmt.Sprintf("${%s} has no value: step %q did not find it in its response", name, jctx.extractedBy[name])
 		return result
 	}
 
@@ -473,6 +499,11 @@ func (e *Executor) executeStep(ctx context.Context, jctx *JourneyContext, step c
 		// it themselves.
 		if len(httpCopy.ValidStatus) == 0 {
 			httpCopy.ValidStatus = []int{http.StatusOK}
+		}
+		// A status_code assertion replaces that default: with it in force, a
+		// step could not expect a 201 or a 404.
+		if slices.Equal(httpCopy.ValidStatus, []int{http.StatusOK}) && assertsStatusCode(step.Assertions) {
+			httpCopy.ValidStatus = nil
 		}
 		httpCopy.Method = e.interpolateVariables(httpCopy.Method, jctx.Variables)
 		httpCopy.Body = e.interpolateVariables(httpCopy.Body, jctx.Variables)
@@ -599,23 +630,51 @@ func (e *Executor) executeStep(ctx context.Context, jctx *JourneyContext, step c
 
 	// Run assertions if configured
 	if len(step.Assertions) > 0 {
-		assertionResults := e.runAssertions(judgment, step.Assertions)
-		failedAssertions := 0
-		for _, ar := range assertionResults {
+		var failures []string
+		for _, ar := range e.runAssertions(judgment, step.Assertions) {
 			if !ar.Passed {
-				failedAssertions++
-				if result.Message == "" {
-					result.Message = ar.Message
-				}
+				failures = append(failures, ar.Message)
 			}
 		}
-		if failedAssertions > 0 {
+		if len(failures) > 0 {
+			// A request that failed by itself has the better explanation.
+			if result.Status != core.SoulDead {
+				result.Message = failures[0]
+				if n := len(failures) - 1; n > 0 {
+					result.Message += fmt.Sprintf(" (and %d more)", n)
+				}
+			}
 			result.Status = core.SoulDead
-			result.Message = fmt.Sprintf("%d of %d assertions failed", failedAssertions, len(step.Assertions))
 		}
 	}
 
 	return result
+}
+
+func assertsStatusCode(assertions []core.Assertion) bool {
+	return slices.ContainsFunc(assertions, func(a core.Assertion) bool { return a.Type == "status_code" })
+}
+
+// unresolvedVariable returns a variable that step uses and an earlier step
+// should have read from its response but did not. Sent as is, "${token}" only
+// shows up as a confusing refusal by the target.
+func unresolvedVariable(jctx *JourneyContext, step core.JourneyStep) string {
+	step.Extract = nil
+	config, err := json.Marshal(step)
+	if err != nil {
+		return ""
+	}
+	names := make([]string, 0, len(jctx.extractedBy))
+	for name := range jctx.extractedBy {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if _, ok := jctx.Variables[name]; !ok && strings.Contains(string(config), "${"+name+"}") {
+			return name
+		}
+	}
+	return ""
 }
 
 // interpolateVariables replaces original placeholders without reinterpreting
@@ -724,13 +783,19 @@ func (e *Executor) extractJSONPath(body, path string) string {
 	return value
 }
 
+// jsonPathIndex matches the array index in "items[0].id".
+var jsonPathIndex = regexp.MustCompile(`\[(\d+)\]`)
+
 // lookupJSONPath distinguishes failed resolution from a valid empty/null value.
+// "$.data.items[0].id" and "data.items.0.id" name the same value.
 func (e *Executor) lookupJSONPath(body, path, operator string) (string, bool) {
-	if !strings.HasPrefix(path, "$.") {
+	path = strings.TrimPrefix(strings.TrimSpace(path), "$")
+	path = strings.TrimPrefix(jsonPathIndex.ReplaceAllString(path, ".$1"), ".")
+	if path == "" {
 		return "", false
 	}
 
-	keys := strings.Split(strings.TrimPrefix(path, "$."), ".")
+	keys := strings.Split(path, ".")
 
 	var data interface{}
 	decoder := json.NewDecoder(strings.NewReader(body))
@@ -745,15 +810,22 @@ func (e *Executor) lookupJSONPath(body, path, operator string) (string, bool) {
 
 	current := data
 	for _, key := range keys {
-		obj, ok := current.(map[string]interface{})
-		if !ok {
+		switch node := current.(type) {
+		case map[string]interface{}:
+			v, exists := node[key]
+			if !exists {
+				return "", false
+			}
+			current = v
+		case []interface{}:
+			i, err := strconv.Atoi(key)
+			if err != nil || i < 0 || i >= len(node) {
+				return "", false
+			}
+			current = node[i]
+		default:
 			return "", false
 		}
-		v, exists := obj[key]
-		if !exists {
-			return "", false
-		}
-		current = v
 	}
 
 	switch v := current.(type) {
@@ -788,45 +860,6 @@ func (e *Executor) lookupJSONPath(body, path, operator string) (string, bool) {
 		b, _ := json.Marshal(v)
 		return string(b), true
 	}
-}
-
-// computeDedupHashFromRun hashes the health outcomes and extracted variable
-// values in a completed journey run. Returns empty string
-// if no JSONPath extraction rules are configured (dedup disabled).
-func (e *Executor) computeDedupHashFromRun(journey *core.JourneyConfig, run *core.JourneyRun) string {
-	// Check if any step has JSONPath extraction rules
-	hasJSONPath := false
-	for _, step := range journey.Steps {
-		for _, rule := range step.Extract {
-			if rule.From == "body" && rule.Path != "" {
-				hasJSONPath = true
-				break
-			}
-		}
-	}
-	if !hasJSONPath {
-		return ""
-	}
-
-	// Unchanged variables alone do not imply unchanged health: a response can
-	// keep its JSON values while failing a status or assertion check.
-	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%d\n", run.Status, len(run.Steps))
-	for _, step := range run.Steps {
-		fmt.Fprintf(h, "%d:%s\n", step.StepIndex, step.Status)
-	}
-	// Sort variable keys for deterministic hashing
-	keys := make([]string, 0, len(run.Variables))
-	for k := range run.Variables {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		// Frame both fields: extracted strings may contain '=' and newlines.
-		v := run.Variables[k]
-		fmt.Fprintf(h, "%d:%s%d:%s", len(k), k, len(v), v)
-	}
-	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
 // extractRegex extracts a value using regex
@@ -911,7 +944,7 @@ func (e *Executor) runAssertion(judgment *core.Judgment, assertion core.Assertio
 	case "body_contains":
 		if judgment.Details != nil {
 			actual = judgment.Details.ResponseBody
-			passed = strings.Contains(actual, assertion.Expected)
+			passed = strings.Contains(actual, assertion.Expected) != (assertion.Operator == "not_contains")
 		}
 
 	case "header":
@@ -951,12 +984,43 @@ func (e *Executor) runAssertion(judgment *core.Judgment, assertion core.Assertio
 		if assertion.Message != "" {
 			ar.Message = assertion.Message
 		} else {
-			ar.Message = fmt.Sprintf("assertion failed: expected %s %s %s, got %s",
-				assertion.Type, assertion.Operator, assertion.Expected, actual)
+			ar.Message = assertionFailure(assertion, actual)
 		}
 	}
 
 	return ar
+}
+
+// assertionFailure explains a failed assertion. It repeats the actual value
+// only where that cannot be a secret: run history is shown to read-only
+// members, and a response may hold tokens or personal data.
+func assertionFailure(a core.Assertion, actual string) string {
+	operator := strings.ReplaceAll(a.Operator, "_", " ")
+	if operator == "" {
+		operator = "equals"
+	}
+	switch a.Type {
+	case "status_code":
+		return fmt.Sprintf("expected status code %s %s, got %s", operator, a.Expected, actual)
+	case "response_time":
+		return fmt.Sprintf("expected response time %s %s ms, got %s ms", operator, a.Expected, actual)
+	case "body_contains":
+		if a.Operator == "not_contains" {
+			return fmt.Sprintf("response body contains %q", a.Expected)
+		}
+		return fmt.Sprintf("response body does not contain %q", a.Expected)
+	case "json_path", "header":
+		what := "JSON value"
+		if a.Type == "header" {
+			what = "response header"
+		}
+		if a.Target == "" {
+			return fmt.Sprintf("the %s to check is not named", what)
+		}
+		return fmt.Sprintf("expected %s %s %s %q", what, a.Target, operator, a.Expected)
+	default:
+		return fmt.Sprintf("expected %s %s %q", a.Type, operator, a.Expected)
+	}
 }
 
 // compareValues compares two values using the given operator
@@ -968,6 +1032,8 @@ func (e *Executor) compareValues(actual, operator, expected string) bool {
 		return actual != expected
 	case "contains":
 		return strings.Contains(actual, expected)
+	case "not_contains":
+		return !strings.Contains(actual, expected)
 	case "regex":
 		re, err := regexp.Compile(expected)
 		return err == nil && re.MatchString(actual)

@@ -4,9 +4,9 @@ import type { AlertRule } from '../api/client'
 export type EditableCondition = 'downtime' | 'response_time' | 'error_rate' | 'ssl_expiry'
 
 export const editableConditions: { value: EditableCondition; label: string; help: string }[] = [
-  { value: 'downtime', label: 'Monitor is down', help: 'Alerts after this many failed checks in a row.' },
-  { value: 'response_time', label: 'Response is slow', help: 'Alerts when a check takes longer than this.' },
-  { value: 'error_rate', label: 'Too many failed checks', help: 'Alerts when this share of the checks in the period fail.' },
+  { value: 'downtime', label: 'Monitor or journey is down', help: 'Alerts after this many failed checks, or journey runs, in a row.' },
+  { value: 'response_time', label: 'Response is slow', help: 'Alerts when a check takes longer than this. Journeys are not covered: give their steps a response time check.' },
+  { value: 'error_rate', label: 'Too many failed checks', help: 'Alerts when this share of the checks, or journey runs, in the period fail.' },
   { value: 'ssl_expiry', label: 'Certificate expires soon', help: 'Alerts when the TLS certificate has fewer days left than this.' },
 ]
 

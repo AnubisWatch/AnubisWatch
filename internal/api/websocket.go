@@ -121,23 +121,11 @@ func (s *WebSocketServer) Start() {
 
 // Stop stops the WebSocket server
 func (s *WebSocketServer) Stop() {
-	// Cancel the server context first — this signals broadcastLoop to exit
-	// via its <-ctx.Done() select branch. Then close the broadcast channel
-	// as a secondary signal (the drain loop handles remaining messages).
-	s.stopOnce.Do(func() {
-		s.cancel()
+	// broadcastLoop sends what is queued and exits. The broadcast channel stays
+	// open: a cluster event may still be on its way to it.
+	s.stopOnce.Do(func() { s.cancel() })
 
-		// Close broadcast channel to signal broadcastLoop. Closing while holding
-		// no lock is safe: broadcastLoop reads the channel without holding the
-		// mutex; safeSend's defer/recover guards against sends racing close.
-		if s.broadcast != nil {
-			close(s.broadcast)
-		}
-	})
-
-	// Wait for broadcastLoop to exit after context cancellation and channel
-	// close. TheWg.Wait ensures the loop has finished before we close
-	// client channels.
+	// The loop must have finished before the client channels are closed.
 	s.stopWg.Wait()
 
 	s.mu.Lock()
@@ -240,6 +228,12 @@ func (s *WebSocketServer) HandleConnection(w http.ResponseWriter, r *http.Reques
 			"remote_addr", r.RemoteAddr,
 			"error", err)
 		http.Error(w, "Unauthorized: invalid token", http.StatusUnauthorized)
+		return
+	}
+
+	// An account with its initial password may only change it (requireAuth).
+	if user.MustChangePassword {
+		http.Error(w, "Forbidden: password change required", http.StatusForbidden)
 		return
 	}
 
@@ -431,6 +425,16 @@ func (c *WSClient) LeaveRoom(room string) {
 	c.server.logger.Debug("Client left room", "client_id", c.ID, "room", room)
 }
 
+// ordinaryClose reports whether a read ended because the client left. A page
+// that closes its socket without a reason sends no status.
+func ordinaryClose(err error) bool {
+	switch websocket.CloseStatus(err) {
+	case websocket.StatusNormalClosure, websocket.StatusGoingAway, websocket.StatusNoStatusRcvd, -1:
+		return true
+	}
+	return false
+}
+
 // readPump reads messages from the WebSocket connection
 func (c *WSClient) readPump(ctx context.Context) {
 	defer func() {
@@ -445,10 +449,7 @@ func (c *WSClient) readPump(ctx context.Context) {
 		msgType, data, err := c.Conn.Read(readCtx)
 		cancel()
 		if err != nil {
-			closeStatus := websocket.CloseStatus(err)
-			if closeStatus != websocket.StatusNormalClosure &&
-				closeStatus != websocket.StatusGoingAway &&
-				closeStatus != -1 {
+			if !ordinaryClose(err) {
 				c.server.logger.Error("WebSocket error", "client_id", c.ID, "error", err)
 			}
 			break
@@ -629,10 +630,17 @@ func (s *WebSocketServer) broadcastLoop(ctx context.Context) {
 		case <-ctx.Done():
 			// Server context cancelled — drain remaining broadcast messages
 			// before exiting so in-flight messages aren't dropped.
-			for msg := range s.broadcast {
-				s.broadcastMessage(msg)
+			for {
+				select {
+				case msg, ok := <-s.broadcast:
+					if !ok {
+						return
+					}
+					s.broadcastMessage(msg)
+				default:
+					return
+				}
 			}
-			return
 		case msg, ok := <-s.broadcast:
 			if !ok {
 				// Channel closed externally (Stop called)
@@ -842,21 +850,14 @@ func (s *WebSocketServer) BroadcastClusterEvent(event string, payload interface{
 	}
 
 	s.broadcastToRoom("event:cluster", msg)
-	s.tryBroadcast(msg)
-}
-
-func (s *WebSocketServer) tryBroadcast(msg WSMessage) {
-	if s.ctx != nil {
-		select {
-		case <-s.ctx.Done():
-			return
-		default:
-		}
+	// The callers are cluster and Raft callbacks: never make them wait.
+	if s.ctx != nil && s.ctx.Err() != nil {
+		return
 	}
-	defer func() { _ = recover() }()
 	select {
 	case s.broadcast <- msg:
 	default:
+		s.logger.Warn("live update dropped: the broadcast queue is full", "event", event)
 	}
 }
 

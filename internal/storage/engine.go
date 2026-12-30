@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
+	"iter"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,6 +28,7 @@ import (
 type CobaltDB struct {
 	path       string
 	lock       *os.File // exclusive lock on <path>/LOCK, held until Close
+	kv         backend  // the database in use; nil for the built-in engine below
 	data       *btreeIndex
 	wal        *writeAheadLog
 	mu         sync.RWMutex
@@ -179,19 +185,6 @@ func NewEngine(config core.StorageConfig, logger *slog.Logger) (*CobaltDB, error
 		logger = slog.New(slog.NewTextHandler(os.Stdout, nil))
 	}
 
-	// Validate and apply B+Tree order configuration
-	btreeOrder := defaultBTreeOrder
-	if config.BTreeOrder > 0 {
-		btreeOrder = config.BTreeOrder
-		if btreeOrder < minBTreeOrder {
-			btreeOrder = minBTreeOrder
-			logger.Warn("B+Tree order too low, using minimum", "configured", config.BTreeOrder, "minimum", minBTreeOrder)
-		} else if btreeOrder > maxBTreeOrder {
-			btreeOrder = maxBTreeOrder
-			logger.Warn("B+Tree order too high, using maximum", "configured", config.BTreeOrder, "maximum", maxBTreeOrder)
-		}
-	}
-
 	// Ensure data directory exists (0700 = owner read/write/execute only)
 	if err := os.MkdirAll(config.Path, 0700); err != nil {
 		return nil, fmt.Errorf("failed to create data directory: %w", err)
@@ -210,55 +203,86 @@ func NewEngine(config core.StorageConfig, logger *slog.Logger) (*CobaltDB, error
 		}
 	}()
 
-	// Initialize WAL
-	walPath := filepath.Join(config.Path, "wal.log")
-	wal, err := newWALSeam(walPath)
+	want, live, err := chooseEngine(config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to initialize WAL: %w", err)
+		return nil, err
+	}
+	var db *CobaltDB
+	if want == core.StorageEngineSQLite {
+		if live == core.StorageEngineFeather {
+			logger.Info("Converting the storage to SQLite; this can take a minute")
+			if err := convertToSQLite(config, logger); err != nil {
+				return nil, fmt.Errorf("convert storage to SQLite (the current data is unchanged): %w", err)
+			}
+			// The old engine held everything in memory; do not keep that.
+			debug.FreeOSMemory()
+		}
+		db, err = openOnBackend(config, logger)
+	} else {
+		if live == core.StorageEngineSQLite {
+			logger.Info("Converting the storage to the built-in engine; this can take a minute")
+			if err := convertToFeather(config, logger); err != nil {
+				return nil, fmt.Errorf("convert storage to the built-in engine: %w", err)
+			}
+		}
+		db, err = openFeather(config, logger)
+	}
+	if err != nil {
+		return nil, err
+	}
+	db.lock = lock
+
+	// Rebuild secondary indexes from existing data
+	if err := db.rebuildSecondaryIndexes(); err != nil {
+		if db.kv != nil {
+			_ = db.kv.close()
+			return nil, fmt.Errorf("read the stored records: %w", err)
+		}
+		logger.Warn("Secondary index rebuild failed", "err", err)
 	}
 
-	// Initialize B+Tree index with configured order
-	index := &btreeIndex{
-		root: &btreeNode{
-			isLeaf: true,
-			keys:   make([]string, 0),
-			values: make([][]byte, 0),
-		},
-		btreeOrder: btreeOrder,
-	}
+	// Start the background loop that keeps the files from growing past what
+	// the data needs.
+	db.bgWG.Add(1)
+	go db.checkpointLoop()
 
-	// Initialize encryption if configured.
-	// When Encryption.Enabled is true the caller MUST supply a non-empty key.
-	// An error here (empty key, HKDF init failure, etc.) prevents the engine
-	// from starting so the operator cannot accidentally run with unencrypted
-	// storage while believing encryption is active.
-	var enc *encryptor
-	if config.Encryption.Enabled {
-		if config.Encryption.Key == "" {
-			_ = wal.Close()
-			return nil, fmt.Errorf("encryption is enabled but encryption.key is empty")
-		}
-		var err error
-		enc, err = newEncryptor(config.Encryption.Key)
-		if err != nil {
-			_ = wal.Close()
-			return nil, fmt.Errorf("failed to initialize encryption: %w", err)
-		}
-		if len(config.Encryption.Key) < core.RecommendedEncryptionKeyBytes {
-			logger.Warn("Storage encryption key is shorter than recommended",
-				"bytes", len(config.Encryption.Key), "recommended", core.RecommendedEncryptionKeyBytes)
-		}
-		logger.Info("Encryption enabled (AES-256-GCM)")
-	}
+	ok = true
+	logger.Info("Storage opened", "path", config.Path, "engine", want)
+	return db, nil
+}
 
-	db := &CobaltDB{
-		path:       config.Path,
-		lock:       lock,
-		data:       index,
-		wal:        wal,
-		logger:     logger.With("component", "cobaltdb"),
-		btreeOrder: btreeOrder,
-		encryptor:  enc,
+// storageEncryptor returns the encryptor for config, or nil when encryption is
+// off.
+//
+// When Encryption.Enabled is true the caller MUST supply a non-empty key.
+// An error here (empty key, HKDF init failure, etc.) prevents the engine
+// from starting so the operator cannot accidentally run with unencrypted
+// storage while believing encryption is active.
+func storageEncryptor(config core.StorageConfig, logger *slog.Logger) (*encryptor, error) {
+	if !config.Encryption.Enabled {
+		return nil, nil
+	}
+	if config.Encryption.Key == "" {
+		return nil, fmt.Errorf("encryption is enabled but encryption.key is empty")
+	}
+	enc, err := newEncryptor(config.Encryption.Key)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize encryption: %w", err)
+	}
+	if len(config.Encryption.Key) < core.RecommendedEncryptionKeyBytes {
+		logger.Warn("Storage encryption key is shorter than recommended",
+			"bytes", len(config.Encryption.Key), "recommended", core.RecommendedEncryptionKeyBytes)
+	}
+	logger.Info("Encryption enabled (AES-256-GCM)")
+	return enc, nil
+}
+
+// newStore returns a store without any database behind it.
+func newStore(path string, enc *encryptor, logger *slog.Logger) *CobaltDB {
+	return &CobaltDB{
+		path:      path,
+		logger:    logger.With("component", "storage"),
+		encryptor: enc,
 		// Initialize secondary indexes for O(1) lookups
 		soulIndex:        make(map[string]string),
 		judgmentIndex:    make(map[string]string),
@@ -274,6 +298,72 @@ func NewEngine(config core.StorageConfig, logger *slog.Logger) (*CobaltDB, error
 		workspaceOrder:   nil,
 		stopCh:           make(chan struct{}),
 	}
+}
+
+// openOnBackend opens a store on SQLite. The caller holds the directory lock.
+func openOnBackend(config core.StorageConfig, logger *slog.Logger) (*CobaltDB, error) {
+	enc, err := storageEncryptor(config, logger)
+	if err != nil {
+		return nil, err
+	}
+	kv, err := openSQLite(filepath.Join(config.Path, sqliteFile))
+	if err != nil {
+		return nil, err
+	}
+	db := newStore(config.Path, enc, logger)
+	db.kv = kv
+	if err = db.verifyEncryptionKey(); err == nil {
+		err = writeOldEngineGuard(config.Path)
+	}
+	if err != nil {
+		_ = kv.close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// openFeather opens the built-in engine: wal.log replayed into memory. The
+// caller holds the directory lock.
+func openFeather(config core.StorageConfig, logger *slog.Logger) (*CobaltDB, error) {
+	// Validate and apply B+Tree order configuration
+	btreeOrder := defaultBTreeOrder
+	if config.BTreeOrder > 0 {
+		btreeOrder = config.BTreeOrder
+		if btreeOrder < minBTreeOrder {
+			btreeOrder = minBTreeOrder
+			logger.Warn("B+Tree order too low, using minimum", "configured", config.BTreeOrder, "minimum", minBTreeOrder)
+		} else if btreeOrder > maxBTreeOrder {
+			btreeOrder = maxBTreeOrder
+			logger.Warn("B+Tree order too high, using maximum", "configured", config.BTreeOrder, "maximum", maxBTreeOrder)
+		}
+	}
+
+	// Initialize WAL
+	walPath := filepath.Join(config.Path, "wal.log")
+	wal, err := newWALSeam(walPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize WAL: %w", err)
+	}
+	enc, err := storageEncryptor(config, logger)
+	if err != nil {
+		_ = wal.Close()
+		return nil, err
+	}
+
+	// Initialize B+Tree index with configured order
+	index := &btreeIndex{
+		root: &btreeNode{
+			isLeaf: true,
+			keys:   make([]string, 0),
+			values: make([][]byte, 0),
+		},
+		btreeOrder: btreeOrder,
+	}
+
+	db := newStore(config.Path, enc, logger)
+	db.data = index
+	db.wal = wal
+	db.btreeOrder = btreeOrder
 
 	// Recovery errors other than an explicitly tolerated torn tail are fatal.
 	// Continuing with an empty in-memory tree would make durable data appear
@@ -291,11 +381,6 @@ func NewEngine(config core.StorageConfig, logger *slog.Logger) (*CobaltDB, error
 		return nil, err
 	}
 
-	// Rebuild secondary indexes from existing data
-	if err := db.rebuildSecondaryIndexes(); err != nil {
-		logger.Warn("Secondary index rebuild failed", "err", err)
-	}
-
 	// Remove any stale compaction temp file left by a crash mid-checkpoint;
 	// recovery only ever reads wal.log, so a leftover .compact is safe to drop.
 	_ = os.Remove(walPath + ".compact")
@@ -303,14 +388,33 @@ func NewEngine(config core.StorageConfig, logger *slog.Logger) (*CobaltDB, error
 	// Baseline the checkpoint size to the WAL's post-recovery size.
 	db.checkpointBaseSz = db.wal.currentSize()
 
-	// Start the background checkpoint loop that compacts the WAL when it grows
-	// past its live-data footprint, bounding on-disk (and replay) growth.
-	db.bgWG.Add(1)
-	go db.checkpointLoop()
-
-	ok = true
-	logger.Info("CobaltDB initialized", "path", config.Path, "btree_order", btreeOrder)
 	return db, nil
+}
+
+// closeFiles closes the built-in engine's log.
+func (db *CobaltDB) closeFiles() {
+	if db.wal != nil {
+		db.wal.Close()
+	}
+}
+
+// eachStored calls fn for every live record of the built-in engine in key
+// order, with its value as stored: encrypted when encryption is on.
+func (db *CobaltDB) eachStored(fn func(key string, value []byte) error) error {
+	node := db.data.root
+	for !node.isLeaf {
+		node = node.children[0]
+	}
+	for ; node != nil; node = node.next {
+		for i, key := range node.keys {
+			if node.values[i] != nil {
+				if err := fn(key, node.values[i]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Close shuts down the storage engine
@@ -333,16 +437,18 @@ func (db *CobaltDB) Close() error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	// Sync WAL
-	if db.wal != nil {
-		db.wal.Close()
+	var err error
+	if db.kv != nil {
+		err = db.kv.close()
 	}
+	// Sync WAL
+	db.closeFiles()
 	if db.lock != nil {
 		_ = db.lock.Close()
 	}
 
-	db.logger.Info("CobaltDB closed")
-	return nil
+	db.logger.Info("Storage closed")
+	return err
 }
 
 // Ping reports whether the store is usable. It is consumed by the REST
@@ -355,6 +461,10 @@ func (db *CobaltDB) Ping() error {
 	db.closedMu.Unlock()
 	if closed {
 		return fmt.Errorf("database is closed")
+	}
+
+	if db.kv != nil {
+		return db.kv.health()
 	}
 
 	// A WAL that refused writes after a failed fsync stays unusable until the
@@ -380,6 +490,17 @@ func (db *CobaltDB) Get(key string) ([]byte, error) {
 		return nil, fmt.Errorf("database is closed")
 	}
 	db.closedMu.Unlock()
+
+	if db.kv != nil {
+		value, found, err := db.kv.get(key)
+		if err != nil {
+			return nil, fmt.Errorf("read %q: %w", key, err)
+		}
+		if !found {
+			return nil, &core.NotFoundError{Entity: "key", ID: key}
+		}
+		return db.decodeStoredValue(key, value)
+	}
 
 	db.data.mu.RLock()
 	defer db.data.mu.RUnlock()
@@ -422,7 +543,7 @@ func (db *CobaltDB) decodeStoredValue(key string, value []byte) ([]byte, error) 
 	if err != nil {
 		return nil, fmt.Errorf("decrypt stored value for key %q: %w", key, err)
 	}
-	return decrypted, nil
+	return nonNil(decrypted), nil
 }
 
 // Put stores a key-value pair
@@ -444,6 +565,10 @@ func (db *CobaltDB) Put(key string, value []byte) error {
 		storeValue = encrypted
 	} else {
 		storeValue = bytes.Clone(value)
+	}
+
+	if db.kv != nil {
+		return db.writeBackend(map[string][]byte{key: storeValue})
 	}
 
 	// writeMu makes the WAL append and the tree apply a single atomic step so
@@ -495,10 +620,22 @@ func (db *CobaltDB) putMany(values map[string][]byte) error {
 		}
 		keys = append(keys, key)
 	}
+	if db.kv != nil {
+		return db.writeBackend(stored)
+	}
 	sort.Strings(keys)
 	db.writeMu.Lock()
 	defer db.writeMu.Unlock()
-	if err := db.wal.AppendBatch(stored); err != nil {
+	// A batch encodes its values twice. A single one is written like Put does,
+	// so that whatever Put accepts fits here too: a cluster follower stores with
+	// this what the leader stored with Put.
+	var err error
+	if len(keys) == 1 {
+		err = db.wal.Append(keys[0], stored[keys[0]])
+	} else {
+		err = db.wal.AppendBatch(stored)
+	}
+	if err != nil {
 		return fmt.Errorf("WAL batch append failed: %w", err)
 	}
 	db.data.mu.Lock()
@@ -525,6 +662,30 @@ func walBatchCost(key string, value []byte) int {
 	return len(key) + len(value) + 96
 }
 
+// PutAll stores values like Put would one after another, in as few WAL frames
+// (and fsyncs) as fit. After an error some of them may be stored.
+func (db *CobaltDB) PutAll(values map[string][]byte) error {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	batch := make(map[string][]byte)
+	size := 0
+	for _, key := range keys {
+		cost := walBatchCost(key, values[key])
+		if size > 0 && size+cost > walBatchBudget {
+			if err := db.putMany(batch); err != nil {
+				return err
+			}
+			batch, size = make(map[string][]byte), 0
+		}
+		batch[key] = values[key]
+		size += cost
+	}
+	return db.putMany(batch)
+}
+
 // deleteMany removes keys in one WAL frame and one fsync. A batch frame with
 // nil values replays as tombstones, exactly like DELETE entries (older
 // versions replay it the same way).
@@ -541,6 +702,9 @@ func (db *CobaltDB) deleteMany(keys []string) error {
 	tombstones := make(map[string][]byte, len(keys))
 	for _, key := range keys {
 		tombstones[key] = nil
+	}
+	if db.kv != nil {
+		return db.writeBackend(tombstones)
 	}
 	sorted := append([]string(nil), keys...)
 	sort.Strings(sorted)
@@ -569,15 +733,13 @@ func (db *CobaltDB) Delete(key string) error {
 	}
 	db.closedMu.Unlock()
 
+	if db.kv != nil {
+		return db.writeBackend(map[string][]byte{key: nil})
+	}
+
 	db.writeMu.Lock()
 	defer db.writeMu.Unlock()
 
-	return db.deleteLocked(key)
-}
-
-// deleteLocked requires writeMu, so a conditional delete can check ownership
-// and append the tombstone without an intervening write.
-func (db *CobaltDB) deleteLocked(key string) error {
 	// Write delete marker to WAL
 	if err := db.wal.AppendDelete(key); err != nil {
 		return fmt.Errorf("WAL append failed: %w", err)
@@ -588,6 +750,41 @@ func (db *CobaltDB) deleteLocked(key string) error {
 
 	// Mark as deleted (empty value means deleted in this simplified version)
 	return db.data.insert(key, nil)
+}
+
+// writeBackend stores values, already encrypted, in the backend. It refuses a
+// value the built-in engine cannot hold: in a cluster, a node still running
+// that engine could not store what this one accepted.
+func (db *CobaltDB) writeBackend(values map[string][]byte) error {
+	const frame = 128 // JSON field names, timestamp and checksum
+	for key, value := range values {
+		if len(key)+(len(value)+2)/3*4+frame > maxWALEntryBytes {
+			return fmt.Errorf("store %q: %w", key, &core.RecordTooLargeError{Limit: maxWALEntryBytes})
+		}
+	}
+	if err := db.kv.write(values); err != nil {
+		return fmt.Errorf("storage write failed: %w", err)
+	}
+	return nil
+}
+
+// scanBackend is the backend's side of PrefixScan and RangeScan.
+func (db *CobaltDB) scanBackend(start, end string) (map[string][]byte, error) {
+	result := make(map[string][]byte)
+	var decodeErr error
+	err := db.kv.scan(start, end, false, func(key string, value []byte) bool {
+		if db.encryptor != nil {
+			if value, decodeErr = db.decodeStoredValue(key, value); decodeErr != nil {
+				return false
+			}
+		}
+		result[key] = value
+		return true
+	})
+	if err = errors.Join(err, decodeErr); err != nil {
+		return nil, fmt.Errorf("scan [%q, %q): %w", start, end, err)
+	}
+	return result, nil
 }
 
 // Set stores a key-value pair (alias for Put to satisfy raft.Storage interface)
@@ -610,6 +807,10 @@ func (db *CobaltDB) Checkpoint() error {
 		return fmt.Errorf("database is closed")
 	}
 	db.closedMu.Unlock()
+
+	if db.kv != nil {
+		return db.kv.maintain()
+	}
 
 	db.checkpointMu.Lock()
 	defer db.checkpointMu.Unlock()
@@ -740,6 +941,12 @@ func (db *CobaltDB) compactTree() {
 // lookups such as GetJudgmentNoCtx will report NotFound for records that are
 // present on disk.
 func (db *CobaltDB) RebuildIndexes() {
+	if db.kv != nil {
+		if err := db.rebuildBackendIndexes(); err != nil {
+			db.logger.Error("Secondary index rebuild failed", "err", err)
+		}
+		return
+	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	db.data.mu.Lock()
@@ -859,6 +1066,12 @@ func (db *CobaltDB) checkpointLoop() {
 // max(minWALCheckpointBytes, 2*baseline), keeping amortized compaction cost
 // bounded while capping WAL size at roughly twice the live dataset.
 func (db *CobaltDB) maybeCheckpoint() {
+	if db.kv != nil {
+		if err := db.kv.maintain(); err != nil {
+			db.logger.Warn("Storage maintenance failed", "err", err)
+		}
+		return
+	}
 	size := db.wal.currentSize()
 
 	db.checkpointBaseMu.Lock()
@@ -941,10 +1154,21 @@ func (db *CobaltDB) List(prefix string) ([]string, error) {
 	}
 	db.closedMu.Unlock()
 
+	var keys []string
+	if db.kv != nil {
+		err := db.kv.scan(prefix, prefixEnd(prefix), true, func(key string, _ []byte) bool {
+			keys = append(keys, key)
+			return true
+		})
+		if err != nil {
+			return nil, fmt.Errorf("list %q: %w", prefix, err)
+		}
+		return keys, nil
+	}
+
 	db.data.mu.RLock()
 	defer db.data.mu.RUnlock()
 
-	var keys []string
 	if db.data.root == nil {
 		return keys, nil
 	}
@@ -998,6 +1222,10 @@ func (db *CobaltDB) PrefixScan(prefix string) (map[string][]byte, error) {
 		return nil, fmt.Errorf("database is closed")
 	}
 	db.closedMu.Unlock()
+
+	if db.kv != nil {
+		return db.scanBackend(prefix, prefixEnd(prefix))
+	}
 
 	db.data.mu.RLock()
 	defer db.data.mu.RUnlock()
@@ -1055,6 +1283,46 @@ func (db *CobaltDB) PrefixScan(prefix string) (map[string][]byte, error) {
 	return result, nil
 }
 
+// SelectRecords returns the records whose key want accepts, as of one moment.
+// The others are stepped over without being copied or decrypted.
+func (db *CobaltDB) SelectRecords(want func(key string) bool) (map[string][]byte, error) {
+	db.closedMu.Lock()
+	closed := db.closed
+	db.closedMu.Unlock()
+	if closed {
+		return nil, fmt.Errorf("database is closed")
+	}
+
+	result := make(map[string][]byte)
+	add := func(key string, value []byte) error {
+		if !want(key) {
+			return nil
+		}
+		value, err := db.decodeStoredValue(key, value)
+		if err == nil {
+			result[key] = value
+		}
+		return err
+	}
+	var err error
+	if db.kv != nil {
+		var addErr error
+		err = db.kv.scan("", "", false, func(key string, value []byte) bool {
+			addErr = add(key, value)
+			return addErr == nil
+		})
+		err = errors.Join(err, addErr)
+	} else {
+		db.data.mu.RLock()
+		err = db.eachStored(add)
+		db.data.mu.RUnlock()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
 // RangeScan returns all key-value pairs in the given range [start, end)
 func (db *CobaltDB) RangeScan(start, end string) (map[string][]byte, error) {
 	db.closedMu.Lock()
@@ -1063,6 +1331,13 @@ func (db *CobaltDB) RangeScan(start, end string) (map[string][]byte, error) {
 		return nil, fmt.Errorf("database is closed")
 	}
 	db.closedMu.Unlock()
+
+	if db.kv != nil {
+		if start >= end {
+			return map[string][]byte{}, nil
+		}
+		return db.scanBackend(start, end)
+	}
 
 	db.data.mu.RLock()
 	defer db.data.mu.RUnlock()
@@ -1294,7 +1569,7 @@ func writeEntryLocked(f *os.File, entry walEntry) (int, error) {
 
 	data, _ := json.Marshal(entry)
 	if len(data) > maxWALEntryBytes {
-		return 0, fmt.Errorf("WAL entry exceeds maximum encoded size of %d bytes", maxWALEntryBytes)
+		return 0, &core.RecordTooLargeError{Limit: maxWALEntryBytes}
 	}
 
 	buf := make([]byte, 4+len(data))
@@ -1392,22 +1667,6 @@ func (w *writeAheadLog) currentSize() int64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.size
-}
-
-// rewriteLocked atomically replaces the WAL with a fresh generation
-// containing only the supplied live entries (all PUTs), discarding superseded
-// values and tombstones. It writes a temp file, fsyncs it, then renames it
-// over the WAL (atomic on POSIX) and reopens the handle in append mode. A
-// crash before the rename leaves the old WAL intact; a crash after it leaves
-// the complete new WAL — recovery is consistent either way. The caller holds
-// w.mu and ensures no writes are in flight; recovery uses it while it owns
-// the WAL and B+Tree locks during replay.
-func (w *writeAheadLog) rewriteLocked(entries []walEntry) error {
-	tmpPath, total, err := w.writeCompact(entries)
-	if err != nil {
-		return err
-	}
-	return w.installCompactLocked(tmpPath, total, w.size)
 }
 
 // writeCompact writes entries to a fresh, fsynced temp file next to the WAL
@@ -1816,7 +2075,24 @@ func (db *CobaltDB) recoverFromWAL() error {
 		}
 		node = node.next
 	}
-	if err := db.wal.rewriteLocked(recovered); err != nil {
+	tmpPath, total, err := db.wal.writeCompact(recovered)
+	if err != nil {
+		if skipped {
+			return fmt.Errorf("failed to checkpoint recovered WAL: %w", err)
+		}
+		// A full disk must not keep an intact log from being used: everything
+		// up to offset was replayed. Only a torn tail has to go, or entries
+		// appended after it would be lost on the next start.
+		if offset < fileSize {
+			if terr := db.wal.file.Truncate(offset); terr != nil {
+				return fmt.Errorf("failed to checkpoint recovered WAL: %w (truncating the torn tail: %v)", err, terr)
+			}
+		}
+		db.wal.size = offset
+		db.logger.Error("WAL could not be compacted, continuing with the existing file; check the free disk space", "err", err)
+		return nil
+	}
+	if err := db.wal.installCompactLocked(tmpPath, total, db.wal.size); err != nil {
 		return fmt.Errorf("failed to checkpoint recovered WAL: %w", err)
 	}
 
@@ -1882,45 +2158,33 @@ func (db *CobaltDB) ListSouls(ctx context.Context, workspaceID string, offset, l
 		prefix = "default/souls/"
 	}
 
-	results, err := db.PrefixScan(prefix)
+	// Keys end in the soul's ID and are listed in order, so a page decodes only
+	// its own souls.
+	keys, err := db.List(prefix)
 	if err != nil {
 		return nil, err
 	}
-
-	// Collect all souls first
-	allSouls := make([]*core.Soul, 0, len(results))
-	for _, data := range results {
-		if data == nil {
-			continue
+	souls := []*core.Soul{}
+	for _, key := range keys[min(max(offset, 0), len(keys)):] {
+		if limit > 0 && len(souls) == limit {
+			break
+		}
+		data, err := db.Get(key)
+		var notFound *core.NotFoundError
+		if errors.As(err, &notFound) {
+			continue // deleted since it was listed
+		}
+		if err != nil {
+			return nil, err
 		}
 		var soul core.Soul
 		if err := json.Unmarshal(data, &soul); err != nil {
 			db.logger.Warn("failed to unmarshal soul", "err", err)
 			continue
 		}
-		allSouls = append(allSouls, &soul)
+		souls = append(souls, &soul)
 	}
-
-	// PrefixScan returns a map, so pagination needs a stable ordering or the
-	// same offset can select different Souls on consecutive requests.
-	sort.Slice(allSouls, func(i, j int) bool {
-		return allSouls[i].ID < allSouls[j].ID
-	})
-
-	// Apply pagination
-	if offset < 0 {
-		offset = 0
-	}
-	if offset >= len(allSouls) {
-		return []*core.Soul{}, nil
-	}
-
-	end := len(allSouls)
-	if limit > 0 && limit < end-offset {
-		end = offset + limit
-	}
-
-	return allSouls[offset:end], nil
+	return souls, nil
 }
 
 // DeleteSoul removes a soul
@@ -1935,55 +2199,49 @@ func (db *CobaltDB) DeleteSoul(ctx context.Context, workspaceID, soulID string) 
 // Stats operations
 
 // GetStats returns statistics for a workspace
+// A soul without a check in the period is in TotalSouls only: it is not known
+// to be down.
 func (db *CobaltDB) GetStats(ctx context.Context, workspaceID string, start, end time.Time) (*core.Stats, error) {
 	workspaceID = defaultWorkspace(workspaceID)
 	ctx = core.ContextWithWorkspaceID(ctx, workspaceID)
 
-	// Count souls
-	souls, err := db.ListSouls(ctx, workspaceID, 0, 1000)
+	souls, err := db.ListSouls(ctx, workspaceID, 0, 0)
 	if err != nil {
 		return nil, err
 	}
 
-	// Calculate soul status counts
-	aliveCount := 0
-	deadCount := 0
-	degradedCount := 0
-
+	stats := &core.Stats{TotalSouls: len(souls)}
+	up, latencySumMs := 0, 0.0
 	for _, soul := range souls {
-		// Get latest judgment for each soul
 		judgments, err := db.ListJudgments(ctx, soul.ID, start, end, 1)
-		if err != nil || len(judgments) == 0 {
-			deadCount++
+		if err != nil {
+			return nil, err
+		}
+		if len(judgments) == 0 {
 			continue
 		}
 		switch judgments[0].Status {
 		case core.SoulAlive:
-			aliveCount++
+			stats.AliveSouls++
 		case core.SoulDead:
-			deadCount++
+			stats.DeadSouls++
 		case core.SoulDegraded:
-			degradedCount++
+			stats.DegradedSouls++
 		}
-	}
-
-	// Count total judgments
-	judgmentCount := int64(0)
-	for _, soul := range souls {
-		judgments, err := db.ListJudgments(ctx, soul.ID, start, end, 1000)
+		tallies, err := db.TallyChecks(soul.ID, []core.TimeRange{{Start: start, End: end}})
 		if err != nil {
-			continue
+			return nil, err
 		}
-		judgmentCount += int64(len(judgments))
+		stats.TotalJudgments += int64(tallies[0].Checks)
+		up += tallies[0].Up
+		latencySumMs += tallies[0].LatencySumMs
 	}
-
-	return &core.Stats{
-		TotalSouls:     len(souls),
-		AliveSouls:     aliveCount,
-		DeadSouls:      deadCount,
-		DegradedSouls:  degradedCount,
-		TotalJudgments: judgmentCount,
-	}, nil
+	if stats.TotalJudgments > 0 {
+		checks := float64(stats.TotalJudgments)
+		stats.UptimePercent = 100 * float64(up) / checks
+		stats.AvgResponseTime = core.Duration{Duration: time.Duration(latencySumMs / checks * float64(time.Millisecond))}
+	}
+	return stats, nil
 }
 
 // Workspace operations
@@ -2009,7 +2267,7 @@ func (db *CobaltDB) ListWorkspaces(ctx context.Context) ([]*core.Workspace, erro
 	}
 
 	workspaces := make([]*core.Workspace, 0, len(results))
-	for _, data := range results {
+	for _, data := range inKeyOrder(results) {
 		if data == nil {
 			continue
 		}
@@ -2080,6 +2338,15 @@ func (db *CobaltDB) GetJudgmentNoCtx(id string) (*core.Judgment, error) {
 	db.mu.RLock()
 	idxKey, ok := db.judgmentIndex[id]
 	db.mu.RUnlock()
+	if db.kv != nil {
+		for _, ws := range db.ListWorkspaceIDs() {
+			j, err := db.GetJudgmentByID(context.Background(), ws, id)
+			var missing *core.NotFoundError
+			if err == nil || !errors.As(err, &missing) {
+				return j, err
+			}
+		}
+	}
 	if !ok {
 		return nil, &core.NotFoundError{Entity: "judgment", ID: id}
 	}
@@ -2186,6 +2453,22 @@ func (db *CobaltDB) GetSoulJudgments(soulID string, limit int) ([]core.Judgment,
 		workspaceID = defaultWorkspace(soul.WorkspaceID)
 	}
 
+	if limit > 0 {
+		// Decoding months of checks to show the last one made every view of a
+		// status page slow.
+		recent, err := db.ListJudgments(core.ContextWithWorkspaceID(context.Background(), workspaceID), soulID, time.Time{}, time.Now().Add(24*time.Hour), limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(recent) == limit {
+			judgments := make([]core.Judgment, limit)
+			for i, j := range recent {
+				judgments[i] = *j
+			}
+			return judgments, nil
+		}
+	}
+
 	keyPrefix := fmt.Sprintf("%s/judgments/%s/", workspaceID, soulID)
 	results, err := db.PrefixScan(keyPrefix)
 	if err != nil {
@@ -2253,6 +2536,9 @@ func (db *CobaltDB) DeleteDashboardNoCtx(id string) error {
 // rebuildSecondaryIndexes scans all existing data and populates the secondary
 // indexes for O(1) lookups by ID. This is called once at startup.
 func (db *CobaltDB) rebuildSecondaryIndexes() error {
+	if db.kv != nil {
+		return db.rebuildBackendIndexes()
+	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
@@ -2337,6 +2623,49 @@ func (db *CobaltDB) rebuildSecondaryIndexes() error {
 	return nil
 }
 
+// indexedKinds are the kinds of record found by ID through an in-memory index.
+var indexedKinds = map[string]bool{
+	"souls": true, "channels": true, "rules": true, "journeys": true, "alerts": true,
+	"statuspages": true, "dashboards": true, "maintenance": true,
+}
+
+// rebuildBackendIndexes fills the in-memory indexes. It steps over the check
+// results and summaries, nearly all of the data, without reading them.
+func (db *CobaltDB) rebuildBackendIndexes() error {
+	// Whoever stores a record meanwhile adds it to the indexes afterwards.
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	fresh := newStore(db.path, nil, db.logger)
+	fresh.kv = db.kv
+	for next, more := "", true; more; {
+		more = false
+		err := db.kv.scan(next, "", true, func(key string, _ []byte) bool {
+			parts := strings.SplitN(key, "/", 3)
+			if len(parts) < 2 {
+				return true
+			}
+			fresh.recordWorkspaceLocked(parts[0])
+			if len(parts) < 3 {
+				return true
+			}
+			if indexedKinds[parts[1]] {
+				fresh.updateIndexForSet(key)
+				return true
+			}
+			next, more = prefixEnd(parts[0]+"/"+parts[1]+"/"), true
+			return false
+		})
+		if err != nil {
+			return err
+		}
+	}
+	db.soulIndex, db.channelIndex, db.ruleIndex = fresh.soulIndex, fresh.channelIndex, fresh.ruleIndex
+	db.journeyIndex, db.incidentIndex, db.alertEventIndex = fresh.journeyIndex, fresh.incidentIndex, fresh.alertEventIndex
+	db.statusPageIndex, db.dashboardIndex, db.maintenanceIndex = fresh.statusPageIndex, fresh.dashboardIndex, fresh.maintenanceIndex
+	db.workspaceIndex, db.workspaceOrder = fresh.workspaceIndex, fresh.workspaceOrder
+	return nil
+}
+
 // recordWorkspaceLocked records a workspace in workspaceIndex/workspaceOrder
 // preserving first-seen order. Caller must hold db.mu.
 func (db *CobaltDB) recordWorkspaceLocked(workspaceID string) {
@@ -2361,4 +2690,16 @@ func (db *CobaltDB) ListWorkspaceIDs() []string {
 	out := make([]string, len(db.workspaceOrder))
 	copy(out, db.workspaceOrder)
 	return out
+}
+
+// inKeyOrder yields scanned records by key. IDs begin with the time they were
+// made, so lists come oldest first instead of in a new order on each call.
+func inKeyOrder(records map[string][]byte) iter.Seq2[string, []byte] {
+	return func(yield func(string, []byte) bool) {
+		for _, key := range slices.Sorted(maps.Keys(records)) {
+			if !yield(key, records[key]) {
+				return
+			}
+		}
+	}
 }

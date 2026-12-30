@@ -50,6 +50,12 @@ func (c *TCPChecker) Validate(soul *core.Soul) error {
 		}
 	}
 
+	if soul.TCP != nil && soul.TCP.ExpectRegex != "" {
+		if _, err := regexp.Compile(soul.TCP.ExpectRegex); err != nil {
+			return configError("tcp.expect_regex", err.Error())
+		}
+	}
+
 	return nil
 }
 
@@ -98,7 +104,7 @@ func (c *TCPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 
 	// Database handshake (tcp.protocol)
 	if cfg.Protocol != "" {
-		stopDeadline, deadlineErr := bindConnDeadline(ctx, conn, 5*time.Second)
+		stopDeadline, deadlineErr := bindConnDeadline(ctx, conn, timeout)
 		if deadlineErr != nil {
 			return failJudgment(soul, fmt.Errorf("TCP I/O deadline failed: %w", deadlineErr)), nil
 		}
@@ -123,7 +129,11 @@ func (c *TCPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 
 	// Banner grab / send-expect
 	if cfg.BannerMatch != "" || cfg.ExpectRegex != "" || cfg.Send != "" {
-		stopDeadline, deadlineErr := bindConnDeadline(ctx, conn, 5*time.Second)
+		wait := timeout
+		if cfg.BannerMatch == "" && cfg.ExpectRegex == "" {
+			wait = min(wait, 5*time.Second) // an answer is recorded, not required
+		}
+		stopDeadline, deadlineErr := bindConnDeadline(ctx, conn, wait)
 		if deadlineErr != nil {
 			return failJudgment(soul, fmt.Errorf("TCP I/O deadline failed: %w", deadlineErr)), nil
 		}
@@ -150,14 +160,16 @@ func (c *TCPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 			}
 		}
 
-		// Read response
-		banner, err := reader.ReadString('\n')
-		if err != nil && banner == "" {
-			// Try reading without delimiter (limited to maxBannerSize)
-			buf := make([]byte, maxBannerSize)
-			n, _ := io.ReadFull(reader, buf[:])
-			banner = string(buf[:n])
+		// Read line by line until the expectations are met, the peer stops, or
+		// the time is up: the expected text may follow other output.
+		var expect *regexp.Regexp
+		if cfg.ExpectRegex != "" {
+			expect, _ = regexp.Compile(cfg.ExpectRegex)
 		}
+		banner := readTCPAnswer(reader, func(answer string) bool {
+			return (cfg.BannerMatch == "" || strings.Contains(strings.ToLower(answer), strings.ToLower(cfg.BannerMatch))) &&
+				(cfg.ExpectRegex == "" || expect != nil && expect.MatchString(answer))
+		})
 
 		judgment.Details.Banner = strings.TrimSpace(banner)
 
@@ -180,8 +192,7 @@ func (c *TCPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 
 		// Regex assertion
 		if cfg.ExpectRegex != "" {
-			re, err := regexp.Compile(cfg.ExpectRegex)
-			matched := err == nil && re.MatchString(banner)
+			matched := expect != nil && expect.MatchString(banner)
 			judgment.Details.Assertions = append(judgment.Details.Assertions, core.AssertionResult{
 				Type:     "expect_regex",
 				Expected: cfg.ExpectRegex,
@@ -199,6 +210,26 @@ func (c *TCPChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 	judgment.Status = core.SoulAlive
 	judgment.Message = fmt.Sprintf("TCP connect to %s in %s", soul.Target, duration.Round(time.Millisecond))
 	return judgment, nil
+}
+
+// readTCPAnswer reads what the peer sends until done accepts it. done is asked
+// after the first line, and whenever everything received so far has been read.
+func readTCPAnswer(reader *bufio.Reader, done func(string) bool) string {
+	var answer []byte
+	lines := 0
+	for {
+		b, err := reader.ReadByte()
+		if err != nil {
+			return string(answer)
+		}
+		answer = append(answer, b)
+		if b == '\n' {
+			lines++
+		}
+		if (b == '\n' && lines == 1 || reader.Buffered() == 0) && done(string(answer)) {
+			return string(answer)
+		}
+	}
 }
 
 // UDPChecker implements UDP health checks
@@ -226,6 +257,10 @@ func (c *UDPChecker) Validate(soul *core.Soul) error {
 	// SSRF protection - validate target address
 	if err := ValidateAddress(soul.Target); err != nil {
 		return targetError("target", err)
+	}
+
+	if soul.UDP == nil || strings.TrimSpace(soul.UDP.SendHex) == "" {
+		return configError("udp.send_hex", "a UDP service only answers a packet; set the bytes to send, in hex")
 	}
 
 	return nil

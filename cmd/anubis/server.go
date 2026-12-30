@@ -139,7 +139,9 @@ func (s *Server) Start(ctx context.Context) error {
 		seen := make(map[string]struct{}, len(cfg.Souls))
 		for i := range cfg.Souls {
 			soul := &cfg.Souls[i]
-			soulPtrs = append(soulPtrs, soul)
+			if soul.Enabled {
+				soulPtrs = append(soulPtrs, soul)
+			}
 			if soul.ID != "" {
 				seen[soul.ID] = struct{}{}
 			}
@@ -160,7 +162,9 @@ func (s *Server) Start(ctx context.Context) error {
 				if _, exists := seen[soul.ID]; exists && soul.ID != "" {
 					continue
 				}
-				soulPtrs = append(soulPtrs, soul)
+				if soul.Enabled { // a paused monitor stays paused over a restart
+					soulPtrs = append(soulPtrs, soul)
+				}
 				if soul.ID != "" {
 					seen[soul.ID] = struct{}{}
 				}
@@ -517,7 +521,13 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	}
 
 	var cfg *core.Config
-	if _, statErr := os.Stat(configPath); statErr == nil {
+	_, statErr := os.Stat(configPath)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		// It may well exist: starting with defaults would be a different,
+		// empty instance.
+		return nil, fmt.Errorf("cannot read config %s: %w", configPath, statErr)
+	}
+	if statErr == nil {
 		var err error
 		cfg, err = core.LoadConfig(configPath)
 		if err != nil {
@@ -525,15 +535,20 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		}
 		logger.Info("config loaded", "path", configPath)
 		warnUnimplementedConfig(cfg, logger)
+		if unknown, err := core.UnknownConfigKeys(configPath); err == nil && len(unknown) > 0 {
+			logger.Warn("the config file has unknown keys, which are ignored; check their spelling", "path", configPath, "keys", unknown)
+		}
 	} else {
 		logger.Info("no config file found, using defaults", "path", configPath)
-		cfg = core.GenerateDefaultConfig()
-		// Check environment variable for data dir override (for CI/tests)
-		if envDir := os.Getenv("ANUBIS_DATA_DIR"); envDir != "" {
-			cfg.Storage.Path = envDir
+		var err error
+		if cfg, err = core.DefaultConfigFromEnv(); err != nil {
+			return nil, err
 		}
 	}
 	applyServerOptionOverrides(cfg, opts)
+	if err := cfg.Necropolis.CheckSecret(); err != nil {
+		return nil, err
+	}
 	if detected, err := resolveAdvertiseAddr(cfg); err != nil {
 		return nil, err
 	} else if detected != "" {
@@ -663,6 +678,9 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		logger.Warn("failed to initialize standalone cluster manager", "err", err)
 		clusterMgr = nil
 	}
+	if clusterMgr != nil {
+		clusterMgr.SetVersion(Version)
+	}
 
 	// Cluster auth is one replicated authority. Pod-local sessions or credential
 	// mutations cannot safely back a load-balanced management Service.
@@ -686,7 +704,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	// In cluster mode monitoring work is shared: each soul is probed by its
 	// owner only, and judgments and alert records replicate through Raft.
 	var work *clusterWork
-	assignConfigHeartbeatIDs(cfg)
+	assignConfigIDs(cfg)
 	if clusterMgr != nil && clusterMgr.IsClustered() {
 		work = newClusterWork(clusterMgr, cfg, store, timeSeries, logger)
 	}
@@ -701,11 +719,15 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	}
 	alertStorage := &alertStorageAdapter{store: store, work: work, quota: quota}
 	alertMgr := alert.NewManager(alertStorage, logger)
-	// Standalone nodes own their disk. Cluster delivery needs replicated
-	// ownership and must not use a node-local outbox as a shared queue.
+	// Standalone nodes own their disk and admit every notification to it.
+	// Cluster nodes send first and share what was not delivered, so the
+	// monitor's owner retries it, also after another node takes over.
 	if work == nil {
 		alertMgr.SetDeliveryOutbox(store)
+	} else {
+		alertMgr.SetDeliveryRetries(&clusterDeliveries{work: work, store: store}, work.sendsAlertsFor)
 	}
+	alertMgr.SetMonitorLookup(monitorLookup(cfg, store))
 
 	// Initialize probe engine
 	probeStore := &probeStorageAdapter{store: store, timeseries: timeSeries}
@@ -764,6 +786,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		work.journeys = journeyExec
 	}
 
+	journeyExec.SetAlerter(alertMgr)
 	journeyExec.SetAllowInsecureSkipVerify(probeEngine.Config().AllowInsecureSkipVerify)
 
 	// The API surfaces schedule souls through probeAPI: the engine itself
@@ -1666,6 +1689,8 @@ func (a *clusterAdapter) ClusterPeers() []api.ClusterPeer {
 			LastContact: lastContact,
 			IsLeader:    member.IsLeader,
 			Region:      member.Region,
+			Memory:      api.NewClusterPeerMemory(member.Memory),
+			Version:     member.Version,
 		})
 	}
 	return peers
@@ -1961,6 +1986,11 @@ func (a *alertStorageAdapter) GetIncident(id string) (*core.Incident, error) {
 	return a.store.GetIncident(id)
 }
 
+// ListIncidents includes the resolved ones (alert.IncidentHistoryStorage).
+func (a *alertStorageAdapter) ListIncidents() ([]*core.Incident, error) {
+	return a.store.ListIncidents()
+}
+
 func (a *alertStorageAdapter) ListActiveIncidents() ([]*core.Incident, error) {
 	return a.store.ListActiveIncidents()
 }
@@ -2082,45 +2112,6 @@ func (r *statusPageRepository) DeleteSubscription(subscriptionID string) error {
 	return r.store.DeleteStatusPageSubscription(subscriptionID)
 }
 
-// storageGetLatestJudgment retrieves the most recent judgment for a soul
-func storageGetLatestJudgment(store *storage.CobaltDB, ctx context.Context, workspaceID, soulID string) (*core.Judgment, error) {
-	if workspaceID == "" {
-		workspaceID = "default"
-	}
-
-	// Scan with prefix to find latest
-	prefix := fmt.Sprintf("%s/judgments/%s/", workspaceID, soulID)
-	results, err := store.PrefixScan(prefix)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(results) == 0 {
-		return nil, &core.NotFoundError{Entity: "judgment", ID: soulID}
-	}
-
-	// Unpadded decimal timestamp keys do not sort chronologically.
-	var latest *core.Judgment
-	for _, data := range results {
-		if data == nil {
-			continue
-		}
-		var j core.Judgment
-		if err := json.Unmarshal(data, &j); err != nil {
-			continue
-		}
-		if latest == nil || j.Timestamp.After(latest.Timestamp) {
-			latest = &j
-		}
-	}
-
-	if latest == nil {
-		return nil, &core.NotFoundError{Entity: "judgment", ID: soulID}
-	}
-
-	return latest, nil
-}
-
 // compactionRetentionConflicts reports each resolution whose retention ends
 // before compaction can roll its buckets up. A bucket is rolled up once its
 // whole span is past the compaction threshold, so the source level must be
@@ -2163,5 +2154,11 @@ func warnUnimplementedConfig(cfg *core.Config, logger *slog.Logger) {
 	}
 	if cfg.Necropolis.Distribution.Redundancy > 1 && !cfg.Necropolis.Enabled {
 		logger.Warn("necropolis.distribution.redundancy has no effect without necropolis.enabled: a single node probes each soul once")
+	}
+	if mode := strings.TrimSpace(cfg.Necropolis.Discovery.Mode); cfg.Necropolis.Enabled && mode != "" && mode != "manual" {
+		logger.Warn("automatic node discovery was removed: necropolis.discovery.mode finds no nodes; list a member in necropolis.raft.join instead", "mode", mode)
+	}
+	if cfg.Necropolis.Enabled && len(cfg.Necropolis.Discovery.Seeds) > 0 {
+		logger.Warn("necropolis.discovery.seeds is not used: without raft.join or raft.peers this node forms a cluster of its own; list the seeds in necropolis.raft.join instead", "seeds", cfg.Necropolis.Discovery.Seeds)
 	}
 }

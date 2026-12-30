@@ -9,16 +9,11 @@
     }
   },
   "storage": {
-    "path": "/data",
-    "sync": true
+    "path": "/data"
   },
   "necropolis": {
     "enabled": false,
-    "bind_addr": "0.0.0.0:7946",
-    "discovery": {
-      "mode": "mdns",
-      "interval": "30s"
-    }
+    "bind_addr": "0.0.0.0:7946"
   },
   "auth": {
     "enabled": true,
@@ -26,9 +21,6 @@
     "local": {
       "admin_email": "admin@anubis.watch",
       "admin_password": "${ANUBIS_ADMIN_PASSWORD}"
-    },
-    "api_keys": {
-      "enabled": false
     }
   },
   "dashboard": {

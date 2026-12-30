@@ -10,7 +10,7 @@ func TestNestedConditionValidation(t *testing.T) {
 			sub.Threshold = -1
 		}
 		r := AlertRule{Name: "r", Channels: []string{"c"}, Conditions: []AlertCondition{{Type: "compound", SubConditions: []AlertCondition{{Type: "compound", SubConditions: []AlertCondition{sub}}}}}}
-		return r.Validate() == nil
+		return r.ValidateMetrics() == nil
 	}
 	for _, tc := range []struct {
 		input string

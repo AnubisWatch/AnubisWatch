@@ -85,6 +85,8 @@ func (n *Node) handleForward(req *core.ForwardRequest) *core.ForwardResponse {
 		var raftErr *core.RaftError
 		if errors.As(err, &raftErr) {
 			resp.ErrorCode, resp.Error, resp.LeaderID = raftErr.Code, raftErr.Message, raftErr.NodeID
+		} else if core.IsRecordTooLarge(err) {
+			resp.ErrorCode, resp.Error = core.ErrRecordTooLarge, err.Error()
 		} else {
 			resp.Error = err.Error()
 		}

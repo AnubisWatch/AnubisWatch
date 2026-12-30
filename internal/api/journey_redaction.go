@@ -2,7 +2,9 @@ package api
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
@@ -23,7 +25,7 @@ func RedactJourney(j *core.JourneyConfig) *core.JourneyConfig {
 		}
 		if step.HTTP != nil {
 			h := *step.HTTP
-			h.Headers = maskJourneyValues(h.Headers)
+			h.Headers = maskRequestHeaders(h.Headers)
 			h.ResponseHeaders = maskJourneyValues(h.ResponseHeaders)
 			h.Body = redactSecretValue(h.Body)
 			step.HTTP = &h
@@ -41,6 +43,28 @@ func RedactJourney(j *core.JourneyConfig) *core.JourneyConfig {
 	}
 	return &out
 }
+
+// variableReference matches a header value that only names a journey variable,
+// such as "Bearer ${token}". The variable's own value stays masked.
+var variableReference = regexp.MustCompile(`^(?:(?:Bearer|Basic|Token) )?\$\{\w+\}$`)
+
+// maskRequestHeaders masks header values except those that hold no secret, so
+// an editor sees them and need not type them again after changing a step.
+func maskRequestHeaders(headers map[string]string) map[string]string {
+	out := maskJourneyValues(headers)
+	for name, value := range headers {
+		switch strings.ToLower(name) {
+		case "accept", "accept-language", "content-type":
+			out[name] = value
+		default:
+			if variableReference.MatchString(value) {
+				out[name] = value
+			}
+		}
+	}
+	return out
+}
+
 func maskJourneyValues(values map[string]string) map[string]string {
 	if values == nil {
 		return nil
@@ -80,7 +104,7 @@ func MergeJourneySecrets(old, incoming *core.JourneyConfig) error {
 	}
 	if changed {
 		if journeyHasMasks(incoming) {
-			return fmt.Errorf("journey destination changed: secrets must be re-entered")
+			return fmt.Errorf("journey destination changed: type the values shown as %s again", redactedSecretValue)
 		}
 		return nil
 	}

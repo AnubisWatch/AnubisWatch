@@ -81,11 +81,11 @@ func TestStorageGetLatestJudgmentReadsEncryptedPrefixScan(t *testing.T) {
 		}
 	}
 
-	got, err := storageGetLatestJudgment(db, ctx, "default", latest.SoulID)
+	got, err := db.GetLatestJudgment(ctx, "default", latest.SoulID)
 	if err != nil {
-		t.Fatalf("storageGetLatestJudgment: %v", err)
+		t.Fatalf("GetLatestJudgment: %v", err)
 	}
 	if got.ID != latest.ID {
-		t.Fatalf("storageGetLatestJudgment ID = %q, want %q", got.ID, latest.ID)
+		t.Fatalf("GetLatestJudgment ID = %q, want %q", got.ID, latest.ID)
 	}
 }

@@ -1,12 +1,17 @@
 import { Fragment } from 'react'
-import { soulTypeOptions, type SoulFormData } from '../utils/soulForm'
+import { X } from 'lucide-react'
+import { expectsUnreachableRedirect, soulTypeOptions, type SoulFormData } from '../utils/soulForm'
 
 interface SoulProtocolFieldsProps {
   formData: SoulFormData
   setFormData: (data: SoulFormData) => void
 }
 
+const fieldClass = 'w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-600 focus:outline-none focus:border-amber-500/50'
+
 export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFieldsProps) {
+  const setHeader = (index: number, change: { name?: string; value?: string }) =>
+    setFormData({ ...formData, httpHeaders: formData.httpHeaders.map((h, i) => i === index ? { ...h, ...change } : h) })
   const typeLabel = soulTypeOptions.find((option) => option.value === formData.type)?.label || formData.type.toUpperCase()
 
   return (
@@ -36,8 +41,83 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
               value={formData.httpValidStatus}
               onChange={(e) => setFormData({ ...formData, httpValidStatus: e.target.value })}
               placeholder="200, 204"
+              pattern="\s*(\d{3}([,\s]+\d{3})*[,\s]*)?"
+              title="Three-digit codes separated by commas, such as 200, 204. Ranges are not supported."
               className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-600 focus:outline-none focus:border-amber-500/50"
             />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="flex items-center gap-3 text-sm text-gray-300">
+              <input
+                type="checkbox"
+                checked={formData.httpFollowRedirects}
+                onChange={(e) => setFormData({ ...formData, httpFollowRedirects: e.target.checked })}
+                aria-describedby="http-follow-redirects-hint"
+                className="w-4 h-4 rounded border-gray-600 text-amber-500 focus:ring-amber-500/20"
+              />
+              Follow redirects
+            </label>
+            <p id="http-follow-redirects-hint" className="mt-1 text-xs text-gray-400">
+              {formData.httpFollowRedirects
+                ? 'If the address redirects (301, 302…), the page it leads to is checked.'
+                : 'Only the first answer is checked, so a redirect counts as down unless its code is listed above.'}
+            </p>
+            {expectsUnreachableRedirect(formData) && (
+              <p role="alert" className="mt-1 text-xs text-amber-400">
+                A redirect code is listed above. Turn off “Follow redirects” to check for the redirect itself.
+              </p>
+            )}
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="http-body-contains" className="block text-sm font-medium text-gray-300 mb-2">Page must contain</label>
+            <input
+              id="http-body-contains"
+              type="text"
+              value={formData.httpBodyContains}
+              onChange={(e) => setFormData({ ...formData, httpBodyContains: e.target.value })}
+              placeholder="Optional text, such as Welcome"
+              className={fieldClass}
+            />
+          </div>
+          <div className="sm:col-span-2 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium text-gray-300">Request headers</span>
+              <button type="button" onClick={() => setFormData({ ...formData, httpHeaders: [...formData.httpHeaders, { name: '', value: '' }] })} className="text-sm text-amber-400 hover:text-amber-300">
+                Add header
+              </button>
+            </div>
+            {formData.httpHeaders.map((header, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  aria-label={`Header ${i + 1} name`}
+                  value={header.name}
+                  required={header.value !== ''}
+                  onChange={(e) => setHeader(i, { name: e.target.value })}
+                  placeholder="Authorization"
+                  className={`min-w-0 ${fieldClass}`}
+                />
+                <input
+                  type="text"
+                  aria-label={`Header ${i + 1} value`}
+                  value={header.value}
+                  onChange={(e) => setHeader(i, { value: e.target.value })}
+                  placeholder="Bearer …"
+                  className={`min-w-0 ${fieldClass}`}
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove header ${i + 1}`}
+                  onClick={() => setFormData({ ...formData, httpHeaders: formData.httpHeaders.filter((_, at) => at !== i) })}
+                  className="p-2 shrink-0 text-gray-500 hover:text-rose-400"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+            {formData.httpHeaders.some((header) => header.value === '[REDACTED]') && (
+              <p className="text-xs text-gray-500">[REDACTED] stands for a stored value and keeps it. Type it again after changing the address or method.</p>
+            )}
           </div>
         </div>
       )}
@@ -266,6 +346,21 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
             placeholder="Optional health service"
             className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder:text-gray-600 focus:outline-none focus:border-amber-500/50"
           />
+          <label className="mt-4 flex items-center gap-3 text-sm text-gray-300">
+            <input
+              type="checkbox"
+              checked={formData.grpcTLS}
+              onChange={(e) => setFormData({ ...formData, grpcTLS: e.target.checked })}
+              aria-describedby="grpc-tls-hint"
+              className="w-4 h-4 rounded border-gray-600 text-amber-500 focus:ring-amber-500/20"
+            />
+            Connect with TLS
+          </label>
+          <p id="grpc-tls-hint" className="mt-1 text-xs text-gray-400">
+            {formData.grpcTLS
+              ? 'The connection is encrypted and the certificate is checked.'
+              : 'The connection is not encrypted. A server that expects TLS, usual on port 443, then counts as down.'}
+          </p>
         </div>
       )}
 

@@ -6,7 +6,18 @@ import (
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/probe"
 )
+
+type aliveStepChecker struct{}
+
+func (aliveStepChecker) Type() core.CheckType      { return "test-alive-step" }
+func (aliveStepChecker) Validate(*core.Soul) error { return nil }
+func (aliveStepChecker) Judge(context.Context, *core.Soul) (*core.Judgment, error) {
+	return &core.Judgment{Status: core.SoulAlive}, nil
+}
+
+func init() { probe.RegisterChecker(aliveStepChecker{}) }
 
 func TestExpiredStepDispatch(t *testing.T) {
 	run := func(x string) bool {
@@ -21,7 +32,7 @@ func TestExpiredStepDispatch(t *testing.T) {
 			defer stop()
 		}
 		e := NewExecutor(nil, newTestLogger())
-		r := e.executeStep(ctx, &JourneyContext{}, core.JourneyStep{Type: "audit-dedup", Target: x}, 0)
+		r := e.executeStep(ctx, &JourneyContext{}, core.JourneyStep{Type: "test-alive-step", Target: x}, 0)
 		return r.Status == core.SoulAlive
 	}
 	for _, tc := range []struct {

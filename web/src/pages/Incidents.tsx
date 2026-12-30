@@ -1,11 +1,13 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, CheckCircle, Clock, User, Search, Filter } from 'lucide-react'
 import { api, type AlertRule, type Incident } from '../api/client'
 import { fetchAllPages } from '../api/pagination'
 import { PageHeader } from '../components/PageHeader'
+import { INCIDENT_LIST, RESOLVED_INCIDENTS_SHOWN } from '../api/hooks'
 import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import { formatSeconds } from '../utils/alertConditions'
+import { monitorLink } from '../utils/monitorLink'
 import { useCan } from '../utils/permissions'
 import { formatDateTime, useDisplayTimeZone } from '../utils/date'
 
@@ -31,11 +33,22 @@ function incidentDuration(incident: Incident): string {
   return hours < 24 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} d ${hours % 24} h`
 }
 
+// Who or what resolved an incident; the server has two names of its own.
+function resolution(by: string): string {
+  if (by === 'auto-resolved') return 'automatically'
+  if (by === 'monitor-deleted') return 'because the monitor was deleted'
+  return `by ${by}`
+}
+
+const atLimit = (resolved: number) => (resolved >= RESOLVED_INCIDENTS_SHOWN ? `${resolved}+` : resolved)
+
 export function Incidents() {
   // Dates follow Settings → Timezone; re-render when it changes.
   useDisplayTimeZone()
   const can = useCan()
   const [incidents, setIncidents] = useState<Incident[]>([])
+  const [known, setKnown] = useState(false)
+  const request = useRef(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [ruleNames, setRuleNames] = useState<Record<string, string>>({})
@@ -52,14 +65,17 @@ export function Incidents() {
   }, [])
 
   const fetchIncidents = async () => {
+    const sequence = ++request.current
     try {
-      const result = await api.get<Incident[]>('/incidents')
+      const result = await api.get<Incident[]>(INCIDENT_LIST)
+      if (sequence !== request.current) return
       setIncidents(result ?? [])
+      setKnown(true)
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load incidents')
+      if (sequence === request.current) setError(err instanceof Error ? err.message : 'Failed to load incidents')
     } finally {
-      setLoading(false)
+      if (sequence === request.current) setLoading(false)
     }
   }
 
@@ -127,19 +143,19 @@ export function Incidents() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-4">
           <p className="text-gray-400 text-sm">Open</p>
-          <p className="text-2xl font-bold text-red-400">{openCount}</p>
+          <p className="text-2xl font-bold text-red-400">{known ? openCount : '—'}</p>
         </div>
         <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-4">
           <p className="text-gray-400 text-sm">Acknowledged</p>
-          <p className="text-2xl font-bold text-amber-400">{ackedCount}</p>
+          <p className="text-2xl font-bold text-amber-400">{known ? ackedCount : '—'}</p>
         </div>
         <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-4">
           <p className="text-gray-400 text-sm">Resolved</p>
-          <p className="text-2xl font-bold text-emerald-400">{resolvedCount}</p>
+          <p className="text-2xl font-bold text-emerald-400">{known ? atLimit(resolvedCount) : '—'}</p>
         </div>
         <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-4">
           <p className="text-gray-400 text-sm">Critical</p>
-          <p className="text-2xl font-bold text-red-400" title="Critical incidents not resolved yet">{criticalCount}</p>
+          <p className="text-2xl font-bold text-red-400" title="Critical incidents not resolved yet">{known ? criticalCount : '—'}</p>
         </div>
       </div>
 
@@ -152,6 +168,7 @@ export function Incidents() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              aria-label="Search incidents"
               placeholder="Search incidents..."
               className="w-full pl-10 pr-4 py-2 bg-gray-900 border border-gray-700/50 rounded-xl text-white text-sm focus:border-amber-500/50 focus:outline-none"
             />
@@ -160,6 +177,7 @@ export function Incidents() {
         <div className="flex items-center gap-2">
           <Filter className="w-4 h-4 text-gray-500" />
           <select
+            aria-label="Status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="bg-gray-900 border border-gray-700/50 rounded-xl text-white text-sm px-3 py-2 focus:border-amber-500/50 focus:outline-none"
@@ -170,6 +188,7 @@ export function Incidents() {
             <option value="resolved">Resolved</option>
           </select>
           <select
+            aria-label="Severity"
             value={severityFilter}
             onChange={(e) => setSeverityFilter(e.target.value)}
             className="bg-gray-900 border border-gray-700/50 rounded-xl text-white text-sm px-3 py-2 focus:border-amber-500/50 focus:outline-none"
@@ -184,7 +203,7 @@ export function Incidents() {
 
       {/* Error */}
       {error && (
-        <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-red-400 text-sm">
+        <div role="alert" className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-red-400 text-sm">
           {error}
         </div>
       )}
@@ -197,7 +216,7 @@ export function Incidents() {
       )}
 
       {/* Incidents list */}
-      {!loading && (
+      {known && (
         <div className="space-y-3">
           {filtered.length === 0 ? (
             <div className="text-center py-16 bg-gray-900/50 border border-gray-800 rounded-2xl">
@@ -206,7 +225,7 @@ export function Incidents() {
               <p className="text-gray-500 text-sm mt-1">
                 {incidents.length > 0
                   ? 'Try adjusting your filters'
-                  : error ? 'Incident status is unavailable' : 'All systems are running smoothly'}
+                  : 'All systems are running smoothly'}
               </p>
             </div>
           ) : (
@@ -223,7 +242,7 @@ export function Incidents() {
                     <div className="flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2 mb-2">
                         <StatusIcon className={`w-5 h-5 shrink-0 ${statusColor}`} />
-                        <Link to={`/souls/${inc.soul_id}`} className="font-semibold text-white hover:text-amber-400">{inc.soul_name || inc.soul_id}</Link>
+                        <Link to={monitorLink(inc)} className="font-semibold text-white hover:text-amber-400">{inc.soul_name || inc.soul_id}</Link>
                         <span className={`text-xs px-2 py-0.5 rounded-md border ${severityColors[inc.severity]}`}>
                           {inc.severity}
                         </span>
@@ -256,7 +275,7 @@ export function Incidents() {
                           <div>
                             <span className="text-gray-500">Resolved:</span> {formatDate(inc.resolved_at)}
                             {inc.resolved_by && (
-                              <span className="ml-1">by {inc.resolved_by}</span>
+                              <span className="ml-1">{resolution(inc.resolved_by)}</span>
                             )}
                           </div>
                         )}

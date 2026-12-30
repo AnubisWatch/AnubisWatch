@@ -243,6 +243,32 @@ func (a *LocalAuthenticator) migrateDirectoryLocked() {
 	}
 }
 
+// applyConfiguredAdminLocked applies a change of auth.local to the accounts
+// loaded at startup.
+//
+// A new admin_email may name somebody who is a member already. The configured
+// admin owns the default workspace, and nobody else may be left who could
+// grant that role: the previous admin's password was the config file's. A
+// role given to the configured admin later is left alone.
+//
+// A new admin_password ends the admin's sessions and reset links like every
+// other password change.
+func (a *LocalAuthenticator) applyConfiguredAdminLocked() {
+	admin := a.findByEmailLocked(a.adminEmail)
+	if admin == nil {
+		return
+	}
+	if rec := a.accounts[admin.ID]; a.adminRenamed && rec != nil {
+		rec.Memberships["default"] = core.RoleOwner
+		rec.Disabled = false
+		rec.UpdatedAt = time.Now().UTC()
+		admin.Workspace = "default"
+	}
+	if a.adminPasswordRotated {
+		a.revokeCredentialsLocked(admin)
+	}
+}
+
 // resolveLocked returns a copy of u with Role and Workspace set from its
 // memberships. A user without an account record (none exists for test
 // doubles or OIDC/LDAP users not yet provisioned) is returned unchanged.
@@ -974,6 +1000,22 @@ func (a *LocalAuthenticator) inviterValidLocked(inv *invitationRecord) bool {
 	}
 	role := core.MemberRole(resolved.Role)
 	return role.Can("members:*") && core.RoleWithin(inv.Role, role)
+}
+
+// isConfiguredAdmin reports whether email is auth.local.admin_email and that
+// account signs in with a local password.
+func (a *LocalAuthenticator) isConfiguredAdmin(email string) bool {
+	if !sameEmail(email, a.adminEmail) {
+		return false
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	user := a.findByEmailLocked(email)
+	if user == nil {
+		return false
+	}
+	rec := a.accounts[user.ID]
+	return rec != nil && rec.source() == SourceLocal
 }
 
 // ProvisionExternalUser records an OIDC or LDAP sign-in in the directory and

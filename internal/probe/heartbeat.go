@@ -237,8 +237,9 @@ func (c *HeartbeatChecker) applyAgentThresholds(ctx context.Context, soul *core.
 	}
 	as, err := src.GetAgentState(ctx, soul.WorkspaceID, soul.ID)
 	// The sample and heartbeat are written with one timestamp, but read
-	// separately. A different sample cannot describe this ping.
-	if err != nil || as == nil || !as.At.Equal(j.Timestamp) {
+	// separately. An older sample did not come with this ping; a newer one
+	// arrived meanwhile and still describes the host.
+	if err != nil || as == nil || as.At.Before(j.Timestamp) {
 		return
 	}
 	j.Message = "agent sample received"

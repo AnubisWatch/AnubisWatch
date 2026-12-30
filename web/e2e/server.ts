@@ -58,6 +58,9 @@ export async function startServer(): Promise<TestServer> {
 			env: {
 				...process.env,
 				ANUBIS_LOG_LEVEL: "warn",
+				// CI sets this for the whole job; it overrides storage.path, and every
+				// spec would then see the monitors and rules of the ones before it.
+				ANUBIS_DATA_DIR: path.join(dataDir, "data"),
 				ANUBIS_SSRF_ALLOW_PRIVATE: "1",
 			},
 		},

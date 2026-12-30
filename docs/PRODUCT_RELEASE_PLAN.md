@@ -30,12 +30,12 @@ and configuration tested must be recorded.
 - A successful webhook response is evidence that the receiver accepted the
   request, not that a human read the notification.
 - Standalone rule, recovery and flapping notifications use a persistent
-  per-channel outbox after successful admission. Escalations, channel tests
+  per-channel outbox after successful admission. Channel tests
   and status-page mail use separate paths. Cluster notifications and replication batches still use memory
   queues. Persistence, receiver acknowledgement and process failure have
   distinct boundaries; do not claim exactly-once or lossless notifications.
-- Journey execution exists; automatic notification on a failed Journey is
-  not assumed. Define and implement its intended contract separately.
+- Scheduled Journey runs go through the alert rules; the contract is in
+  docs/CONFIGURATION.md, "Alerts for Journeys".
 - REST, gRPC, MCP and UI feature/authorization parity is not assumed.
 - Optional SMTP, OIDC/LDAP, alternative check types, other notification
   providers, Kubernetes and HA require their own tests before a support claim.
@@ -152,11 +152,16 @@ configured through the UI, and restart/restore remain unverified.
   remain. Retry metadata is held
   only in memory, limited to 10,000 entries, and cannot survive a process
   restart. Admission failures and retry capacity exhaustion need operator
-  attention. Escalations, channel tests and status-page mail
+  attention. Channel tests and status-page mail
   do not use this outbox. Logical backups include pending records even without
   history; restoring alerts replays them. Restoring an older backup can repeat
-  notifications already delivered since the backup. Cluster mode retains the
-  in-memory path pending a replicated ownership and failover design.
+  notifications already delivered since the backup.
+- **Cluster retries:** a cluster node sends first. What a channel does not
+  accept is replicated as the same kind of pending record and retried by the
+  monitor's primary owner, so a takeover continues it. A notification still
+  queued or being sent when its node dies can be lost, and a takeover or a
+  partition can repeat one. Correcting a channel drops its pending records, and
+  the next failing check notifies again.
 - **To decide using evidence:** acceptable alert loss window, retries and
   duplicate tolerance; supported minimum configuration and tested capacity;
   Journey failure/recovery semantics; interface and authentication support

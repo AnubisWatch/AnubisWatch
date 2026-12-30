@@ -572,6 +572,8 @@ paths:
       responses:
         '302':
           description: Redirect to the identity provider
+        '303':
+          description: The identity provider cannot be reached or its metadata is unusable; a browser (Accept includes text/html) is sent to /login?sso_error=1
         '404':
           description: OIDC is not configured
   /api/v1/auth/reset-password:
@@ -602,6 +604,8 @@ paths:
       responses:
         '200':
           description: Reset requested (response is identical for unknown addresses)
+        '503':
+          description: Authentication is temporarily unavailable (the cluster has no quorum); retry
   /api/v1/auth/reset-password/confirm:
     post:
       summary: Complete a password reset
@@ -1053,12 +1057,21 @@ paths:
         in: query
         description: >-
           active (open and acknowledged), open, acknowledged or resolved;
-          omitted or all lists every incident.
+          omitted or all lists every incident. Resolved incidents are kept
+          for 366 days.
         schema:
           type: string
+      - name: resolved_limit
+        in: query
+        description: >-
+          Return at most this many resolved incidents, the newest ones.
+          Incidents that are not resolved are always returned.
+        schema:
+          type: integer
+          minimum: 0
       responses:
         '200':
-          description: List of incidents
+          description: List of incidents, the newest first
           content:
             application/json:
               schema:
@@ -1595,7 +1608,10 @@ paths:
       tags:
       - Souls
       summary: Update soul
-      description: Update an existing soul
+      description: >-
+        Update an existing soul. A redacted value keeps the stored one, unless
+        the target, type or method changes: then it must be entered again.
+        Headers left out of a sent header map are removed.
       requestBody:
         required: true
         content:
@@ -1609,6 +1625,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Soul'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
         '404':
           $ref: '#/components/responses/NotFoundError'
     delete:
@@ -3281,6 +3299,8 @@ paths:
       responses:
         '101':
           description: Upgrade
+        '403':
+          description: The account must change its initial password first
       summary: WebSocket
       tags:
       - WebSocket
@@ -3784,8 +3804,12 @@ components:
           description: Latency budget; slower responses are degraded.
         follow_redirects:
           type: boolean
+          description: >-
+            Follow redirects and check the final answer. Off when omitted: the
+            first answer is checked. The dashboard turns it on for new monitors.
         max_redirects:
           type: integer
+          description: Redirects to follow before the check fails; 0 means 10.
         insecure_skip_verify:
           type: boolean
           description: Only honoured when the server runs with --insecure-skip-verify.
@@ -3977,7 +4001,9 @@ components:
           description: Estimated per bucket as bucket length x failed / checks.
         incidents:
           type: integer
-          description: Alert incidents that started in the period.
+          description: >-
+            Alert incidents that started in the period. Incidents resolved more
+            than 366 days ago are deleted and not counted.
         mttr_seconds:
           type: number
           nullable: true
@@ -4308,6 +4334,9 @@ components:
           $ref: '#/components/schemas/AlertChannelType'
         enabled:
           type: boolean
+        server_alerts:
+          type: boolean
+          description: Also report problems of the AnubisWatch servers themselves, such as low memory. Only in the default workspace.
         workspace_id:
           type: string
         config:
@@ -4327,12 +4356,30 @@ components:
           description: Which secret config keys are set.
           additionalProperties:
             type: boolean
+        delivery:
+          $ref: '#/components/schemas/AlertChannelDelivery'
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+    AlertChannelDelivery:
+      type: object
+      description: What the channel still has to deliver. Left out when nothing waits. Read only.
+      required: [pending]
+      properties:
+        pending:
+          type: integer
+          description: Notifications waiting for this channel.
+        failing_since:
+          type: string
+          format: date-time
+          description: When the channel stopped accepting notifications. Left out while they only wait their turn.
+        last_error:
+          type: string
+          description: Why, in a few words, without the destination's address.
+          example: connection refused
     AlertChannelCreate:
       type: object
       required:
@@ -4349,7 +4396,8 @@ components:
           description: >-
             Type-specific settings, validated per type (for example url for
             webhook, webhook_url for slack and discord). On update, redacted
-            secret values keep the stored secret.
+            secret values keep the stored secret. An empty username or server
+            removes the stored one; an empty username also removes its password.
         enabled:
           type: boolean
           default: true
@@ -4527,7 +4575,9 @@ components:
           type: string
           description: >-
             For threshold: latency, latency_ms, duration, status_code or
-            tls_expiry_days. For anomaly: the same without tls_expiry_days.
+            tls_expiry_days (also tls_days_until_expiry). For anomaly:
+            latency, latency_ms, duration or status_code. For percentage:
+            failure_rate, uptime_percent or packet_loss_percent.
         operator:
           type: string
           description: Comparison such as >, <, ==, >=, <=, !=.
@@ -4572,6 +4622,9 @@ components:
           type: string
         soul_name:
           type: string
+        soul_type:
+          type: string
+          description: Check type of the monitor, or journey when soul_id is a journey.
         workspace_id:
           type: string
         status:
@@ -4730,6 +4783,27 @@ components:
           type: boolean
         region:
           type: string
+        version:
+          type: string
+          description: Version the server runs; absent when it did not report it (v0.5.21 and older, or unreachable)
+        memory:
+          $ref: '#/components/schemas/PeerMemory'
+    PeerMemory:
+      type: object
+      description: >-
+        Memory of one server. Absent when the server did not report it: it runs
+        an older version or cannot be reached.
+      required: [used_bytes, limit_bytes, low]
+      properties:
+        used_bytes:
+          type: integer
+          description: Memory the server's data needs, without garbage not collected yet
+        limit_bytes:
+          type: integer
+          description: The most the server may use (container or service limit, or the machine's memory); 0 when unknown
+        low:
+          type: boolean
+          description: Whether the server is close to running out of memory
     UIConfig:
       type: object
       properties:
@@ -4838,14 +4912,14 @@ components:
             description: Start of the latest run; absent before the first run.
           last_status:
             type: string
-            enum: [passed, failed, pending, unknown]
+            enum: [passed, degraded, failed, pending, unknown]
             description: Latest run (alive is passed, dead is failed); unknown before the first run.
           avg_duration:
             type: number
-            description: Mean duration of the recent runs, in milliseconds.
+            description: Mean duration of the last 100 runs, in milliseconds.
           success_rate:
             type: number
-            description: Percentage of the recent runs that passed.
+            description: Percentage of the last 100 runs that did not fail; degraded runs count as good. 0 before the first run.
     JourneyRun:
       type: object
       required: [id, journey_id, workspace_id, jackal_id, region, started_at, completed_at, duration, status, steps, variables]
@@ -4981,13 +5055,13 @@ components:
       properties:
         type:
           type: string
-          description: status_code, body_contains, json_path, header, response_time, ...
+          description: status_code, body_contains, json_path, header, regex, response_time.
         target:
           type: string
           description: JSON path, header name, etc.
         operator:
           type: string
-          description: equals, not_equals, contains, greater_than, less_than, regex
+          description: equals, not_equals, contains, not_contains, regex, greater_than, less_than, greater_equals, less_equals
         expected:
           type: string
         message:
@@ -5441,6 +5515,8 @@ components:
           type: boolean
     CustomDashboardInput:
       type: object
+      required:
+      - name
       properties:
         name:
           type: string
@@ -5535,17 +5611,23 @@ components:
           - alerts
         metric:
           type: string
-          description: For souls, one of count, list, status_distribution.
+          description: >-
+            What to show; anything else answers 400. souls: count, list,
+            status_distribution. judgments (a time series): count, latency,
+            uptime. stats: total, alive, dead, degraded (monitors now), uptime,
+            checks, failures, latency (over time_range). alerts: count (open
+            incidents), channels, rules.
         filters:
           type: object
-          description: For example soul_id.
+          description: soul_id limits souls, judgments and stats to one monitor.
           additionalProperties:
             type: string
         time_range:
           type: string
-          description: Number with an h, d or w suffix, such as 24h or 7d.
+          description: Number with an h, d or w suffix, such as 24h or 7d, or 1y; at most a year. Default 24h.
         aggregation:
           type: string
+          description: Only avg.
     Workspace:
       type: object
       required: [id, name, slug, description, owner_id, status, created_at, updated_at]

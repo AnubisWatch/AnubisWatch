@@ -377,6 +377,7 @@ func TestUDPChecker_Validate_Valid(t *testing.T) {
 		Name:   "Test UDP",
 		Type:   core.CheckUDP,
 		Target: "localhost:53",
+		UDP:    &core.UDPConfig{SendHex: "00"},
 	}
 
 	err := checker.Validate(soul)

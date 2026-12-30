@@ -27,6 +27,19 @@ type Server struct {
 	Password string
 }
 
+// PartialError reports a message that was delivered to some of its recipients.
+// Sending it again would repeat it for them.
+type PartialError struct {
+	Accepted int
+	Err      error // the last refusal
+}
+
+func (e *PartialError) Error() string {
+	return fmt.Sprintf("delivered to %d recipients, others were refused: %v", e.Accepted, e.Err)
+}
+
+func (e *PartialError) Unwrap() error { return e.Err }
+
 // SendRaw delivers an already rendered RFC 5322 message, honouring ctx for
 // the dial and all I/O.
 //
@@ -104,10 +117,18 @@ func SendRaw(ctx context.Context, srv Server, from string, to []string, msg []by
 	if err := client.Mail(from); err != nil {
 		return err
 	}
+	// One address the relay refuses must not keep the message from the others.
+	var refused error
+	accepted := 0
 	for _, rcpt := range to {
 		if err := client.Rcpt(rcpt); err != nil {
-			return err
+			refused = err
+			continue
 		}
+		accepted++
+	}
+	if accepted == 0 && refused != nil {
+		return refused
 	}
 	w, err := client.Data()
 	if err != nil {
@@ -119,7 +140,13 @@ func SendRaw(ctx context.Context, srv Server, from string, to []string, msg []by
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return client.Quit()
+	// The relay has taken the message. A failed goodbye must not make the caller
+	// send it again.
+	_ = client.Quit()
+	if refused != nil {
+		return &PartialError{Accepted: accepted, Err: refused}
+	}
+	return nil
 }
 
 // plainAuth implements SMTP AUTH PLAIN.

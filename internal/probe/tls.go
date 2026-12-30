@@ -324,7 +324,7 @@ func (c *TLSChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Judgment
 
 		// Key size check
 		if cfg.MinKeyBits > 0 {
-			keySizeOK := judgment.TLSInfo.KeyBits >= cfg.MinKeyBits
+			keySizeOK := keyStrength(cert, cfg.MinKeyBits) >= cfg.MinKeyBits
 			assertions = append(assertions, core.AssertionResult{
 				Type:     "key_size",
 				Expected: fmt.Sprintf(">=%d bits", cfg.MinKeyBits),
@@ -484,6 +484,27 @@ func certificateKeyBits(cert *x509.Certificate) int {
 		return len(key) * 8
 	}
 	return 0
+}
+
+// keyStrength returns the key size to hold against minimum. A minimum of 1024
+// or more is an RSA size that no elliptic-curve key reaches, so such a key
+// counts as the RSA key of equal strength (NIST SP 800-57 part 1, table 2).
+func keyStrength(cert *x509.Certificate, minimum int) int {
+	bits := certificateKeyBits(cert)
+	if _, isRSA := cert.PublicKey.(*rsa.PublicKey); isRSA || minimum < 1024 {
+		return bits
+	}
+	switch {
+	case bits >= 512:
+		return 15360
+	case bits >= 384:
+		return 7680
+	case bits >= 256:
+		return 3072
+	case bits >= 224:
+		return 2048
+	}
+	return bits
 }
 
 func parseTLSVersion(s string) uint16 {

@@ -111,6 +111,10 @@ checked instead, keep `/var/lib/anubis/backup.key` with your backups and export
 its content as `ANUBIS_BACKUP_ENCRYPTION_KEY` for the restore. An archive that
 was changed is always refused when the key is there.
 
+A new server that has already made a backup has a key of its own, and refuses
+the old server's archive even with `--allow-unsigned`. Use the old key as above,
+or, if it is lost, move `/var/lib/anubis/backup.key` away first.
+
 Signing in afterwards:
 
 - Members use their passwords from the backup.

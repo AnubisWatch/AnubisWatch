@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +39,9 @@ type Manager struct {
 	// flapBaselines holds, per flapping soul, the status it had when
 	// flapping started (guarded by mu).
 	flapBaselines map[string]core.SoulStatus
+	// maintenanceBaselines holds, per soul checked during a maintenance
+	// window, the status it had before (guarded by mu).
+	maintenanceBaselines map[string]core.SoulStatus
 
 	// statusSince records when each soul first entered its current status, so
 	// the status_for condition can honour its configured dwell time instead of
@@ -67,6 +72,8 @@ type Manager struct {
 	outboxMu               sync.Mutex             // guards outboxBusy
 	outboxBusy             map[outboxChannel]bool // channels being delivered to
 	outboxSends            sync.WaitGroup
+	channelHealth          map[outboxChannel]channelHealth // channels whose last send failed; guarded by outboxMu
+	retries                *retryQueue                     // cluster mode: undelivered notifications, shared
 
 	// Worker tracking
 	wg sync.WaitGroup
@@ -87,6 +94,8 @@ type Manager struct {
 	// Dependencies
 	logger  *slog.Logger
 	storage AlertStorage
+	// monitorExists looks up a monitor or journey; nil: never known to be gone.
+	monitorExists func(workspace, id string) (bool, error)
 
 	// Lifecycle hooks (see SetIncidentHook / SetAlertHook). Guarded by hookMu,
 	// not mu, so a hook can call back into the manager without deadlocking.
@@ -176,6 +185,21 @@ type AlertStorage interface {
 	ListActiveIncidents() ([]*core.Incident, error)
 }
 
+// IncidentHistoryStorage is implemented by storage that can list resolved
+// incidents too. Without it a restarted server knows only the open ones, and
+// the incident list and SLA reports lose the rest.
+type IncidentHistoryStorage interface {
+	ListIncidents() ([]*core.Incident, error)
+}
+
+// storedIncidents returns the incidents to hold in memory.
+func (m *Manager) storedIncidents() ([]*core.Incident, error) {
+	if history, ok := m.storage.(IncidentHistoryStorage); ok {
+		return history.ListIncidents()
+	}
+	return m.storage.ListActiveIncidents()
+}
+
 type maintenanceWindowStorage interface {
 	ListMaintenanceWindows() ([]*core.MaintenanceWindow, error)
 }
@@ -244,9 +268,9 @@ func (m *Manager) Start() error {
 			}
 		}
 
-		incidents, err := m.storage.ListActiveIncidents()
+		incidents, err := m.storedIncidents()
 		if err != nil {
-			m.logger.Warn("Failed to load active incidents", "error", err)
+			m.logger.Warn("Failed to load incidents", "error", err)
 		} else {
 			for _, incident := range incidents {
 				m.incidents[incident.ID] = incident
@@ -254,6 +278,11 @@ func (m *Manager) Start() error {
 		}
 
 		m.loadDedupState()
+	}
+	if m.retries != nil {
+		if err := m.retries.reload(); err != nil {
+			m.logger.Warn("Failed to load undelivered notifications", "error", err)
+		}
 	}
 
 	// Start workers
@@ -264,7 +293,7 @@ func (m *Manager) Start() error {
 			m.worker()
 		}()
 	}
-	if m.outbox != nil {
+	if m.pendingStore() != nil {
 		m.wg.Add(1)
 		go func() { defer m.wg.Done(); m.runOutbox() }()
 	}
@@ -505,24 +534,41 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 	if m.isSuppressedByMaintenance(soul, time.Now().UTC()) {
 		m.mu.Lock()
 		m.stats.filteredAlerts++
-		// The alert is suppressed, but the check still happened: a healthy
-		// result ends any run of failures. Skipping the streak update here let
-		// a failure run span a recovery that only occurred inside the window,
-		// so the first failure after maintenance could page as the Nth.
-		if judgment.Status != core.SoulDead {
-			for _, rule := range m.rules {
-				if rule.Enabled && m.ruleApplies(rule, soul) {
-					delete(m.failureStreak, rule.ID+":"+soul.ID)
-				}
+		var covering []string
+		for _, rule := range m.rules {
+			if rule.Enabled && m.ruleApplies(rule, soul) {
+				covering = append(covering, rule.ID)
 			}
+		}
+		if base := m.maintenanceBaselines[soul.ID]; base == "" || base == core.SoulUnknown {
+			if m.maintenanceBaselines == nil {
+				m.maintenanceBaselines = make(map[string]core.SoulStatus)
+			}
+			m.maintenanceBaselines[soul.ID] = prevStatus
 		}
 		m.discardChangedTransitionRetriesLocked(defaultWorkspace(soul.WorkspaceID), soul.ID, judgment.Status)
 		m.mu.Unlock()
+		// The alert is suppressed, but the check still happened: a failure
+		// counts, so a service still down when the window ends alerts at its
+		// next check, and a healthy result ends any run of failures.
+		for _, ruleID := range covering {
+			m.updateFailureStreak(ruleID, soul.ID, judgment.Status)
+		}
+		m.noteWorkspaceStatus(soul.WorkspaceID, soul.ID, judgment.Status)
 		m.logger.Debug("Alert suppressed by active maintenance window",
 			"soul_id", soul.ID,
 			"workspace", defaultWorkspace(soul.WorkspaceID))
 		return
 	}
+
+	// Nobody heard of a change made during maintenance, so the first check
+	// after it is compared with the status before it.
+	m.mu.Lock()
+	if base, ok := m.maintenanceBaselines[soul.ID]; ok {
+		prevStatus = base
+		delete(m.maintenanceBaselines, soul.ID)
+	}
+	m.mu.Unlock()
 
 	m.mu.RLock()
 	rules := make([]*core.AlertRule, 0, len(m.rules))
@@ -531,7 +577,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 	}
 	m.mu.RUnlock()
 
-	m.noteRateJudgment(judgment, rules)
+	m.noteRateJudgment(soul, judgment, rules)
 
 	// Flap detection (set by the owning probe engine): while the soul flaps,
 	// rule alerts are suppressed and auto-resolve waits; the judgments that
@@ -581,7 +627,18 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 		}
 
 		// Check conditions
-		triggered := m.checkConditions(rule, evaluationPrev, judgment)
+		conditions := rule
+		if soul.Type == core.JourneyMonitorType {
+			conditions = journeyRule(rule)
+		}
+		triggered := m.checkConditions(conditions, evaluationPrev, judgment)
+		// On a monitor that is up, a rule finds either a problem of its own
+		// (slow, certificate) or the news that the monitor is back.
+		breach := triggered && judgment.Status == core.SoulAlive && m.isBreach(conditions, evaluationPrev, judgment)
+		notice := triggered && judgment.Status == core.SoulAlive && !breach
+		if notice && rule.AutoResolve && m.hasOpenIncident(rule.ID, soul) {
+			triggered = false // resolving the incident below tells the same
+		}
 		if !triggered {
 			// On a healthy judgment, auto-resolve any open incident for
 			// this (rule, soul) pair if the rule has AutoResolve enabled.
@@ -592,15 +649,15 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 					m.resolveWithOutbox(rule, soul, rulePrev, judgment)
 					continue
 				}
-				if m.autoResolveOpenIncident(rule.ID, soul) {
+				if escalated, resolved := m.autoResolveOpenIncident(rule, soul); resolved {
 					// One recovery belongs to each incident, even if another
 					// incident recovered inside the rule's cooldown window.
 					event := &core.AlertEvent{
 						ID: generateAlertID(), RuleID: rule.ID, SoulID: soul.ID,
-						SoulName: soul.Name, WorkspaceID: soul.WorkspaceID,
+						SoulName: soul.Name, SoulType: soul.Type, WorkspaceID: soul.WorkspaceID,
 						Status: core.SoulAlive, PrevStatus: rulePrev, Judgment: judgment,
 						Message: judgment.Message, Details: m.extractDetails(judgment),
-						Severity: core.SeverityInfo, Timestamp: time.Now().UTC(),
+						Severity: core.SeverityInfo, Timestamp: time.Now().UTC(), AlsoNotify: escalated,
 					}
 					m.enqueueRecovery(rule, event)
 					m.forgetFailures(rule.ID, soul)
@@ -619,6 +676,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 			RuleID:      rule.ID,
 			SoulID:      soul.ID,
 			SoulName:    soul.Name,
+			SoulType:    soul.Type,
 			WorkspaceID: soul.WorkspaceID,
 			Status:      judgment.Status,
 			PrevStatus:  evaluationPrev,
@@ -627,6 +685,23 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 			Details:     m.extractDetails(judgment),
 			Severity:    severity,
 			Timestamp:   time.Now().UTC(),
+			Breach:      breach,
+		}
+		if breach {
+			// The check itself succeeded; the rule says what is wrong.
+			event.Message = strings.TrimPrefix(rule.Name+": "+judgment.Message, ": ")
+		}
+		// Good news needs no incident: nothing would close it, and status page
+		// visitors would be told of a problem.
+		if notice {
+			if m.enqueueAlert(rule, event) {
+				m.mu.Lock()
+				m.clearCommittedTransitionLocked(rule, soul, event)
+				m.mu.Unlock()
+			} else {
+				m.rememberFailedTransition(rule, soul, event, statusGeneration)
+			}
+			continue
 		}
 
 		// Persist the incident record so operators can ack/resolve it via
@@ -691,6 +766,7 @@ func (m *Manager) enqueueFlapNotice(rule *core.AlertRule, soul *core.Soul, prevS
 		Kind:        kind,
 		SoulID:      soul.ID,
 		SoulName:    soul.Name,
+		SoulType:    soul.Type,
 		WorkspaceID: soul.WorkspaceID,
 		Status:      judgment.Status,
 		PrevStatus:  prevStatus,
@@ -704,23 +780,24 @@ func (m *Manager) enqueueFlapNotice(rule *core.AlertRule, soul *core.Soul, prevS
 
 // enqueueAlert keeps a dedup reservation only when the queue accepted the event.
 // The reservation is established before publishing to workers, so fast failures
-// cannot release it before it has been persisted.
-func (m *Manager) enqueueAlert(rule *core.AlertRule, event *core.AlertEvent) {
+// cannot release it before it has been persisted. It reports false when the
+// outbox could not store the event.
+func (m *Manager) enqueueAlert(rule *core.AlertRule, event *core.AlertEvent) bool {
 	m.dedupMu.Lock()
 	defer m.dedupMu.Unlock()
 	if m.isDuplicate(rule, event) {
 		m.logger.Debug("Alert deduplicated", "rule", rule.Name, "soul_id", event.SoulID)
-		return
+		return true
 	}
 	if m.outbox != nil {
 		if err := m.persistDelivery(rule, event); err != nil {
 			m.outboxPersistFailed.Add(1)
 			m.releaseDedupLocked(event)
 			m.logger.Error("Failed to persist notification", "soul_id", event.SoulID, "error", err)
-			return
+			return false
 		}
 		m.persistDedup(event)
-		return
+		return true
 	}
 	m.persistDedup(event)
 	select {
@@ -730,6 +807,7 @@ func (m *Manager) enqueueAlert(rule *core.AlertRule, event *core.AlertEvent) {
 		m.releaseDedupLocked(event)
 		m.logger.Warn("Alert queue full, dropping event", "soul_id", event.SoulID)
 	}
+	return true
 }
 
 // maxIncidentEvents bounds an incident's event list. Adding an event saves the
@@ -792,7 +870,7 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 			if !repeat {
 				inc.Events = appendIncidentEvent(inc.Events, *event)
 			}
-			incToSave := inc
+			incToSave := listedIncident(inc)
 			m.mu.Unlock()
 			if m.storage != nil {
 				err := m.storage.SaveIncident(incToSave)
@@ -811,6 +889,7 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 		RuleID:      rule.ID,
 		SoulID:      soul.ID,
 		SoulName:    soul.Name,
+		SoulType:    soul.Type,
 		WorkspaceID: soul.WorkspaceID,
 		Status:      core.IncidentOpen,
 		Severity:    event.Severity,
@@ -819,10 +898,11 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 	}
 	m.incidents[incident.ID] = incident
 	notify := m.incidentNotifier(incident)
+	incToSave := listedIncident(incident)
 	m.mu.Unlock()
 
 	if m.storage != nil {
-		err := m.storage.SaveIncident(incident)
+		err := m.storage.SaveIncident(incToSave)
 		m.markIncidentSaved(incident.ID, err)
 		if err != nil {
 			m.logger.Error("Failed to create incident",
@@ -840,8 +920,10 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 
 // autoResolveOpenIncident finds the open incident for the given (rule,
 // soul) and marks it resolved with "auto-resolved" as the resolver,
-// when the rule has AutoResolve=true and the soul has recovered.
-func (m *Manager) autoResolveOpenIncident(ruleID string, soul *core.Soul) bool {
+// when the rule has AutoResolve=true and the soul has recovered. It returns
+// the channels the incident was escalated to.
+func (m *Manager) autoResolveOpenIncident(rule *core.AlertRule, soul *core.Soul) (escalated []string, resolved bool) {
+	ruleID := rule.ID
 	m.mu.Lock()
 	var target *core.Incident
 	for _, inc := range m.incidents {
@@ -852,14 +934,15 @@ func (m *Manager) autoResolveOpenIncident(ruleID string, soul *core.Soul) bool {
 	}
 	if target == nil {
 		m.mu.Unlock()
-		return false
+		return nil, false
 	}
+	escalated = escalatedChannels(rule, target)
 	now := time.Now().UTC()
 	target.Status = core.IncidentResolved
 	target.ResolvedAt = &now
 	target.ResolvedBy = "auto-resolved"
 	m.stats.resolvedAlerts++
-	incToSave := target
+	incToSave := listedIncident(target)
 	notify := m.incidentNotifier(target)
 	m.mu.Unlock()
 
@@ -874,7 +957,7 @@ func (m *Manager) autoResolveOpenIncident(ruleID string, soul *core.Soul) bool {
 		"incident_id", incToSave.ID,
 		"soul_id", soul.ID,
 		"rule_id", ruleID)
-	return true
+	return escalated, true
 }
 
 func (m *Manager) isSuppressedByMaintenance(soul *core.Soul, now time.Time) bool {
@@ -923,7 +1006,7 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 		// deleted while its event was queued routes nowhere.
 		if rule := m.rules[event.RuleID]; rule != nil {
 			seen := make(map[string]struct{}, len(rule.Channels))
-			for _, id := range rule.Channels {
+			for _, id := range slices.Concat(rule.Channels, event.AlsoNotify) {
 				if _, dup := seen[id]; dup {
 					continue
 				}
@@ -951,8 +1034,8 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 	sem := make(chan struct{}, 10) // Limit concurrent dispatchers
 
 	// attempted counts sends actually started and delivered those that
-	// succeeded. Only a send that ran and failed releases the dedup entry
-	// (see below).
+	// succeeded or are kept for a retry. Only a send that ran and failed
+	// releases the dedup entry (see below).
 	var deliveredMu sync.Mutex
 	attempted, delivered := 0, 0
 
@@ -977,7 +1060,7 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 		channelEvent := *event
 		channelEvent.ChannelID = channel.ID
 		channelEvent.ChannelType = channel.Type
-		if !channel.ShouldNotify(&channelEvent) {
+		if !wantsEvent(channel, &channelEvent) {
 			m.mu.Lock()
 			m.stats.filteredAlerts++
 			m.mu.Unlock()
@@ -1002,6 +1085,15 @@ func (m *Manager) dispatch(event *core.AlertEvent) {
 		go func(ch *core.AlertChannel, channelEvent core.AlertEvent) {
 			defer wg.Done()
 			defer func() { <-sem }()
+
+			if m.retries != nil {
+				if sent, queued := m.sendOrQueue(&channelEvent, ch); sent || queued {
+					deliveredMu.Lock()
+					delivered++
+					deliveredMu.Unlock()
+				}
+				return
+			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			err := m.sendToChannel(ctx, &channelEvent, ch)
@@ -1078,7 +1170,7 @@ func (m *Manager) releaseDedupLocked(event *core.AlertEvent) {
 func (m *Manager) forgetFailures(ruleID string, soul *core.Soul) {
 	m.dedupMu.Lock()
 	defer m.dedupMu.Unlock()
-	for _, status := range []core.SoulStatus{core.SoulDead, core.SoulDegraded, core.SoulUnknown} {
+	for _, status := range []core.SoulStatus{core.SoulDead, core.SoulDegraded, core.SoulUnknown, core.SoulAlive} {
 		key := dedupKey(ruleID, soul.ID, status)
 		m.history.Mu.Lock()
 		_, exists := m.history.Entries[key]
@@ -1369,11 +1461,11 @@ func (m *Manager) checkConditions(rule *core.AlertRule, prevStatus core.SoulStat
 			// here we only read the accumulated count and compare to
 			// threshold. The streak is keyed by ruleID+soulID so multiple
 			// rules can independently track the same soul.
-			if m.failureStreakCount(rule.ID, judgment.SoulID) >= max(1, cond.Threshold) {
+			if m.failureStreakCount(rule.ID, judgment.SoulID) >= max(cond.Threshold, 1) {
 				return true
 			}
 		case "status_change":
-			if string(prevStatus) == cond.From && string(judgment.Status) == cond.To {
+			if statusChanged(cond, prevStatus, judgment.Status) {
 				return true
 			}
 		case "status_for":
@@ -1401,11 +1493,11 @@ func (m *Manager) checkConditions(rule *core.AlertRule, prevStatus core.SoulStat
 				return true
 			}
 		case "threshold":
-			if m.evaluateCondition(cond, prevStatus, judgment) {
+			if m.evaluateCondition(rule.ID, cond, prevStatus, judgment) {
 				return true
 			}
 		case "compound":
-			if m.checkCompoundForRule(rule.ID, cond, prevStatus, judgment) {
+			if m.checkCompound(rule.ID, cond, prevStatus, judgment) {
 				return true
 			}
 		}
@@ -1495,6 +1587,20 @@ func (m *Manager) isDuplicate(rule *core.AlertRule, event *core.AlertEvent) (dup
 		}
 	}()
 
+	// The failure rate stays high for a while after a failed check. Good checks
+	// in between are part of the outage already reported.
+	if event.Breach {
+		window := rule.Cooldown.Duration
+		if window == 0 {
+			window = 5 * time.Minute
+		}
+		for _, worse := range []core.SoulStatus{core.SoulDead, core.SoulDegraded} {
+			if entry := m.history.Entries[dedupKey(rule.ID, event.SoulID, worse)]; entry != nil && time.Since(entry.LastSent) < window {
+				return true
+			}
+		}
+	}
+
 	entry, exists := m.history.Entries[key]
 	if !exists {
 		// First alert for this dedup key
@@ -1568,22 +1674,8 @@ func (m *Manager) calculateSeverity(judgment *core.Judgment) core.Severity {
 	}
 }
 
-func conditionThreshold(cond core.AlertCondition) float64 {
-	switch value := cond.Value.(type) {
-	case int:
-		if value != 0 {
-			return float64(value)
-		}
-	case float64:
-		if value != 0 {
-			return value
-		}
-	}
-	return float64(cond.Threshold)
-}
-
 // checkAnomaly checks if the current judgment deviates significantly from baseline.
-// It uses stored alert history to compute mean and standard deviation, then
+// It uses the results of earlier checks to compute mean and standard deviation, then
 // triggers if the current value exceeds mean ± (stdDev * anomalyStdDev).
 func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment) bool {
 	// Determine which metric to check
@@ -1603,38 +1695,23 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 		return false
 	}
 
-	// Fetch historical events for this soul to compute baseline
-	var events []*core.AlertEvent
-	var err error
-	if m.storage != nil {
-		events, err = m.storage.ListEvents(judgment.SoulID, 100)
-	}
-	if err != nil || len(events) < 3 {
-		// Not enough history, use simple threshold fallback
-		threshold := conditionThreshold(cond)
-		if threshold > 0 {
-			return m.compareFloatValue(currentValue, cond.Operator, threshold)
-		}
-		// No baseline or fallback threshold is available yet.
-		return false
+	history := m.anomalyHistory(cond, judgment)
+	if len(history) < 3 {
+		// Not enough history: use a fixed threshold if there is one. Without
+		// anything to compare with, nothing is unusual.
+		threshold, _ := cond.NumericValue()
+		return threshold > 0 && m.compareFloatValue(currentValue, cond.Operator, threshold)
 	}
 
 	// Compute baseline statistics from history
-	values := make([]float64, 0, len(events))
-	for _, ev := range events {
-		if ev == nil {
-			continue
-		}
+	values := make([]float64, 0, len(history))
+	for _, past := range history {
 		var val float64
 		switch metric {
 		case "latency", "latency_ms", "duration":
-			if ev.Judgment != nil {
-				val = float64(ev.Judgment.Duration) / float64(time.Millisecond)
-			}
+			val = float64(past.Duration) / float64(time.Millisecond)
 		case "status_code":
-			if ev.Judgment != nil {
-				val = float64(ev.Judgment.StatusCode)
-			}
+			val = float64(past.StatusCode)
 		}
 		if val > 0 {
 			values = append(values, val)
@@ -1643,7 +1720,7 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 
 	if len(values) < 2 {
 		// Events without measurements cannot establish a baseline.
-		if threshold := conditionThreshold(cond); threshold > 0 {
+		if threshold, _ := cond.NumericValue(); threshold > 0 {
 			return m.compareFloatValue(currentValue, cond.Operator, threshold)
 		}
 		return false
@@ -1684,12 +1761,93 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 	return currentValue > upperBound || (currentValue < lowerBound && lowerBound > 0)
 }
 
-// checkCompound evaluates compound conditions (AND/OR of sub-conditions).
-func (m *Manager) checkCompound(cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
-	return m.checkCompoundForRule("", cond, prevStatus, judgment)
+// anomalyHistory returns the checks before judgment. It looks back over the
+// condition's window; by default an hour, or a day for a monitor checked too
+// rarely to have a baseline by then.
+func (m *Manager) anomalyHistory(cond core.AlertCondition, judgment *core.Judgment) []*core.Judgment {
+	if m.storage == nil {
+		return nil
+	}
+	store, ok := m.storage.(JudgmentHistoryStore)
+	if !ok {
+		var past []*core.Judgment
+		events, err := m.storage.ListEvents(judgment.SoulID, 100)
+		if err != nil {
+			return nil
+		}
+		for _, event := range events {
+			if event != nil && event.Judgment != nil {
+				past = append(past, event.Judgment)
+			}
+		}
+		return past
+	}
+	windows := []time.Duration{time.Hour, 24 * time.Hour}
+	if cond.Window.Duration > 0 {
+		windows = []time.Duration{cond.Window.Duration}
+	}
+	end := judgmentTime(judgment)
+	var past []*core.Judgment
+	for _, window := range windows {
+		stored, err := store.ListAlertJudgments(defaultWorkspace(judgment.WorkspaceID), judgment.SoulID, end.Add(-window), end)
+		if err != nil {
+			m.logger.Warn("Failed to read check history", "soul_id", judgment.SoulID, "error", err)
+			return nil
+		}
+		past = past[:0]
+		for _, j := range stored {
+			// The check itself may be stored already. A failed one says nothing
+			// about how a working service responds.
+			if j != nil && j.Timestamp.Before(end) && (judgment.ID == "" || j.ID != judgment.ID) && j.Status != core.SoulDead {
+				past = append(past, j)
+			}
+		}
+		if len(past) >= 20 {
+			break
+		}
+	}
+	return past
 }
 
-func (m *Manager) checkCompoundForRule(ruleID string, cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
+// statusChanged implements status_change; an empty side stands for any status.
+func statusChanged(cond core.AlertCondition, previous, current core.SoulStatus) bool {
+	return previous != current &&
+		(cond.From == "" || cond.From == string(previous)) &&
+		(cond.To == "" || cond.To == string(current))
+}
+
+// isBreach reports whether a rule that holds for a monitor that is up holds
+// for another reason than the monitor being up.
+func (m *Manager) isBreach(rule *core.AlertRule, previous core.SoulStatus, judgment *core.Judgment) bool {
+	measured := *rule
+	measured.Conditions = slices.DeleteFunc(slices.Clone(rule.Conditions), aboutStatus)
+	return m.checkConditions(&measured, previous, judgment)
+}
+
+func aboutStatus(cond core.AlertCondition) bool {
+	switch cond.Type {
+	case "recovery", "status_change", "status_for":
+		return true
+	case "compound":
+		return slices.ContainsFunc(cond.SubConditions, aboutStatus)
+	}
+	return false
+}
+
+func (m *Manager) hasOpenIncident(ruleID string, soul *core.Soul) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, inc := range m.incidents {
+		if inc.RuleID == ruleID && inc.SoulID == soul.ID && inc.Status != core.IncidentResolved &&
+			workspaceOrDefault(inc.WorkspaceID) == workspaceOrDefault(soul.WorkspaceID) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkCompound evaluates compound conditions (AND/OR of sub-conditions).
+func (m *Manager) checkCompound(ruleID string, cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
 	if len(cond.SubConditions) == 0 {
 		return false
 	}
@@ -1701,7 +1859,7 @@ func (m *Manager) checkCompoundForRule(ruleID string, cond core.AlertCondition, 
 
 	matchedCount := 0
 	for _, subCond := range cond.SubConditions {
-		if m.evaluateConditionForRule(ruleID, subCond, prevStatus, judgment) {
+		if m.evaluateCondition(ruleID, subCond, prevStatus, judgment) {
 			matchedCount++
 		}
 	}
@@ -1725,21 +1883,14 @@ func (m *Manager) checkCompoundForRule(ruleID string, cond core.AlertCondition, 
 }
 
 // evaluateCondition evaluates a single condition (used by compound).
-func (m *Manager) evaluateCondition(cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
-	return m.evaluateConditionForRule("", cond, prevStatus, judgment)
-}
-
-func (m *Manager) evaluateConditionForRule(ruleID string, cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
+func (m *Manager) evaluateCondition(ruleID string, cond core.AlertCondition, prevStatus core.SoulStatus, judgment *core.Judgment) bool {
 	switch cond.Type {
 	case "compound":
-		if ruleID == "" {
-			return m.checkCompound(cond, prevStatus, judgment)
-		}
-		return m.checkCompoundForRule(ruleID, cond, prevStatus, judgment)
+		return m.checkCompound(ruleID, cond, prevStatus, judgment)
 	case "consecutive_failures":
-		return m.failureStreakCount(ruleID, judgment.SoulID) >= max(1, cond.Threshold)
+		return m.failureStreakCount(ruleID, judgment.SoulID) >= max(cond.Threshold, 1)
 	case "status_change":
-		return string(prevStatus) == cond.From && string(judgment.Status) == cond.To
+		return statusChanged(cond, prevStatus, judgment.Status)
 	case "status_for":
 		return m.statusForCondition(cond, judgment)
 	case "failure_rate":
@@ -1763,7 +1914,7 @@ func (m *Manager) evaluateConditionForRule(ruleID string, cond core.AlertConditi
 			currentValue = float64(judgment.Duration) / float64(time.Millisecond)
 		case "status_code":
 			currentValue = float64(judgment.StatusCode)
-		case "tls_expiry_days":
+		case "tls_expiry_days", "tls_days_until_expiry":
 			// Checks without certificate data cannot breach an expiry threshold.
 			if judgment.TLSInfo == nil {
 				return false
@@ -1772,7 +1923,8 @@ func (m *Manager) evaluateConditionForRule(ruleID string, cond core.AlertConditi
 		default:
 			return false
 		}
-		return m.compareFloatValue(currentValue, cond.Operator, conditionThreshold(cond))
+		threshold, ok := cond.NumericValue()
+		return ok && m.compareFloatValue(currentValue, cond.Operator, threshold)
 	default:
 		return false
 	}
@@ -1820,6 +1972,13 @@ func (m *Manager) GetStats() core.AlertManagerStats {
 		retryCapacity = transitionRetryLimit
 	}
 
+	active := 0
+	for _, incident := range m.incidents {
+		if incident.Status != core.IncidentResolved {
+			active++
+		}
+	}
+
 	return core.AlertManagerStats{
 		TotalAlerts:               m.stats.totalAlerts,
 		SentAlerts:                m.stats.sentAlerts,
@@ -1836,7 +1995,7 @@ func (m *Manager) GetStats() core.AlertManagerStats {
 		TransitionRetriesPending:  len(m.failedTransitions),
 		TransitionRetriesCapacity: retryCapacity,
 		TransitionRetriesDropped:  m.transitionRetryDropped.Load(),
-		ActiveIncidents:           len(m.incidents),
+		ActiveIncidents:           active,
 		LastAlertTime:             m.stats.lastAlertTime,
 		VerdictsBySeverity:        m.copyVerdictsBySeverity(),
 	}
@@ -1924,8 +2083,10 @@ func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core
 		current = &updated
 		m.incidents[incidentID] = current
 	} else {
-		// Keep events appended while the write was in flight.
+		// Keep events appended and stages reached while the write was in
+		// flight.
 		updated.Events = current.Events
+		keepEscalation(&updated, current)
 		*current = updated
 	}
 	onApplied()
@@ -1934,6 +2095,13 @@ func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core
 	release()
 	notify()
 	return nil
+}
+
+// listedIncident returns a copy that stays as it is while the manager goes on
+// changing the incident. Its lists are replaced, never written in place.
+func listedIncident(incident *core.Incident) *core.Incident {
+	listed := *incident
+	return &listed
 }
 
 // ListActiveIncidents returns incidents that are still open or acknowledged
@@ -1946,7 +2114,7 @@ func (m *Manager) ListActiveIncidents() []*core.Incident {
 	incidents := make([]*core.Incident, 0)
 	for _, incident := range m.incidents {
 		if incident.Status != core.IncidentResolved {
-			incidents = append(incidents, incident)
+			incidents = append(incidents, listedIncident(incident))
 		}
 	}
 	return incidents
@@ -1962,7 +2130,7 @@ func (m *Manager) ListIncidents() []*core.Incident {
 
 	incidents := make([]*core.Incident, 0, len(m.incidents))
 	for _, incident := range m.incidents {
-		incidents = append(incidents, incident)
+		incidents = append(incidents, listedIncident(incident))
 	}
 	return incidents
 }
@@ -2060,9 +2228,19 @@ func (m *Manager) escalationChecker() {
 		case <-m.stopCh:
 			return
 		case <-ticker.C:
+			m.closeDeletedMonitors()
 			m.checkEscalations()
+			m.forgetExpiredIncidents(time.Now())
 		}
 	}
+}
+
+// forgetExpiredIncidents drops from memory the incidents retention deletes
+// from storage.
+func (m *Manager) forgetExpiredIncidents(now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.incidents, func(_ string, incident *core.Incident) bool { return incident.Expired(now) })
 }
 
 // checkEscalations checks all active incidents for escalation
@@ -2083,6 +2261,10 @@ func (m *Manager) checkEscalations() {
 		if inc.Status != core.IncidentOpen && inc.Status != core.IncidentAcked {
 			continue
 		}
+		// Every node of a cluster holds every incident; one escalates it.
+		if m.retries != nil && !m.retries.owns(inc.SoulID) {
+			continue
+		}
 		rule, ok := m.rules[inc.RuleID]
 		if !ok || rule.Escalation == nil || len(rule.Escalation.Stages) == 0 {
 			continue
@@ -2099,6 +2281,11 @@ func (m *Manager) checkEscalations() {
 	m.mu.RUnlock()
 
 	for _, w := range work {
+		select {
+		case <-m.stopCh:
+			return
+		default:
+		}
 		m.escalateIncident(w.incident, w.rule)
 	}
 }
@@ -2139,108 +2326,6 @@ func (m *Manager) shouldEscalate(incident *core.Incident, rule *core.AlertRule) 
 	}
 
 	return timeSinceLastEvent >= wait
-}
-
-// escalateIncident escalates an incident to higher-level channels
-func (m *Manager) escalateIncident(incident *core.Incident, rule *core.AlertRule) {
-	m.mu.Lock()
-
-	esc := rule.Escalation
-	if esc == nil || len(esc.Stages) == 0 {
-		m.mu.Unlock()
-		return
-	}
-
-	// Check if we have more stages
-	if incident.EscalationLevel >= len(esc.Stages) {
-		m.mu.Unlock()
-		return
-	}
-
-	// Snapshot the fields used after m.mu is released below: updateIncident
-	// replaces the incident object under the write lock while escalation
-	// dispatch runs, so reading the live pointer after Unlock raced with it.
-	incidentID := incident.ID
-	soulID := incident.SoulID
-	soulName := incident.SoulName
-	workspaceID := incident.WorkspaceID
-	level := incident.EscalationLevel
-
-	// Get current stage
-	stage := esc.Stages[level]
-
-	// Get escalation channels
-	channels := make([]*core.AlertChannel, 0, len(stage.Channels))
-	for _, chID := range stage.Channels {
-		// Same eligibility as dispatch: a disabled channel is never notified
-		// and a channel of another workspace never sees this incident.
-		if ch, ok := m.channels[chID]; ok && ch.Enabled &&
-			workspaceOrDefault(ch.WorkspaceID) == workspaceOrDefault(workspaceID) {
-			channels = append(channels, ch)
-		}
-	}
-
-	if len(channels) == 0 {
-		m.mu.Unlock()
-		m.logger.Warn("No escalation channels available",
-			"incident_id", incidentID,
-			"rule_id", rule.ID)
-		return
-	}
-
-	// Create escalation event
-	now := time.Now()
-	event := &core.AlertEvent{
-		ID:          generateAlertID(),
-		SoulID:      soulID,
-		SoulName:    soulName,
-		WorkspaceID: workspaceID,
-		Status:      core.SoulDead, // Escalations are for critical incidents
-		PrevStatus:  core.SoulDead,
-		Message:     fmt.Sprintf("[ESCALATED Level %d] %s", level+1, soulName),
-		Severity:    core.SeverityCritical,
-		Timestamp:   now,
-	}
-
-	// Unlock before calling sendToChannel (which also uses mutex)
-	m.mu.Unlock()
-
-	// Send to escalation channels
-	// Use separate context with timeout - escalation alerts should be timely but not blocking
-	for _, channel := range channels {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := m.sendToChannel(ctx, event, channel)
-		cancel()
-
-		if err != nil {
-			m.logger.Error("Failed to send escalation alert",
-				"channel", channel.ID,
-				"incident_id", incidentID,
-				"error", err)
-		}
-	}
-
-	// Update incident
-	m.mu.Lock()
-	incident.EscalationLevel++
-	incident.LastEscalatedAt = &now
-	newLevel := incident.EscalationLevel
-
-	if m.storage != nil {
-		if err := m.storage.SaveIncident(incident); err != nil {
-			m.logger.Error("Failed to save escalated incident",
-				"incident_id", incidentID,
-				"error", err)
-		}
-	}
-	notify := m.incidentNotifier(incident)
-	m.mu.Unlock()
-	notify()
-
-	m.logger.Info("Incident escalated",
-		"incident_id", incidentID,
-		"level", newLevel,
-		"channels", len(channels))
 }
 
 // workspaceOrDefault maps the empty workspace to "default".

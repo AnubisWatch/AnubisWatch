@@ -401,6 +401,13 @@ func restoreCommand() {
 	fmt.Printf("Backup file: %s\n", backupFile)
 	fmt.Println()
 
+	// A bare name, as anubis backup list prints it, is also looked up there.
+	if _, err := os.Stat(backupFile); errors.Is(err, os.ErrNotExist) && filepath.Base(backupFile) == backupFile {
+		if listed := filepath.Join(getDataDir(), "backups", backupFile); getFileSize(listed) > 0 {
+			backupFile = listed
+		}
+	}
+
 	// Verify backup file exists
 	if _, err := os.Stat(backupFile); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -434,7 +441,8 @@ func restoreCommand() {
 		_, _ = fmt.Scanln(&response)
 		if response != "y" && response != "Y" {
 			fmt.Println("Restore cancelled.")
-			return
+			_ = store.Close()
+			os.Exit(1) // a script must not take this for a restore
 		}
 		fmt.Println()
 	}

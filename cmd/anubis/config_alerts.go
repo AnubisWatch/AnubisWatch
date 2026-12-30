@@ -66,14 +66,15 @@ func channelFromConfig(cc core.ChannelConfig, now time.Time) (*core.AlertChannel
 
 	enabled := cc.Enabled == nil || *cc.Enabled
 	return &core.AlertChannel{
-		ID:          configEntityID(configChannelIDPrefix, cc.Name),
-		Name:        cc.Name,
-		Type:        core.AlertChannelType(cc.Type),
-		Enabled:     enabled,
-		WorkspaceID: "default",
-		Config:      config,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:           configEntityID(configChannelIDPrefix, cc.Name),
+		Name:         cc.Name,
+		Type:         core.AlertChannelType(cc.Type),
+		Enabled:      enabled,
+		ServerAlerts: cc.ServerAlerts,
+		WorkspaceID:  "default",
+		Config:       config,
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}, nil
 }
 
@@ -163,6 +164,9 @@ func loadConfiguredAlerts(cfg *core.Config, mgr *alert.Manager, logger *slog.Log
 		}
 		if err := rule.ValidateMetrics(); err != nil {
 			logger.Warn("configured rule has a condition that can never fire", "rule", rule.Name, "err", err)
+		}
+		if !rule.Enabled {
+			logger.Warn("configured rule is not enabled and never alerts; set enabled: true to use it", "rule", rule.Name)
 		}
 		if err := mgr.RegisterRule(&rule); err != nil {
 			logger.Warn("failed to register configured rule", "rule", rule.Name, "err", err)

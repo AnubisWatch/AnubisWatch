@@ -2,6 +2,7 @@ package core
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -138,9 +139,18 @@ func (c TLSServerConfig) ResolveMinVersion() uint16 {
 	return tls.VersionTLS12
 }
 
-// StorageConfig defines CobaltDB settings
+// Storage engines.
+const (
+	StorageEngineFeather = "feather" // built in: a log on disk, all data in memory
+	StorageEngineSQLite  = "sqlite"
+)
+
+// StorageConfig defines where and how the data is kept
 type StorageConfig struct {
-	Path       string           `json:"path" yaml:"path"`
+	Path string `json:"path" yaml:"path"`
+	// Engine is StorageEngineFeather or StorageEngineSQLite. Empty keeps the
+	// engine the data directory already uses, and feather for a new one.
+	Engine     string           `json:"engine,omitempty" yaml:"engine,omitempty"`
 	Encryption EncryptionConfig `json:"encryption" yaml:"encryption"`
 	TimeSeries TimeSeriesConfig `json:"timeseries" yaml:"timeseries"`
 	BTreeOrder int              `json:"btree_order" yaml:"btree_order"` // B+Tree order (default: 32)
@@ -194,18 +204,25 @@ type NecropolisConfig struct {
 	Capabilities  CapabilitiesConfig `json:"capabilities" yaml:"capabilities"`
 }
 
-// DiscoveryConfig defines node discovery settings
+// DiscoveryConfig is what is left of automatic node discovery, which never
+// formed a cluster and was removed. Nodes join through raft.join. Existing
+// config files still name it.
 type DiscoveryConfig struct {
-	Mode  string   `json:"mode" yaml:"mode"` // mdns, gossip, manual
-	Seeds []string `json:"seeds" yaml:"seeds"`
+	// Mode "manual" lets a cluster run without a cluster secret; any other
+	// value has no meaning.
+	Mode  string   `json:"mode" yaml:"mode"`
+	Seeds []string `json:"seeds" yaml:"seeds"` // not used
 }
 
-// gossips reports whether this node runs the UDP gossip/mDNS discovery layer.
-// Mirrors the condition cluster.Manager uses to construct raft.Discovery:
-// mode "manual" (or unset) means peers are configured statically instead.
-func (n NecropolisConfig) gossips() bool {
-	mode := strings.TrimSpace(n.Discovery.Mode)
-	return mode != "" && mode != "manual"
+// CheckSecret refuses a cluster without a cluster secret, whose traffic
+// anyone who reaches the Raft port could forge, unless discovery.mode is
+// "manual". That exception is how such clusters have always been configured.
+func (n NecropolisConfig) CheckSecret() error {
+	clustered := n.Enabled || n.Raft.Bootstrap || len(n.Raft.Peers) > 0 || len(n.Raft.Join) > 0
+	if !clustered || n.SingleNode || strings.TrimSpace(n.ClusterSecret) != "" || strings.TrimSpace(n.Discovery.Mode) == "manual" {
+		return nil
+	}
+	return errors.New("config error: necropolis.cluster_secret must be set for a cluster (set ANUBIS_CLUSTER_SECRET to the same value on every node; necropolis.discovery.mode=\"manual\" allows a cluster without one, on a trusted network only)")
 }
 
 // RaftConfig defines Raft consensus settings
@@ -402,6 +419,9 @@ type LDAPAuth struct {
 	BindPassword string `json:"bind_password" yaml:"bind_password"`
 	BaseDN       string `json:"base_dn" yaml:"base_dn"`
 	UserFilter   string `json:"user_filter" yaml:"user_filter"`
+	// RequiredGroup is the DN of the group whose members may sign in. Empty
+	// admits every directory user.
+	RequiredGroup string `json:"required_group,omitempty" yaml:"required_group,omitempty"`
 }
 
 // Validate validates the Raft configuration
@@ -534,6 +554,9 @@ func (c StorageConfig) validate() error {
 			return &ConfigError{Field: "storage.encryption.key", Message: err.Error()}
 		}
 	}
+	if c.Engine != "" && c.Engine != StorageEngineFeather && c.Engine != StorageEngineSQLite {
+		return &ConfigError{Field: "storage.engine", Message: fmt.Sprintf("must be %q or %q", StorageEngineFeather, StorageEngineSQLite)}
+	}
 	if c.BTreeOrder < 3 && c.BTreeOrder != 0 {
 		return &ConfigError{Field: "storage.btree_order", Message: "btree_order must be at least 3"}
 	}
@@ -588,11 +611,23 @@ func (c AuthConfig) validate() error {
 	return nil
 }
 
+// ValidateAdminPassword reports why the server would refuse password as
+// auth.local.admin_password.
+func ValidateAdminPassword(password string) error {
+	if isBcryptHash(password) {
+		return nil
+	}
+	return validateAdminPassword(password)
+}
+
 func isBcryptHash(password string) bool {
 	return strings.HasPrefix(password, "$2a$") ||
 		strings.HasPrefix(password, "$2b$") ||
 		strings.HasPrefix(password, "$2y$")
 }
+
+// MaxPasswordBytes is the longest password bcrypt can hash.
+const MaxPasswordBytes = 72
 
 func validateAdminPassword(password string) error {
 	normalized := strings.ToLower(strings.NewReplacer("_", "", "-", "", " ", "").Replace(password))
@@ -607,6 +642,9 @@ func validateAdminPassword(password string) error {
 
 	if len(password) < 12 {
 		return fmt.Errorf("password must be at least 12 characters")
+	}
+	if len(password) > MaxPasswordBytes {
+		return fmt.Errorf("password must be at most %d bytes", MaxPasswordBytes)
 	}
 
 	var hasUpper, hasLower, hasDigit, hasSpecial bool

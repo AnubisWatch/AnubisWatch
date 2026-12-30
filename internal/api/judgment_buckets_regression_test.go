@@ -1,68 +1,71 @@
 package api
 
 import (
-	"encoding/json"
-	"github.com/AnubisWatch/anubiswatch/internal/core"
 	"testing"
 	"time"
+
+	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
 
-type audit50BucketStore struct {
-	*mockStorage
-	rows []*core.Judgment
+// Every bucket of the period is there, in order; one without checks is a gap,
+// not a zero, and each check is in the bucket of its own time.
+func TestDashboardChartBuckets(t *testing.T) {
+	store := newMockStorage()
+	store.souls["s"] = &core.Soul{ID: "s", WorkspaceID: "default"}
+	now := time.Now().UTC()
+	hour := now.Truncate(time.Hour)
+	for i, at := range []time.Time{hour.Add(-2 * time.Hour), hour.Add(-2*time.Hour + 10*time.Minute), hour.Add(-26 * time.Hour)} {
+		status := core.SoulAlive
+		if i == 1 {
+			status = core.SoulDead
+		}
+		store.judgments[string(rune('a'+i))] = &core.Judgment{ID: string(rune('a' + i)), SoulID: "s", Status: status, Timestamp: at, Duration: time.Duration(i+1) * 100 * time.Millisecond}
+	}
+	result, err := newTestServerWithStorage(store).queryJudgments(core.WidgetQuery{TimeRange: "24h"}, "default", time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	points := result.([]dashboardPoint)
+	if len(points) != 24 {
+		t.Fatalf("%d buckets, want 24", len(points))
+	}
+	for i, p := range points {
+		if i > 0 && p.Time.Sub(points[i-1].Time) != time.Hour {
+			t.Fatalf("bucket %d is at %v after %v", i, p.Time, points[i-1].Time)
+		}
+		if p.Time.Equal(hour.Add(-2 * time.Hour)) {
+			if p.Count != 2 || p.Passed != 1 || p.Failed != 1 || *p.AvgLatency != 150 || *p.Uptime != 50 {
+				t.Errorf("bucket = %+v", p)
+			}
+		} else if p.Count != 0 || p.AvgLatency != nil || p.Uptime != nil {
+			t.Errorf("empty bucket = %+v", p)
+		}
+	}
 }
 
-func (s *audit50BucketStore) ListJudgmentsNoCtx(_ string, _, _ time.Time, _ int) ([]*core.Judgment, error) {
-	return s.rows, nil
+func TestDashboardBucketLayout(t *testing.T) {
+	now := time.Date(2026, 3, 10, 14, 30, 0, 0, time.UTC)
+	for name, want := range map[string]struct {
+		step time.Duration
+		n    int
+	}{"": {time.Hour, 24}, "1h": {5 * time.Minute, 12}, "6h": {time.Hour, 6}, "48h": {time.Hour, 48}, "2w": {24 * time.Hour, 14}, "30d": {24 * time.Hour, 30}} {
+		first, step, n, err := dashboardBuckets(name, now, time.UTC)
+		if err != nil || step != want.step || n != want.n {
+			t.Errorf("%q = %v x %d, %v; want %v x %d", name, step, n, err, want.step, want.n)
+		}
+		if end := first.Add(time.Duration(n) * step); !end.After(now) || end.Sub(now) > step {
+			t.Errorf("%q ends at %v, now is %v", name, end, now)
+		}
+	}
 }
-func audit50BucketQuery(t *testing.T, stamps []time.Time) []map[string]any {
-	t.Helper()
-	store := &audit50BucketStore{mockStorage: newMockStorage()}
-	store.souls["s1"] = &core.Soul{ID: "s1", WorkspaceID: "default"}
-	for _, ts := range stamps {
-		store.rows = append(store.rows, &core.Judgment{SoulID: "s1", Status: core.SoulAlive, Timestamp: ts, Duration: time.Millisecond})
-	}
-	server := newTestServerWithStorage(store)
-	result, err := server.queryJudgments(core.WidgetQuery{TimeRange: "7d", Filters: map[string]string{"soul_id": "s1"}}, "default")
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []map[string]any
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatal(err)
-	}
-	return got
-}
-func TestDashboardJudgmentBucketsPreserveDates(t *testing.T) {
-	ts := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC)
-	cases := []struct {
-		name   string
-		stamps []time.Time
-		want   map[string]float64
-	}{
-		{"same hour", []time.Time{ts, ts.Add(10 * time.Minute)}, map[string]float64{"2024-01-01T10:00:00Z": 2}},
-		{"next day", []time.Time{ts, ts.Add(24 * time.Hour)}, map[string]float64{"2024-01-01T10:00:00Z": 1, "2024-01-02T10:00:00Z": 1}},
-		{"midnight", []time.Time{ts.Add(13 * time.Hour), ts.Add(14 * time.Hour)}, map[string]float64{"2024-01-01T23:00:00Z": 1, "2024-01-02T00:00:00Z": 1}},
-		{"same instant another zone", []time.Time{ts, ts.In(time.FixedZone("offset", 2*3600))}, map[string]float64{"2024-01-01T10:00:00Z": 2}},
-		{"empty", nil, map[string]float64{}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := audit50BucketQuery(t, tc.stamps)
-			if len(got) != len(tc.want) {
-				t.Fatalf("EXPECTED: %d buckets ACTUAL: %v", len(tc.want), got)
-			}
-			for _, b := range got {
-				key := b["time"].(string)
-				want, ok := tc.want[key]
-				if !ok || b["count"] != want {
-					t.Fatalf("EXPECTED: %v ACTUAL: %v", tc.want, got)
-				}
-			}
-		})
+
+func TestWidgetQueryRefusesWhatIsNotMeasured(t *testing.T) {
+	for _, q := range []core.WidgetQuery{
+		{Source: "nope"}, {Source: "stats", Metric: "uptme"}, {Source: "judgments", TimeRange: "bogus"},
+		{Source: "judgments", Metric: "latency", Aggregation: "p95"},
+	} {
+		if checkWidgetQuery(q) == nil {
+			t.Errorf("%+v was accepted", q)
+		}
 	}
 }

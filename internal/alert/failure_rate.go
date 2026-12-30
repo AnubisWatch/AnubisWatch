@@ -46,8 +46,9 @@ func judgmentTime(j *core.Judgment) time.Time {
 
 // Keep the standalone/in-memory seam useful without retaining judgments beyond
 // any configured rate window. Production uses persisted history across restarts.
-func (m *Manager) noteRateJudgment(j *core.Judgment, rules []*core.AlertRule) {
-	if _, persisted := m.storage.(JudgmentHistoryStore); persisted {
+// Journeys have no stored judgments, so their window always lives in memory.
+func (m *Manager) noteRateJudgment(soul *core.Soul, j *core.Judgment, rules []*core.AlertRule) {
+	if _, persisted := m.storage.(JudgmentHistoryStore); persisted && soul.Type != core.JourneyMonitorType {
 		return
 	}
 	var window time.Duration
@@ -120,7 +121,24 @@ func (m *Manager) failureRateCondition(cond core.AlertCondition, judgment *core.
 // sample timestamped after end would otherwise be filtered out by callers.
 func (m *Manager) windowSamples(cond core.AlertCondition, judgment *core.Judgment, end time.Time) []rateSample {
 	start := end.Add(-rateWindow(cond))
-	var samples []rateSample
+	m.mu.RLock()
+	samples := append([]rateSample(nil), m.rateSamples[rateKey(judgment)]...)
+	m.mu.RUnlock()
+	if len(samples) > 0 {
+		// Evaluation may run before this check reaches the buffer.
+		for i, sample := range samples {
+			if judgment.ID != "" && sample.id == judgment.ID {
+				return samples
+			}
+			// Untimed samples get separate clock readings at insertion and
+			// evaluation. Only the last anonymous entry can stand in for one.
+			lastUntimed := judgment.Timestamp.IsZero() && i == len(samples)-1
+			if judgment.ID == "" && sample.id == "" && sample.status == judgment.Status && (sample.at.Equal(end) || lastUntimed) {
+				return samples
+			}
+		}
+		return append(samples, rateSample{at: end, status: judgment.Status, id: judgment.ID})
+	}
 	if store, ok := m.storage.(JudgmentHistoryStore); ok {
 		history, err := store.ListAlertJudgments(defaultWorkspace(judgment.WorkspaceID), judgment.SoulID, start, end)
 		if err != nil {
@@ -154,22 +172,7 @@ func (m *Manager) windowSamples(cond core.AlertCondition, judgment *core.Judgmen
 			samples = append(samples, rateSample{at: end, status: judgment.Status, id: judgment.ID})
 		}
 	} else {
-		m.mu.RLock()
-		samples = append(samples, m.rateSamples[rateKey(judgment)]...)
-		m.mu.RUnlock()
-		// Evaluation may run before this check reaches the buffer.
-		for i, sample := range samples {
-			if judgment.ID != "" && sample.id == judgment.ID {
-				return samples
-			}
-			// Untimed samples get separate clock readings at insertion and
-			// evaluation. Only the last anonymous entry can stand in for one.
-			lastUntimed := judgment.Timestamp.IsZero() && i == len(samples)-1
-			if judgment.ID == "" && sample.id == "" && sample.status == judgment.Status && (sample.at.Equal(end) || lastUntimed) {
-				return samples
-			}
-		}
-		samples = append(samples, rateSample{at: end, status: judgment.Status, id: judgment.ID})
+		samples = []rateSample{{at: end, status: judgment.Status, id: judgment.ID}}
 	}
 	return samples
 }
@@ -215,12 +218,6 @@ func (m *Manager) percentageCondition(cond core.AlertCondition, judgment *core.J
 	default:
 		return false
 	}
-	threshold, _ := cond.Value.(float64)
-	if v, ok := cond.Value.(int); ok {
-		threshold = float64(v)
-	}
-	if threshold == 0 {
-		threshold = float64(cond.Threshold)
-	}
-	return m.compareFloatValue(value, cond.Operator, threshold)
+	threshold, ok := cond.NumericValue()
+	return ok && m.compareFloatValue(value, cond.Operator, threshold)
 }

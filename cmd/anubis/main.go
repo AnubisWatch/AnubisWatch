@@ -13,6 +13,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/memory"
 )
 
 var (
@@ -28,6 +29,13 @@ func main() {
 	}
 	// Parse CLI commands
 	if len(os.Args) > 1 {
+		if usage, ok := commandUsage[os.Args[1]]; ok && len(os.Args) > 2 && wantsHelp(os.Args[2:]) {
+			if usage != "" {
+				fmt.Println("Usage: anubis " + usage)
+				return
+			}
+			os.Args = os.Args[:2] // without arguments the command prints its usage
+		}
 		switch os.Args[1] {
 		case "serve":
 			serve()
@@ -91,6 +99,42 @@ func main() {
 	printUsage()
 }
 
+// commandUsage answers --help for commands that would otherwise take it for an
+// argument and run. An empty text means the bare command prints its usage.
+var commandUsage = map[string]string{
+	"serve": `serve [options]
+
+Starts the server. Options override the config file:
+  --config, -c <file>        Config file
+  --single                   Standalone, whatever the config says
+  --cluster                  Cluster node
+  --bootstrap                First node of a cluster
+  --join <host:port>         Join through this member (repeatable)
+  --node-name <name>         Node name
+  --region <region>          Region
+  --bind <host:port>         Cluster listen address
+  --advertise-addr <host:port>  Address other nodes reach this one at
+  --insecure-skip-verify     Allow monitors to skip TLS verification
+
+Host, port and data directory come from the config file or ANUBIS_HOST,
+ANUBIS_PORT and ANUBIS_DATA_DIR.`,
+	"watch":          "watch <target> [--name <name>] [--interval <duration>] [--type <type>]\n\nAdds a monitor.",
+	"summon":         "summon <address> [--name <node-id>] [--region <region>]\n\nAdds a node to the cluster.",
+	"banish":         "banish <node-id>\n\nRemoves a node from the cluster.",
+	"logout":         "logout\n\nEnds the session saved by anubis login.",
+	"status":         "status\n\nShows the version, the data directory and the monitors' state.",
+	"logs":           "logs [-n <lines>] [--follow]\n\nShows the end of the server's log file (default: 50 lines).",
+	"health":         "health\n\nExits 0 when the server answers and its data directory is accessible.",
+	"necropolis":     "necropolis\n\nShows the cluster's nodes.",
+	"cluster-status": "necropolis\n\nShows the cluster's nodes.",
+	"version":        "version [--json]",
+	"config":         "",
+	"export":         "",
+	"souls":          "",
+	"soul":           "",
+	"verdict":        "",
+}
+
 func printUsage() {
 	fmt.Print(`⚖️  AnubisWatch — The Judgment Never Sleeps
 
@@ -144,6 +188,7 @@ Environment Variables:
   ANUBIS_TOKEN_FILE          Where anubis login stores the token (default: next to the user config)
   ANUBIS_DATA_DIR            Data directory path
   ANUBIS_ENCRYPTION_KEY      Encryption key for storage
+  ANUBIS_STORAGE_ENGINE      Storage engine when the config names none: feather or sqlite
   ANUBIS_ADVERTISE_ADDR      Address other cluster nodes reach this one at (host:port)
   ANUBIS_CLUSTER_SECRET      Cluster HMAC secret; same as necropolis.cluster_secret in the
                             config file. Required for multi-node, ignored in --single
@@ -210,6 +255,10 @@ func initConfig() {
 				configLocation = os.Args[i+1]
 				i++
 			}
+			if configLocation != "local" && configLocation != "user" && configLocation != "system" {
+				fmt.Fprintf(os.Stderr, "Error: unknown location %q (want local, user or system)\n", configLocation)
+				os.Exit(1)
+			}
 		case "--output", "-o":
 			if i+1 < len(os.Args) {
 				configPath = os.Args[i+1]
@@ -218,6 +267,10 @@ func initConfig() {
 		case "--help", "-h":
 			printInitHelp()
 			return
+		default:
+			if i > 1 { // os.Args[1] is the command
+				exitUnknownOption("init", os.Args[i])
+			}
 		}
 	}
 
@@ -290,6 +343,14 @@ func serve() {
 	if configPath == "" {
 		configPath = findConfig()
 	}
+	// Defaults are for a server that was given no config file. One that was
+	// named but is missing would start an empty instance on another port.
+	if serveOpts.ConfigPath != "" || os.Getenv("ANUBIS_CONFIG") != "" {
+		if _, err := os.Stat(configPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: cannot read config %s: %v\nCreate one with: anubis init --output %s\n", configPath, err, configPath)
+			os.Exit(1)
+		}
+	}
 
 	// The logging section shapes the logger, so read it before anything is
 	// logged. A config that fails to load is reported by
@@ -313,6 +374,12 @@ func serve() {
 		"instance", instanceName,
 		"config", configPath,
 	)
+
+	if len(serveOpts.Unknown) > 0 {
+		logger.Warn("unknown options are ignored; see anubis serve --help", "options", serveOpts.Unknown)
+	}
+
+	memory.ApplyLimit(logger)
 
 	// Use the refactored server initialization
 	opts := ServerOptions{
@@ -354,6 +421,8 @@ func serve() {
 		os.Exit(1)
 	}
 
+	go watchMemory(ctx, logger, deps, time.Minute, memory.Usage)
+
 	// Wait for shutdown signal
 	server.WaitForShutdown()
 
@@ -394,6 +463,9 @@ type serveOptions struct {
 	// a warning for any soul that asked for insecure mode.
 	// Overridable via ANUBIS_ALLOW_INSECURE_TLS=1.
 	InsecureSkipVerify bool
+
+	// Unknown holds arguments no option has, or options without their value.
+	Unknown []string
 }
 
 func parseServeOptions(args []string) serveOptions {
@@ -465,6 +537,12 @@ func parseServeOptions(args []string) serveOptions {
 		case strings.HasPrefix(arg, "--insecure-skip-verify="):
 			opts.InsecureSkipVerify = parseBoolFlagValue(strings.TrimPrefix(arg, "--insecure-skip-verify="))
 			insecureSkipVerifySet = true
+
+		case arg == "--config" || arg == "-c": // read by configPathFromArgs
+			i++
+		case strings.HasPrefix(arg, "--config="), i == 1 && arg == "serve":
+		default:
+			opts.Unknown = append(opts.Unknown, arg)
 		}
 	}
 

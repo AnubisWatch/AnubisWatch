@@ -34,9 +34,14 @@ type LocalAuthenticator struct {
 	// configPassword is the configured password, held only during
 	// construction so loadSessions can compare it against configSeedHash.
 	configPassword string
-	sessionPath    string
-	stopCleanup    chan struct{}
-	cleanupDone    chan struct{}
+	// adminRenamed and adminPasswordRotated tell the constructor that the
+	// config file names another administrator, or holds another password, than
+	// at the previous start (see applyConfiguredAdminLocked).
+	adminRenamed         bool
+	adminPasswordRotated bool
+	sessionPath          string
+	stopCleanup          chan struct{}
+	cleanupDone          chan struct{}
 	// stopOnce makes Shutdown idempotent — t.Cleanup hooks plus
 	// explicit defer Shutdown() calls in tests can both fire safely.
 	stopOnce sync.Once
@@ -174,7 +179,9 @@ func NewLocalAuthenticator(sessionPath, adminEmail, adminPassword string) (*Loca
 	// keyed by (internal/api/rest.go canAccessWorkspace), so it must win over a
 	// freshly minted identity.
 	if sessionPath != "" {
-		a.loadSessions()
+		if err := a.loadSessions(); err != nil {
+			return nil, err
+		}
 	}
 	a.configPassword = ""
 
@@ -198,6 +205,7 @@ func NewLocalAuthenticator(sessionPath, adminEmail, adminPassword string) (*Loca
 		a.users[adminUser.ID] = adminUser
 	}
 	a.migrateDirectoryLocked()
+	a.applyConfiguredAdminLocked()
 	a.refreshCredIndexLocked()
 
 	// Start background cleanup goroutine
@@ -208,35 +216,48 @@ func NewLocalAuthenticator(sessionPath, adminEmail, adminPassword string) (*Loca
 	return a, nil
 }
 
-// loadSessions loads sessions and users from disk
-func (a *LocalAuthenticator) loadSessions() {
+// loadSessions loads sessions and users from disk. The next save replaces the
+// file, so one that exists but cannot be read is an error: starting without it
+// would delete every account.
+func (a *LocalAuthenticator) loadSessions() error {
 	if a.sessionPath == "" {
-		return
+		return nil
 	}
 
 	data, err := os.ReadFile(a.sessionPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // first start
+	}
 	if err != nil {
-		// File doesn't exist yet, start fresh
-		return
+		return fmt.Errorf("read the user accounts (check the file's owner): %w", err)
 	}
 
 	var sessionData sessionData
 	if err := json.Unmarshal(data, &sessionData); err != nil {
-		// Corrupted file, start fresh
-		return
+		// Corrupted file: start fresh, but keep it for the operator.
+		kept := fmt.Sprintf("%s.corrupt-%d", a.sessionPath, time.Now().Unix())
+		if rerr := os.Rename(a.sessionPath, kept); rerr != nil {
+			return fmt.Errorf("the user accounts in %s are damaged (%w) and could not be set aside: %w", a.sessionPath, err, rerr)
+		}
+		slog.Error("the user accounts file is damaged; starting without the accounts in it", "err", err, "kept_as", kept)
+		return nil
 	}
 
 	// A password changed at runtime survives restarts, but only while the
 	// config file still holds the password it replaced: rotating the password
 	// in the config (or ANUBIS_ADMIN_PASSWORD) takes effect on the next start.
 	// It is also bound to the email, so renaming the admin starts over.
-	if sessionData.AdminPasswordHash != "" && sessionData.AdminEmail == a.adminEmail &&
-		configPasswordMatchesSeed(sessionData.AdminSeedHash, a.configPassword) {
-		a.adminPasswordHash = sessionData.AdminPasswordHash
-		if sessionData.AdminSeedHash != "" {
-			a.configSeedHash = sessionData.AdminSeedHash
+	if sessionData.AdminPasswordHash != "" && sameEmail(sessionData.AdminEmail, a.adminEmail) {
+		if configPasswordMatchesSeed(sessionData.AdminSeedHash, a.configPassword) {
+			a.adminPasswordHash = sessionData.AdminPasswordHash
+			if sessionData.AdminSeedHash != "" {
+				a.configSeedHash = sessionData.AdminSeedHash
+			}
+		} else {
+			a.adminPasswordRotated = a.configPassword != ""
 		}
 	}
+	a.adminRenamed = sessionData.AdminEmail != "" && !sameEmail(sessionData.AdminEmail, a.adminEmail)
 
 	// Restore persisted accounts independently of their sessions. An account
 	// outlives its session, and its ID is what workspace ownership is keyed by,
@@ -314,6 +335,7 @@ func (a *LocalAuthenticator) loadSessions() {
 		}
 	}
 	a.attemptsMu.Unlock()
+	return nil
 }
 
 // configPasswordMatchesSeed reports whether the configured password is the
@@ -336,7 +358,7 @@ func configPasswordMatchesSeed(seed, configured string) bool {
 // does not take a.mu.
 func (a *LocalAuthenticator) hasUserWithEmail(email string) bool {
 	for _, user := range a.users {
-		if user != nil && user.Email == email {
+		if user != nil && sameEmail(user.Email, email) {
 			return true
 		}
 	}
@@ -883,6 +905,9 @@ func validatePassword(password string) error {
 	if len(password) < minPasswordLength {
 		return fmt.Errorf("password must be at least %d characters", minPasswordLength)
 	}
+	if len(password) > core.MaxPasswordBytes {
+		return fmt.Errorf("password must be at most %d bytes", core.MaxPasswordBytes)
+	}
 	var hasUpper, hasLower, hasDigit, hasSpecial bool
 	for _, r := range password {
 		switch {
@@ -1066,6 +1091,27 @@ func (a *LocalAuthenticator) clearFailedAttemptsFrom(email, clientIP string) {
 
 	if err := a.saveSessionsLocked(); err != nil {
 		slog.Warn("failed to persist cleared login lockout", "error", err)
+	}
+}
+
+// clearLockoutsLocked ends every source lockout of the account with this
+// email and returns a function that puts them back. The account-wide backoff
+// stays, as after a successful login (clearFailedAttemptsFrom).
+func (a *LocalAuthenticator) clearLockoutsLocked(email string) (restore func()) {
+	key := normalizeEmail(email)
+	cleared := make(map[string]*loginAttempt)
+	a.attemptsMu.Lock()
+	defer a.attemptsMu.Unlock()
+	for source, attempt := range a.loginAttempts {
+		if source == key || strings.HasPrefix(source, key+"|") {
+			cleared[source] = attempt
+			delete(a.loginAttempts, source)
+		}
+	}
+	return func() {
+		a.attemptsMu.Lock()
+		defer a.attemptsMu.Unlock()
+		maps.Copy(a.loginAttempts, cleared)
 	}
 }
 
@@ -1305,7 +1351,10 @@ func (a *LocalAuthenticator) ConfirmPasswordReset(token, newPassword string) err
 
 	// Delete used reset token
 	delete(a.resetTokens, token)
-	if err := a.persistOrRollbackLocked(rollback); err != nil {
+	// The wrong guesses that locked the user out were made against the old
+	// password; the user is told to sign in with the new one now.
+	restoreLockouts := a.clearLockoutsLocked(rt.Email)
+	if err := a.persistOrRollbackLocked(func() { rollback(); restoreLockouts() }); err != nil {
 		return err
 	}
 
@@ -1353,6 +1402,10 @@ func ResetLocalAdminPassword(sessionPath, adminEmail, newPassword string) error 
 	}
 	data.AdminEmail = adminEmail
 	data.AdminPasswordHash = string(hash)
+	// Bind the new password to whatever the config file holds at the next
+	// start: the recorded seed may be of a password edited there since, which
+	// would then win over this one.
+	data.AdminSeedHash = ""
 
 	out, err := json.Marshal(data)
 	if err != nil {

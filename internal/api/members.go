@@ -50,6 +50,9 @@ func (s *RESTServer) memberError(ctx *Context, err error, action string) error {
 	if done, herr := s.leaderUnavailable(ctx, err); done {
 		return herr
 	}
+	if isAuthUnavailable(err) {
+		return authTemporarilyUnavailable(ctx)
+	}
 	var (
 		verr *core.ValidationError
 		ferr *core.ForbiddenError

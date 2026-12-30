@@ -1,12 +1,12 @@
 package raft
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"sync"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
@@ -166,12 +166,6 @@ func (f *StorageFSM) apply(log *core.RaftLogEntry) ([]core.FSMCommand, interface
 // can implement to handle FSM commands with proper secondary-index updates.
 type fsmCommandApplier interface {
 	ApplyFSMCommand(cmd *core.FSMCommand) error
-}
-
-// applicationStateReplacer is implemented by stores that can replace every
-// non-"raft/" key with a snapshot image in batched writes.
-type applicationStateReplacer interface {
-	ReplaceApplicationState(data map[string][]byte) error
 }
 
 // durableState is implemented by stores whose contents survive a restart.
@@ -406,46 +400,22 @@ func (f *StorageFSM) decodeCommand(data []byte) (*core.FSMCommand, error) {
 	return &cmd, nil
 }
 
-// Snapshot creates a snapshot of the FSM
+// Snapshot returns the application state as one value; see WriteSnapshot.
 func (f *StorageFSM) Snapshot() (core.FSMCommand, error) {
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-
-	// Get all keys
-	keys, err := f.store.List("")
-	if err != nil {
+	var image bytes.Buffer
+	if err := f.WriteSnapshot(&image); err != nil {
 		return core.FSMCommand{}, err
 	}
-
-	// Build an application-state snapshot. Raft's own log, hard-state, and
-	// snapshot metadata live in the same embedded database but are not FSM
-	// state; including them would make restore overwrite the consensus records
-	// that authorize the restore itself.
-	snapshot := make(map[string][]byte)
-	for _, key := range keys {
-		if strings.HasPrefix(key, "raft/") {
-			continue
-		}
-		value, err := f.store.Get(key)
-		if err != nil {
-			return core.FSMCommand{}, fmt.Errorf("snapshot read key %q: %w", key, err)
-		}
-		snapshot[key] = value
-	}
-
-	// Serialize
-	data, _ := json.Marshal(snapshot)
-
-	return core.FSMCommand{
-		Op:    core.FSMSet,
-		Key:   "snapshot",
-		Value: data,
-	}, nil
+	return core.FSMCommand{Op: core.FSMSet, Key: "snapshot", Value: image.Bytes()}, nil
 }
 
 // Restore restores the FSM from a snapshot
 func (f *StorageFSM) Restore(snapshot []byte) error {
-	if err := f.restore(snapshot); err != nil {
+	open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(snapshot)), nil }
+	if err := validateImage(open); err != nil {
+		return err
+	}
+	if err := f.restoreFrom(open); err != nil {
 		return err
 	}
 	f.notifyRestored()
@@ -459,63 +429,6 @@ func (f *StorageFSM) notifyRestored() {
 	if observer != nil {
 		observer()
 	}
-}
-
-func (f *StorageFSM) restore(snapshot []byte) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	// Deserialize
-	data := make(map[string][]byte)
-	if err := json.Unmarshal(snapshot, &data); err != nil {
-		return err
-	}
-
-	// Stores that can replace the image in batched writes do so: one fsync
-	// per key took minutes for a real dataset.
-	if r, ok := f.store.(applicationStateReplacer); ok {
-		if err := r.ReplaceApplicationState(data); err != nil {
-			return err
-		}
-		if ir, ok := f.store.(indexRebuilder); ok {
-			ir.RebuildIndexes()
-		}
-		return nil
-	}
-
-	// Clear only application state. Raft metadata shares the database and must
-	// remain intact while the FSM image is replaced.
-	keys, err := f.store.List("")
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
-		if strings.HasPrefix(key, "raft/") {
-			continue
-		}
-		if err := f.store.Delete(key); err != nil {
-			return err
-		}
-	}
-
-	for key, value := range data {
-		if strings.HasPrefix(key, "raft/") {
-			continue
-		}
-		if err := f.store.Set(key, value); err != nil {
-			return err
-		}
-	}
-
-	// The writes above go through raw Set, so the store's in-memory secondary
-	// indexes still describe the pre-restore keyspace. Refresh them, otherwise
-	// every restored judgment is unreachable via GetJudgmentNoCtx and the
-	// workspace index stays stale until the next process restart.
-	if r, ok := f.store.(indexRebuilder); ok {
-		r.RebuildIndexes()
-	}
-
-	return nil
 }
 
 // noteTable records that the entry at index carries a command for table. It

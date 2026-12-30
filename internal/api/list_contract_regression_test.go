@@ -222,28 +222,6 @@ func TestJudgmentLists_IncludeSoulName(t *testing.T) {
 	}
 }
 
-// Chart buckets were built from a Go map and returned in random order.
-
-func TestJudgmentChartBucketsAreTimeOrdered(t *testing.T) {
-	base := time.Now().UTC().Truncate(time.Hour).Add(-20 * time.Hour)
-	var stamps []time.Time
-	// Insert newest first so insertion order cannot pass for sorting.
-	for i := 19; i >= 0; i-- {
-		stamps = append(stamps, base.Add(time.Duration(i)*time.Hour+time.Minute))
-	}
-	for attempt := 0; attempt < 5; attempt++ {
-		got := audit50BucketQuery(t, stamps)
-		if len(got) != 20 {
-			t.Fatalf("got %d buckets, want 20", len(got))
-		}
-		for i := 1; i < len(got); i++ {
-			if got[i-1]["time"].(string) >= got[i]["time"].(string) {
-				t.Fatalf("buckets out of order at %d: %v then %v", i, got[i-1]["time"], got[i]["time"])
-			}
-		}
-	}
-}
-
 // /journeys returned at most 20 rows with no way to learn the total.
 
 type journeyListStore struct {
@@ -297,5 +275,29 @@ func TestListJourneys_TotalCountHeaderAndPaging(t *testing.T) {
 				t.Fatalf("first id = %v, want %s", items[0]["id"], tc.wantFirst)
 			}
 		})
+	}
+}
+
+// The overview read at most 1000 checks per soul: one a minute is 1440 a day.
+func TestStatsOverviewCountsEveryCheckOfTheDay(t *testing.T) {
+	store := newMockStorage()
+	store.souls["s"] = &core.Soul{ID: "s", WorkspaceID: "default"}
+	now := time.Now()
+	for i := 1; i <= 1200; i++ {
+		id, status := fmt.Sprint(i), core.SoulAlive
+		if i > 1100 { // the oldest hundred failed
+			status = core.SoulDead
+		}
+		store.judgments[id] = &core.Judgment{ID: id, SoulID: "s", Status: status, Duration: 20 * time.Millisecond, Timestamp: now.Add(-time.Duration(i) * time.Minute)}
+	}
+	rec := callHandler(t, newTestServerWithStorage(store).handleStatsOverview, http.MethodGet, "/api/v1/stats/overview", "default", nil)
+	var got struct {
+		Judgments map[string]float64 `json:"judgments"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if j := got.Judgments; j["today"] != 1200 || j["failures"] != 100 || j["avg_latency_ms"] != 20 {
+		t.Errorf("judgments = %v, want 1200 checks, 100 failures, 20 ms", j)
 	}
 }

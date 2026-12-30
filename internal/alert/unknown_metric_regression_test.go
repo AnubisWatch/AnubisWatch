@@ -18,11 +18,11 @@ func TestThresholdOnUnknownMetricNeverFires(t *testing.T) {
 
 	for _, metric := range []string{"cpu", "memory", "response_size", "latancy"} {
 		cond := core.AlertCondition{Type: "threshold", Metric: metric, Operator: ">", Value: 90.0}
-		if m.evaluateCondition(cond, core.SoulAlive, slow) {
+		if m.evaluateCondition("", cond, core.SoulAlive, slow) {
 			t.Errorf("threshold on unmeasured metric %q fired on a 5s check: it was read as latency", metric)
 		}
 		compound := core.AlertCondition{Type: "compound", Logic: "or", SubConditions: []core.AlertCondition{cond}}
-		if m.evaluateCondition(compound, core.SoulAlive, slow) {
+		if m.evaluateCondition("", compound, core.SoulAlive, slow) {
 			t.Errorf("compound threshold on unmeasured metric %q fired on a 5s check", metric)
 		}
 	}
@@ -47,7 +47,7 @@ func TestThresholdOnKnownMetricsStillFires(t *testing.T) {
 		"tls_expiry_days": {Type: "threshold", Metric: "tls_expiry_days", Operator: "<", Value: 30.0},
 	}
 	for name, cond := range cases {
-		if !m.evaluateCondition(cond, core.SoulAlive, j) {
+		if !m.evaluateCondition("", cond, core.SoulAlive, j) {
 			t.Errorf("%s: threshold did not fire", name)
 		}
 	}
@@ -61,14 +61,14 @@ func TestTLSExpiryThreshold(t *testing.T) {
 	cond := core.AlertCondition{Type: "threshold", Metric: "tls_expiry_days", Operator: "<", Value: 30.0}
 
 	fastHealthyCert := &core.Judgment{Duration: 5 * time.Millisecond, TLSInfo: &core.TLSInfo{DaysUntilExpiry: 200}}
-	if m.evaluateCondition(cond, core.SoulAlive, fastHealthyCert) {
+	if m.evaluateCondition("", cond, core.SoulAlive, fastHealthyCert) {
 		t.Error("fired for a certificate with 200 days left")
 	}
 	slowExpiringCert := &core.Judgment{Duration: 5 * time.Second, TLSInfo: &core.TLSInfo{DaysUntilExpiry: 3}}
-	if !m.evaluateCondition(cond, core.SoulAlive, slowExpiringCert) {
+	if !m.evaluateCondition("", cond, core.SoulAlive, slowExpiringCert) {
 		t.Error("did not fire for a certificate with 3 days left")
 	}
-	if m.evaluateCondition(cond, core.SoulAlive, &core.Judgment{Duration: 5 * time.Millisecond}) {
+	if m.evaluateCondition("", cond, core.SoulAlive, &core.Judgment{Duration: 5 * time.Millisecond}) {
 		t.Error("fired for a check with no certificate data")
 	}
 }

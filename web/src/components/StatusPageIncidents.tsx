@@ -11,7 +11,7 @@ import type {
 } from '../api/client'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useCan } from '../utils/permissions'
-import { formatDateTime } from '../utils/date'
+import { formatDateTime, fromDateTimeInput, toDateTimeInput, useDisplayTimeZone } from '../utils/date'
 
 // Operator-posted incidents and scheduled maintenance for one status page,
 // edited through the dedicated /status-pages/:id/incidents and
@@ -55,12 +55,6 @@ function label(v: string) {
   return v.charAt(0).toUpperCase() + v.slice(1).replace('_', ' ')
 }
 
-function toLocalInput(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-}
-
 function errorText(err: unknown) {
   return err instanceof Error ? err.message : 'Request failed'
 }
@@ -89,7 +83,7 @@ function SoulPicker({ souls, selected, onChange, idPrefix }: { souls: SoulOption
   )
 }
 
-function UpdateForm({ incident, onPost }: { incident: StatusPageIncident; onPost: (message: string, status: IncidentStatus) => Promise<void> }) {
+function UpdateForm({ incident, onPost }: { incident: StatusPageIncident; onPost: (message: string, status: IncidentStatus) => Promise<boolean> }) {
   const [message, setMessage] = useState('')
   const [status, setStatus] = useState<IncidentStatus>(
     STATUSES.includes(incident.status as IncidentStatus) && incident.status !== 'resolved' ? (incident.status as IncidentStatus) : 'monitoring'
@@ -102,7 +96,7 @@ function UpdateForm({ incident, onPost }: { incident: StatusPageIncident; onPost
         e.preventDefault()
         if (!message.trim()) return
         setBusy(true)
-        void onPost(message, status).then(() => setMessage('')).finally(() => setBusy(false))
+        void onPost(message, status).then((posted) => { if (posted) setMessage('') }).finally(() => setBusy(false))
       }}
     >
       <label className="sr-only" htmlFor={`update-${incident.id}`}>Update message for {incident.title}</label>
@@ -133,6 +127,7 @@ interface AnnouncementDraft {
 const emptyDraft: AnnouncementDraft = { title: '', message: '', starts: '', ends: '', souls: [], windowId: '' }
 
 export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage; souls: SoulOption[]; onClose: () => void }) {
+  const timeZone = useDisplayTimeZone()
   const can = useCan()
   const canWrite = can('settings:write')
   const base = `/status-pages/${encodeURIComponent(page.id)}`
@@ -190,7 +185,11 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
     return () => { live = false }
   }, [canWrite])
 
+  // One change at a time: a second click must not post the same thing twice.
+  const running = useRef(false)
   const run = async (fn: () => Promise<unknown>) => {
+    if (running.current) return false
+    running.current = true
     try {
       await fn()
       setError('')
@@ -199,6 +198,8 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
     } catch (err) {
       setError(errorText(err))
       return false
+    } finally {
+      running.current = false
     }
   }
 
@@ -217,13 +218,13 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
   const saveAnnouncement = async () => {
     const body: Record<string, unknown> = { title: draft.title, message: draft.message, affected_souls: draft.souls }
     if (draft.windowId) body.maintenance_window_id = draft.windowId
-    if (draft.starts) body.starts_at = new Date(draft.starts).toISOString()
-    if (draft.ends) body.ends_at = new Date(draft.ends).toISOString()
+    if (draft.starts) body.starts_at = fromDateTimeInput(draft.starts).toISOString()
+    if (draft.ends) body.ends_at = fromDateTimeInput(draft.ends).toISOString()
     if (!draft.windowId && (!draft.starts || !draft.ends)) {
       setError('Start and end times are required.')
       return
     }
-    if (draft.starts && draft.ends && new Date(draft.ends) <= new Date(draft.starts)) {
+    if (draft.starts && draft.ends && fromDateTimeInput(draft.ends) <= fromDateTimeInput(draft.starts)) {
       setError('The end time must be after the start time.')
       return
     }
@@ -361,7 +362,7 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
                             <UpdateForm
                               incident={inc}
                               onPost={async (msg, st) => {
-                                await run(() => api.post(`${base}/incidents/${encodeURIComponent(inc.id)}/updates`, { message: msg, status: st }))
+                                return run(() => api.post(`${base}/incidents/${encodeURIComponent(inc.id)}/updates`, { message: msg, status: st }))
                               }}
                             />
                           )}
@@ -393,7 +394,7 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
                     <input id="announcement-title" className={inputClass} maxLength={200} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
                     <label className="block text-xs text-gray-400" htmlFor="announcement-message">Message</label>
                     <textarea id="announcement-message" className={inputClass} rows={2} maxLength={5000} value={draft.message} onChange={(e) => setDraft({ ...draft, message: e.target.value })} />
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs text-gray-400" htmlFor="announcement-starts">Starts</label>
                         <input id="announcement-starts" type="datetime-local" className={inputClass} value={draft.starts} onChange={(e) => setDraft({ ...draft, starts: e.target.value })} />
@@ -403,6 +404,7 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
                         <input id="announcement-ends" type="datetime-local" className={inputClass} value={draft.ends} onChange={(e) => setDraft({ ...draft, ends: e.target.value })} />
                       </div>
                     </div>
+                    {timeZone && <p className="text-xs text-gray-400">Times are in {timeZone}, the timezone chosen in Settings.</p>}
                     <p className="text-xs text-gray-400">Affected services</p>
                     <SoulPicker souls={pageSouls} selected={draft.souls} onChange={(ids) => setDraft({ ...draft, souls: ids })} idPrefix="announcement-soul" />
                     <div className="flex gap-2">
@@ -435,7 +437,7 @@ export function StatusPageIncidents({ page, souls, onClose }: { page: StatusPage
                         {canWrite && (
                           <div className="flex items-center gap-1 shrink-0">
                             <button
-                              onClick={() => setDraft({ id: a.id, title: a.title, message: a.message || '', starts: toLocalInput(a.starts_at), ends: toLocalInput(a.ends_at), souls: a.affected_souls || [], windowId: '' })}
+                              onClick={() => setDraft({ id: a.id, title: a.title, message: a.message || '', starts: toDateTimeInput(a.starts_at), ends: toDateTimeInput(a.ends_at), souls: a.affected_souls || [], windowId: '' })}
                               className="p-1.5 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg"
                               aria-label={`Edit announcement ${a.title}`}
                             >

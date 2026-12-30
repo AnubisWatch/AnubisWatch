@@ -32,9 +32,10 @@ import {
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useSoul, useSoulJudgments, useSoulUptime } from '../api/hooks'
 import type { Judgment, UptimeRange } from '../api/client'
+import { useRealtimeRefresh } from '../hooks/useRealtimeRefresh'
 import type { LucideIcon } from 'lucide-react'
 import { useCan } from '../utils/permissions'
-import { formatDate, formatInterval, formatTime, useDisplayTimeZone } from '../utils/date'
+import { formatDate, formatInterval, formatTime, useDisplayTimeZone, zonedParts } from '../utils/date'
 import { getStatusColor, getStatusLabel, getStatusText } from '../utils/statusUtils'
 
 interface UptimeData {
@@ -60,7 +61,7 @@ export function SoulDetail() {
   const [activeTab, setActiveTab] = useState<TabId>('overview')
   const [isDeleting, setIsDeleting] = useState(false)
   const [isChecking, setIsChecking] = useState(false)
-  const [checkResult, setCheckResult] = useState<{ success: boolean; message: string } | null>(null)
+  const [checkResult, setCheckResult] = useState<{ success: boolean; warning?: boolean; message: string } | null>(null)
   const checkSequence = useRef(0)
 
   useEffect(() => {
@@ -70,7 +71,7 @@ export function SoulDetail() {
     return () => { checkSequence.current += 1 }
   }, [id])
 
-  const { soul, loading: soulLoading, error: soulError, refetch, updateSoul, deleteSoul, forceCheck } = useSoul(id)
+  const { soul: loadedSoul, loading: soulLoading, error: soulError, refetch, updateSoul, deleteSoul, forceCheck } = useSoul(id)
   const {
     data: judgmentsData,
     loading: judgmentsLoading,
@@ -78,12 +79,28 @@ export function SoulDetail() {
     refetch: refetchJudgments,
   } = useSoulJudgments(id)
 
-  const judgments = useMemo(() => judgmentsData || [], [judgmentsData])
+  // A refresh keeps the page in view; another monitor's data never shows here.
+  const soul = loadedSoul?.id === id ? loadedSoul : null
+  const judgments = useMemo(
+    () => (judgmentsData ?? []).filter((j) => !j.soul_id || j.soul_id === id),
+    [judgmentsData, id]
+  )
 
   // Uptime comes from the server's 24h/7d/30d summary. The judgments list
   // only holds the latest results of the last day, so figures derived from it
   // could not cover 7 or 30 days. A period without checks is null, not 100%.
   const { data: uptime, refetch: refetchUptime } = useSoulUptime(id, timeRange)
+
+  useRealtimeRefresh(
+    ['soul_update', 'judgment', 'status'],
+    () => Promise.all([refetch(), refetchJudgments(), refetchUptime()]),
+    750,
+    (message) => {
+      const event = message.data as { id?: string; soul_id?: string } | undefined
+      const about = message.type === 'soul_update' ? event?.id : event?.soul_id
+      return !about || about === id
+    }
+  )
 
   const stats = useMemo(() => {
     const w24 = uptime?.windows?.['24h']
@@ -99,7 +116,7 @@ export function SoulDetail() {
     }
   }, [uptime])
 
-  // The selected range, bucketed by the server in this browser's time zone.
+  // The selected range, bucketed by the server in the display time zone.
   const uptimeData: UptimeData[] = useMemo(() => {
     const points = Array.isArray(uptime?.series?.points) ? uptime.series.points : []
     // Label at most about eight buckets so 24 or 30 bars stay readable.
@@ -115,7 +132,16 @@ export function SoulDetail() {
 
   const handleToggleEnabled = async () => {
     if (!soul) return
-    await updateSoul({ enabled: !soul.enabled })
+    const sequence = checkSequence.current
+    try {
+      await updateSoul({ enabled: !soul.enabled })
+    } catch (err) {
+      if (sequence !== checkSequence.current) return
+      setCheckResult({
+        success: false,
+        message: `Could not ${soul.enabled ? 'pause' : 'resume'}: ${err instanceof Error ? err.message : 'Unknown error'}`,
+      })
+    }
   }
 
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
@@ -146,11 +172,16 @@ export function SoulDetail() {
     try {
       const result = await forceCheck()
       if (sequence !== checkSequence.current) return
+      // Neither degraded nor maintenance nor a pending result is a failure.
+      const other = { degraded: 'Degraded', maintenance: 'In maintenance', pending: 'No result yet' }[String(result?.status)]
       setCheckResult({
         success: result?.status === 'passed',
+        warning: Boolean(other),
         message: result?.status === 'passed'
           ? `Check passed! Latency: ${result.latency}ms`
-          : `Check failed: ${result?.error || 'Unknown error'}`
+          : other
+            ? other + (result?.error ? `: ${result.error}` : '')
+            : `Check failed: ${result?.error || 'Unknown error'}`
       })
       await Promise.all([refetch(), refetchJudgments(), refetchUptime()])
     } catch (err) {
@@ -198,7 +229,7 @@ export function SoulDetail() {
     }
   }
 
-  if (soulLoading) {
+  if (soulLoading && !soul) {
     return (
       <div className="flex items-center justify-center py-32">
         <div className="w-10 h-10 border-2 border-amber-500/30 border-t-amber-500 rounded-full animate-spin" />
@@ -206,7 +237,7 @@ export function SoulDetail() {
     )
   }
 
-  if (soulError || !soul) {
+  if (!soul) {
     return (
       <div className="text-center py-16">
         <AlertTriangle className="w-12 h-12 text-rose-500 mx-auto mb-4" />
@@ -235,9 +266,15 @@ export function SoulDetail() {
         <span className="text-gray-300">{soul.name}</span>
       </div>
 
+      {soulError && (
+        <p role="alert" className="p-4 bg-rose-500/10 border border-rose-500/30 rounded-xl text-sm text-rose-300">
+          Could not refresh, so this may be out of date: {soulError}
+        </p>
+      )}
+
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+        <div className="flex min-w-0 items-center gap-4">
           <button
             onClick={() => navigate('/souls')}
             className="p-2.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl transition-all"
@@ -245,7 +282,7 @@ export function SoulDetail() {
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div>
+          <div className="min-w-0 [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h1 className="text-2xl sm:text-3xl font-bold text-white">{soul.name}</h1>
               <span className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-800 ${
@@ -263,8 +300,8 @@ export function SoulDetail() {
             </p>
             ) : (
             <p className="text-gray-400 flex items-center gap-2 mt-1">
-              <Globe className="w-4 h-4 text-amber-400" />
-              <span className="font-mono">{soul.target}</span>
+              <Globe className="w-4 h-4 shrink-0 text-amber-400" />
+              <span className="min-w-0 font-mono">{soul.target}</span>
               <button
                 onClick={handleCopyTarget}
                 className="p-1 hover:bg-gray-800 rounded transition-colors"
@@ -280,8 +317,8 @@ export function SoulDetail() {
 
         <div className="flex items-center gap-2 flex-wrap">
           {checkResult && (
-            <span className={`text-sm px-3 py-1.5 rounded-lg ${
-              checkResult.success ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'
+            <span role="status" className={`text-sm px-3 py-1.5 rounded-lg ${
+              checkResult.success ? 'bg-emerald-500/10 text-emerald-400' : checkResult.warning ? 'bg-amber-500/10 text-amber-400' : 'bg-rose-500/10 text-rose-400'
             }`}>
               {checkResult.message}
             </span>
@@ -429,7 +466,7 @@ export function SoulDetail() {
               </div>
               <JudgmentsList
                 judgments={judgments.slice(0, 5)}
-                loading={judgmentsLoading}
+                loading={judgmentsLoading && judgments.length === 0}
                 error={judgmentsError}
                 getStatusIcon={getStatusIcon}
                 getStatusTextColor={getStatusTextColor}
@@ -609,7 +646,7 @@ export function SoulDetail() {
             </div>
             <JudgmentsList
               judgments={judgments}
-              loading={judgmentsLoading}
+              loading={judgmentsLoading && judgments.length === 0}
               error={judgmentsError}
               getStatusIcon={getStatusIcon}
               getStatusTextColor={getStatusTextColor}
@@ -802,21 +839,21 @@ const RANGE_DESCRIPTIONS: Record<UptimeRange, string> = {
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-/** Axis label for a bucket starting at start (ISO time), in local time. */
+/** Axis label for a bucket starting at start (ISO time), in the display time zone. */
 function bucketLabel(start: string, range: UptimeRange): string {
-  const t = new Date(start)
+  const t = zonedParts(start)
   const pad = (n: number) => String(n).padStart(2, '0')
   switch (range) {
     case '1h':
-      return `${pad(t.getHours())}:${pad(t.getMinutes())}`
+      return `${pad(t.hour)}:${pad(t.minute)}`
     case '24h':
-      return `${pad(t.getHours())}:00`
+      return `${pad(t.hour)}:00`
     case '7d':
-      return WEEKDAYS[t.getDay()]
+      return WEEKDAYS[t.weekday]
     case '30d':
     case '90d':
     case '1y':
-      return `${t.getMonth() + 1}/${t.getDate()}`
+      return `${t.month}/${t.day}`
   }
 }
 

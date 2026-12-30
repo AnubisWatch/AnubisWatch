@@ -128,6 +128,7 @@ func TestOutboxSendsOnlyTheLatestReminder(t *testing.T) {
 	}
 
 	d.fail["c"] = false
+	m.endChannelWaits()
 	before := d.calls["c"]
 	items, err := db.ListPendingAlertDeliveries("default")
 	if err != nil {

@@ -72,6 +72,12 @@ func quickWatch() {
 				retryInterval = d
 				i++
 			}
+		case "--config", "-c": // read by loadLocalCLIConfig
+			i++
+		default:
+			if !strings.HasPrefix(os.Args[i], "--config=") {
+				exitUnknownOption("watch", os.Args[i])
+			}
 		}
 	}
 
@@ -122,7 +128,7 @@ func quickWatch() {
 	}
 	switch soulType {
 	case core.CheckHTTP:
-		soul.HTTP = &core.HTTPConfig{Method: "GET", ValidStatus: []int{200}}
+		soul.HTTP = &core.HTTPConfig{Method: "GET", ValidStatus: []int{200}, FollowRedirects: true}
 	case core.CheckTCP:
 		soul.TCP = &core.TCPConfig{}
 	case core.CheckICMP:

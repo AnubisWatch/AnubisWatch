@@ -26,13 +26,17 @@ import {
   Smartphone,
   X
 } from 'lucide-react'
-import { useChannels, useIncidents, useRules } from '../api/hooks'
+import { useAuth, useChannels, useIncidents, useRules } from '../api/hooks'
 import type { AlertChannel, AlertRule } from '../api/client'
+import { RuleScopeFields } from '../components/RuleScopeFields'
+import { buildRuleScope, everyMonitor, ruleScopeForm, ruleScopeProblem } from '../utils/ruleScope'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { monitorLink } from '../utils/monitorLink'
 import { useCan } from '../utils/permissions'
 import { useSafeTimeout } from '../hooks/useSafeTimeout'
 import { formatDate, formatDateTime, useDisplayTimeZone } from '../utils/date'
 import { describeApiError } from '../utils/quota'
+import { ownsServers } from '../utils/serverAlerts'
 import { PageHeader } from '../components/PageHeader'
 import { conditionDefaults, describeRule, editableConditions, type EditableCondition } from '../utils/alertConditions'
 
@@ -66,6 +70,8 @@ function channelSummary(config: Record<string, unknown>): string {
     show('server'), show('provider'), show('region').toUpperCase(),
   ].filter(Boolean).join(' ')
 }
+
+const waiting = (count: number) => `${count} notification${count === 1 ? '' : 's'} waiting`
 
 const generatedChannelFields: Partial<Record<ChannelType, ChannelField[]>> = {
   email: [
@@ -137,6 +143,7 @@ export function Alerts() {
   useDisplayTimeZone()
   const later = useSafeTimeout()
   const can = useCan()
+  const { user } = useAuth()
   // The getting-started steps open the forms with ?new=channel or ?new=rule.
   const [searchParams] = useSearchParams()
   const requestedForm = searchParams.get('new')
@@ -167,6 +174,7 @@ export function Alerts() {
   const [channelSmtpPort, setChannelSmtpPort] = useState('587')
   const [channelSmtpFrom, setChannelSmtpFrom] = useState('')
   const [channelEnabled, setChannelEnabled] = useState(true)
+  const [channelServerAlerts, setChannelServerAlerts] = useState(false)
   const [channelExtra, setChannelExtra] = useState<Record<string, string>>({})
 
   // Rule form state
@@ -179,6 +187,8 @@ export function Alerts() {
   const [ruleEnabled, setRuleEnabled] = useState(true)
   const [ruleChannels, setRuleChannels] = useState<string[]>([])
   const [ruleAutoResolve, setRuleAutoResolve] = useState(true)
+  const [ruleScope, setRuleScope] = useState(everyMonitor)
+  const [ruleScopeChanged, setRuleScopeChanged] = useState(false)
 
   const resetChannelForm = () => {
     saveGeneration.current += 1
@@ -193,6 +203,7 @@ export function Alerts() {
     setChannelSmtpPort('587')
     setChannelSmtpFrom('')
     setChannelEnabled(true)
+    setChannelServerAlerts(false)
     setChannelExtra({})
     setChannelFormError(null)
     setEditingChannel(null)
@@ -216,6 +227,8 @@ export function Alerts() {
     setRuleEnabled(true)
     setRuleChannels([])
     setRuleAutoResolve(true)
+    setRuleScope(everyMonitor)
+    setRuleScopeChanged(false)
     setRuleFormError(null)
     setEditingRule(null)
     setSaving(false)
@@ -237,6 +250,7 @@ export function Alerts() {
     setChannelSmtpPort(typeof config.smtp_port === 'number' ? String(config.smtp_port) : typeof config.smtp_port === 'string' ? config.smtp_port : '587')
     setChannelSmtpFrom(typeof config.from === 'string' ? config.from : '')
     setChannelEnabled(channel.enabled)
+    setChannelServerAlerts(channel.server_alerts ?? false)
     const extra: Record<string, string> = {}
     for (const field of generatedChannelFields[channel.type as ChannelType] ?? []) {
       const value = config[field.key]
@@ -260,6 +274,7 @@ export function Alerts() {
     // A deleted channel has no checkbox, so it could not be unticked.
     setRuleChannels((rule.channels || []).filter(id => channelsLoading || channelsError || channels.some(c => c.id === id)))
     setRuleAutoResolve(rule.auto_resolve ?? false)
+    setRuleScope(ruleScopeForm(rule.scope))
     setShowRuleModal(true)
   }
 
@@ -311,10 +326,20 @@ export function Alerts() {
     acknowledgeIncident
   } = useIncidents()
 
+  // Channels that accept nothing right now. The page follows them until they
+  // are back.
+  const failingChannels = channels.filter(channel => channel.enabled && channel.delivery?.failing_since)
+  const anyFailing = failingChannels.length > 0
+  useEffect(() => {
+    if (!anyFailing) return
+    const timer = window.setInterval(() => void refetchChannels(), 30_000)
+    return () => window.clearInterval(timer)
+  }, [anyFailing, refetchChannels])
+
   const handleRefresh = async () => {
     if (activeTab === 'channels') await refetchChannels()
     if (activeTab === 'rules') await refetchRules()
-    if (activeTab === 'history') await refetchIncidents()
+    if (activeTab === 'history') await Promise.allSettled([refetchIncidents()])
   }
 
   const handleTestChannel = async (id: string) => {
@@ -347,8 +372,19 @@ export function Alerts() {
     }
   }
 
+  // A change the server refused must not look as if it had worked.
+  const [actionError, setActionError] = useState<string | null>(null)
+  const act = async (failed: string, action: () => Promise<unknown>) => {
+    setActionError(null)
+    try {
+      await action()
+    } catch (err) {
+      setActionError(`${failed}: ${err instanceof Error ? err.message : 'Unknown error'}`)
+    }
+  }
+
   const handleToggleRule = async (id: string, enabled: boolean) => {
-    await updateRule(id, { enabled: !enabled })
+    await act('Could not change the rule', () => updateRule(id, { enabled: !enabled }))
   }
 
   const [deletingChannelId, setDeletingChannelId] = useState<string | null>(null)
@@ -362,7 +398,7 @@ export function Alerts() {
    if (!deletingChannelId) return
    const id = deletingChannelId
    setDeletingChannelId(null)
-   await deleteChannel(id)
+   await act('Could not delete the channel', () => deleteChannel(id))
   }
 
   const handleDeleteRule = async (id: string) => {
@@ -373,7 +409,7 @@ export function Alerts() {
    if (!deletingRuleId) return
    const id = deletingRuleId
    setDeletingRuleId(null)
-   await deleteRule(id)
+   await act('Could not delete the rule', () => deleteRule(id))
   }
 
   const handleSaveChannel = async () => {
@@ -398,7 +434,13 @@ export function Alerts() {
       else if (channelType === 'pagerduty') config.integration_key = channelPagerDutyKey || REDACTED
       for (const field of generatedChannelFields[channelType] ?? []) {
         const value = (channelExtra[field.key] ?? '').trim()
-        if (value === '') continue
+        if (value === '') {
+          // An emptied value the form had shown is removed. A secret is never
+          // shown, so its empty field keeps what is stored.
+          const stored = editingChannel?.type === channelType ? editingChannel.config?.[field.key] : undefined
+          if (!field.secret && stored && !isRedacted(stored)) config[field.key] = ''
+          continue
+        }
         config[field.key] = field.list ? value.split(',').map(v => v.trim()).filter(Boolean) : value
       }
 
@@ -411,7 +453,8 @@ export function Alerts() {
         name: channelName,
         type: channelType,
         config: sameType ? { ...editingChannel.config, ...config } : config,
-        enabled: channelEnabled
+        enabled: channelEnabled,
+        ...(channelServerAlerts || editingChannel?.server_alerts ? { server_alerts: channelServerAlerts } : {})
       } as Omit<AlertChannel, 'id'>
       if (editingChannel) {
         await updateChannel(editingChannel.id, payload)
@@ -441,10 +484,14 @@ export function Alerts() {
       setRuleFormError('Select at least one channel to notify.')
       return
     }
+    if (ruleScopeChanged && ruleScopeProblem(ruleScope)) {
+      setRuleFormError(ruleScopeProblem(ruleScope))
+      return
+    }
     const generation = saveGeneration.current
     setSaving(true)
     try {
-      // PUT replaces the whole rule: start from the stored rule so scope,
+      // PUT replaces the whole rule: start from the stored rule so an unchanged scope,
       // cooldown, escalation and extra conditions survive the edit.
       const payload = {
         ...(editingRule ?? {}),
@@ -456,7 +503,8 @@ export function Alerts() {
         consecutive: ruleConsecutive,
         duration: ruleDuration,
         enabled: ruleEnabled,
-        channels: channelIds
+        channels: channelIds,
+        ...(ruleScopeChanged ? { scope: buildRuleScope(ruleScope, editingRule?.scope) } : {})
       } as Omit<AlertRule, 'id'>
       if (editingRule) {
         await updateRule(editingRule.id, payload)
@@ -566,6 +614,20 @@ export function Alerts() {
           )}
       </PageHeader>
 
+      {anyFailing && activeTab !== 'channels' && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 text-sm text-amber-300">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <p className="flex-1 min-w-[12rem]">
+            {failingChannels.length === 1
+              ? `Channel ${failingChannels[0].name} does not accept notifications.`
+              : `${failingChannels.length} channels do not accept notifications.`}
+          </p>
+          <button onClick={() => setActiveTab('channels')} className="font-medium underline hover:text-amber-200">
+            {failingChannels.length === 1 ? 'Show channel' : 'Show channels'}
+          </button>
+        </div>
+      )}
+
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-gradient-to-br from-gray-900 to-gray-800 border border-gray-700/50 rounded-2xl p-5">
@@ -659,6 +721,10 @@ export function Alerts() {
         ))}
       </div>
 
+      {actionError && (
+        <p role="alert" className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 text-sm text-rose-400">{actionError}</p>
+      )}
+
       {/* Error State */}
       {error && (
         <div className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-6 text-center">
@@ -706,7 +772,9 @@ export function Alerts() {
       {/* Content */}
       {activeTab === 'rules' && (
         <div className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-x-auto" role="tabpanel" id="alerts-panel-rules" aria-labelledby="alerts-tab-rules">
-          {filteredRules.length === 0 ? (
+          {rules.length === 0 && (rulesLoading || rulesError) ? (
+            <p className="text-center py-16 text-gray-400">{rulesLoading ? 'Loading alert rules…' : 'The alert rules could not be loaded.'}</p>
+          ) : filteredRules.length === 0 ? (
             <div className="text-center py-16">
               <Settings className="w-12 h-12 text-gray-600 mx-auto mb-4" />
               <h3 className="text-lg font-semibold text-white mb-2">{rules.length > 0 ? 'No rules match your search' : 'No alert rules yet'}</h3>
@@ -820,6 +888,7 @@ export function Alerts() {
           {channels.map((channel) => {
             const config = channelConfig[channel.type as ChannelType] || channelConfig.webhook
             const Icon = config.icon
+            const failing = failingChannels.includes(channel)
             return (
               <div key={channel.id} className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl p-5 hover:border-gray-600 transition-all group">
                 <div className="flex items-start justify-between">
@@ -833,16 +902,29 @@ export function Alerts() {
                       <p className="text-xs text-gray-400 mt-1">
                         {channelSummary(channel.config)}
                       </p>
+                      {channel.server_alerts && <p className="text-xs text-gray-500 mt-1">Also reports server problems</p>}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
-                      channel.enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-800 text-gray-500'
+                      failing ? 'bg-amber-500/10 text-amber-400' : channel.enabled ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-800 text-gray-500'
                     }`}>
-                      {channel.enabled ? 'Active' : 'Disabled'}
+                      {failing ? 'Not delivering' : channel.enabled ? 'Active' : 'Disabled'}
                     </span>
                   </div>
                 </div>
+
+                {failing && channel.delivery?.failing_since && (
+                  <div className="mt-4 p-3 rounded-lg text-sm bg-amber-500/10 text-amber-300">
+                    <p className="font-medium">
+                      Not accepted since {formatDateTime(channel.delivery.failing_since)}
+                      {channel.delivery.last_error && `: ${channel.delivery.last_error}`}
+                    </p>
+                    <p className="mt-1 text-amber-300/80">
+                      {waiting(channel.delivery.pending)}. AnubisWatch keeps trying for up to 24 hours and sends the latest state once the channel answers.
+                    </p>
+                  </div>
+                )}
 
                 {testResult?.id === channel.id && (
                   <div className={`mt-4 p-3 rounded-lg text-sm ${
@@ -952,7 +1034,7 @@ export function Alerts() {
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <Link to={`/souls/${alert.soul_id}`} className="text-gray-300 hover:text-amber-400">{alert.soul_name || alert.soul_id}</Link>
+                      <Link to={monitorLink(alert)} className="text-gray-300 hover:text-amber-400">{alert.soul_name || alert.soul_id}</Link>
                     </td>
                     <td className="px-6 py-4">
                       {getSeverityBadge(alert.severity)}
@@ -978,7 +1060,7 @@ export function Alerts() {
                       <div className="flex items-center justify-end gap-2">
                         {alert.status === 'open' && (
                           <button
-                            onClick={() => acknowledgeIncident(alert.id)}
+                            onClick={() => void act('Could not acknowledge the incident', () => acknowledgeIncident(alert.id))}
                             hidden={!can('rules:write')}
                             className="flex items-center gap-2 px-3 py-1.5 bg-emerald-500/10 text-emerald-400 rounded-lg text-sm font-medium hover:bg-emerald-500/20 transition-colors"
                           >
@@ -1018,8 +1100,10 @@ export function Alerts() {
 
             <div className="p-6 space-y-5">
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Name</label>
+                <label htmlFor="channel-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                 <input
+                  id="channel-name"
+                  autoFocus
                   type="text"
                   value={channelName}
                   onChange={(e) => setChannelName(e.target.value)}
@@ -1045,6 +1129,7 @@ export function Alerts() {
                     <button
                       key={t.value}
                       onClick={() => { setChannelType(t.value); setChannelFormError(null) }}
+                      aria-pressed={channelType === t.value}
                       className={`p-3 rounded-xl text-sm font-medium transition-all ${
                         channelType === t.value
                           ? 'bg-amber-500/10 border-2 border-amber-500 text-amber-400'
@@ -1059,8 +1144,9 @@ export function Alerts() {
 
               {channelType === 'webhook' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Webhook URL</label>
+                  <label htmlFor="channel-webhook-url" className="block text-sm font-medium text-gray-300 mb-2">Webhook URL</label>
                   <input
+                    id="channel-webhook-url"
                     type="url"
                     value={channelWebhookUrl}
                     onChange={(e) => setChannelWebhookUrl(e.target.value)}
@@ -1072,8 +1158,9 @@ export function Alerts() {
 
               {channelType === 'slack' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Slack Webhook URL</label>
+                  <label htmlFor="channel-slack-url" className="block text-sm font-medium text-gray-300 mb-2">Slack Webhook URL</label>
                   <input
+                    id="channel-slack-url"
                     type="url"
                     value={channelSlackUrl}
                     onChange={(e) => setChannelSlackUrl(e.target.value)}
@@ -1086,8 +1173,9 @@ export function Alerts() {
               {channelType === 'email' && (
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">SMTP Host</label>
+                    <label htmlFor="channel-smtp-host" className="block text-sm font-medium text-gray-300 mb-2">SMTP Host</label>
                     <input
+                      id="channel-smtp-host"
                       type="text"
                       value={channelSmtpHost}
                       onChange={(e) => setChannelSmtpHost(e.target.value)}
@@ -1097,8 +1185,9 @@ export function Alerts() {
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">SMTP Port</label>
+                      <label htmlFor="channel-smtp-port" className="block text-sm font-medium text-gray-300 mb-2">SMTP Port</label>
                       <input
+                        id="channel-smtp-port"
                         type="number"
                         value={channelSmtpPort}
                         onChange={(e) => setChannelSmtpPort(e.target.value)}
@@ -1107,8 +1196,9 @@ export function Alerts() {
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-300 mb-2">From</label>
+                      <label htmlFor="channel-smtp-from" className="block text-sm font-medium text-gray-300 mb-2">From</label>
                       <input
+                        id="channel-smtp-from"
                         type="email"
                         value={channelSmtpFrom}
                         onChange={(e) => setChannelSmtpFrom(e.target.value)}
@@ -1118,8 +1208,9 @@ export function Alerts() {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">Recipients</label>
+                    <label htmlFor="channel-recipients" className="block text-sm font-medium text-gray-300 mb-2">Recipients</label>
                     <input
+                      id="channel-recipients"
                       type="text"
                       value={channelEmail}
                       onChange={(e) => setChannelEmail(e.target.value)}
@@ -1132,8 +1223,9 @@ export function Alerts() {
 
               {channelType === 'discord' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Discord Webhook URL</label>
+                  <label htmlFor="channel-discord-url" className="block text-sm font-medium text-gray-300 mb-2">Discord Webhook URL</label>
                   <input
+                    id="channel-discord-url"
                     type="url"
                     value={channelDiscordUrl}
                     onChange={(e) => setChannelDiscordUrl(e.target.value)}
@@ -1145,8 +1237,9 @@ export function Alerts() {
 
               {channelType === 'pagerduty' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Integration Key</label>
+                  <label htmlFor="channel-pagerduty-key" className="block text-sm font-medium text-gray-300 mb-2">Integration Key</label>
                   <input
+                    id="channel-pagerduty-key"
                     type="password"
                     value={channelPagerDutyKey}
                     onChange={(e) => setChannelPagerDutyKey(e.target.value)}
@@ -1194,6 +1287,21 @@ export function Alerts() {
                 />
                 <span className="text-sm text-gray-300">Enabled</span>
               </label>
+
+              {ownsServers(user) && (
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={channelServerAlerts}
+                    onChange={(e) => setChannelServerAlerts(e.target.checked)}
+                    className="mt-0.5 w-5 h-5 shrink-0 rounded border-gray-600 bg-gray-800 text-emerald-500 focus:ring-emerald-500"
+                  />
+                  <span className="text-sm text-gray-300">
+                    Also report server problems
+                    <span className="block text-xs text-gray-500">When an AnubisWatch server itself runs low on memory. Needs no alert rule.</span>
+                  </span>
+                </label>
+              )}
 
               {channelFormError && (
                 <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
@@ -1244,6 +1352,7 @@ export function Alerts() {
                 <label htmlFor="rule-name" className="block text-sm font-medium text-gray-300 mb-2">Name</label>
                 <input
                   id="rule-name"
+                  autoFocus
                   type="text"
                   value={ruleName}
                   onChange={(e) => setRuleName(e.target.value)}
@@ -1296,6 +1405,8 @@ export function Alerts() {
               </div>
               )}
 
+              <RuleScopeFields scope={ruleScope} onChange={(scope) => { setRuleScope(scope); setRuleScopeChanged(true) }} />
+
               <div>
                 <label className="block text-sm font-medium text-gray-300 mb-3">Severity</label>
                 <div className="grid grid-cols-3 gap-3">
@@ -1307,6 +1418,7 @@ export function Alerts() {
                     <button
                       key={s.value}
                       onClick={() => setRuleSeverity(s.value)}
+                      aria-pressed={ruleSeverity === s.value}
                       className={`p-3 rounded-xl text-sm font-medium transition-all ${
                         ruleSeverity === s.value
                           ? `${s.color} border-2 border-current`
