@@ -439,8 +439,9 @@ func (m *Manager) commitFailed(event *core.AlertEvent, channels []*core.AlertCha
 	}
 }
 
-// raisedAgain reports whether the next check with the same result triggers the
-// event's rule again.
+// raisedAgain reports whether the rule raises the event again while the problem
+// lasts. Counts of failures and of time do not matter here: they start over
+// when a monitor changes hands, and reach their limit again.
 func (m *Manager) raisedAgain(event *core.AlertEvent) bool {
 	if event.Kind != "" || event.Judgment == nil || event.Status == core.SoulAlive {
 		return false
@@ -453,6 +454,13 @@ func (m *Manager) raisedAgain(event *core.AlertEvent) bool {
 	}
 	if event.SoulType == core.JourneyMonitorType {
 		rule = journeyRule(rule)
+	}
+	for _, cond := range rule.Conditions {
+		switch {
+		case cond.Type == "consecutive_failures" && event.Status == core.SoulDead,
+			cond.Type == "status_for" && (cond.Status == "" || cond.Status == string(event.Status)):
+			return true
+		}
 	}
 	return m.checkConditions(rule, event.Status, event.Judgment)
 }

@@ -158,11 +158,10 @@ func TestClusterDropsAnAlertFromBeforeItLostTheMonitor(t *testing.T) {
 	n := newRetryNode(t, shared, r, afterOneFailure, true, "a")
 	event := &core.AlertEvent{ID: "e1", RuleID: "r", SoulID: "s", Status: down, WorkspaceID: "default", Claimed: true,
 		Judgment: &core.Judgment{SoulID: "s", Status: down}, Timestamp: time.Now()}
-	n.updateFailureStreak("r", "s", down)
 	if n.isDuplicate(n.rules["r"], event) {
 		t.Fatal("first alert counts as a duplicate")
 	}
-	n.SeedOwnedSoul("s", []*core.Judgment{{SoulID: "s", Status: down, Timestamp: time.Now()}})
+	n.SeedOwnedSoul("s", nil) // its count of failures starts over
 	n.dispatch(event)
 	if tries := r.attempts("a"); tries != 0 {
 		t.Fatalf("sent %d alerts from before the monitor moved", tries)

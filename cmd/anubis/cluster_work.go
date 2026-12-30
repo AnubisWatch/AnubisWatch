@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -411,7 +412,18 @@ func (d *clusterDeliveries) CommitPendingDeliveries(workspace string, cooldown *
 	if err != nil {
 		return err
 	}
-	_, _, err = d.work.mgr.ApplyMutation(core.FSMCommand{Op: core.FSMBatch, Value: data, Origin: origin}, deliveryCommitTimeout)
+	index, _, err := d.work.mgr.ApplyMutation(core.FSMCommand{Op: core.FSMBatch, Value: data, Origin: origin}, deliveryCommitTimeout)
+	return commitOutcome(index, err)
+}
+
+// commitOutcome drops the error of a write the leader committed (it has an
+// index) that this node was only too slow to apply to its own copy. Taken for a
+// failure, the notification was kept a second time and sent twice.
+func commitOutcome(index uint64, err error) error {
+	var raftErr *core.RaftError
+	if index > 0 && errors.As(err, &raftErr) && raftErr.Code == core.ErrTimeout {
+		return nil
+	}
 	return err
 }
 
