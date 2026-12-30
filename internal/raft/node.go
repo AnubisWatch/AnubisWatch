@@ -126,7 +126,7 @@ type Node struct {
 
 	// Snapshot state
 	snapshotThreshold  int
-	snapshotBytes      int // size of the last snapshot taken by this process
+	snapshotBytes      int // size of the last snapshot taken by this process; guarded by applyMu
 	lastSnapshotIndex  uint64
 	snapshotInProgress atomic.Bool
 	snapshotMu         sync.Mutex
@@ -2709,6 +2709,24 @@ func (n *Node) maybeTakeSnapshot() {
 	}
 	if !n.snapshotInProgress.CompareAndSwap(false, true) {
 		return
+	}
+	// Writing the state takes as long as it is large, so where the store allows
+	// it, only the moment is fixed here and the writing happens beside the
+	// application of further entries.
+	if fsm, ok := n.fsm.(*StorageFSM); ok {
+		capture, err := fsm.captureState()
+		if err != nil {
+			n.snapshotInProgress.Store(false)
+			n.logger.Error("Failed to take a snapshot", "error", err)
+			return
+		}
+		if capture != nil {
+			if !n.goBackground(func() { n.writeCaptured(capture, snapIndex, snapTerm) }) {
+				_ = capture.Close()
+				n.snapshotInProgress.Store(false)
+			}
+			return
+		}
 	}
 	defer n.snapshotInProgress.Store(false)
 	size, err := n.saveSnapshot(snapIndex, snapTerm)

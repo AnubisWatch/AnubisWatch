@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A cluster server stopped applying changes while it wrote its periodic snapshot of
+  all data: about 20 seconds for 330 MB on SQLite. Changes made through that server
+  waited or timed out. Snapshots are now written alongside, and faster.
+
 ## [0.6.3] - 2026-12-30
 
 ### Fixed
