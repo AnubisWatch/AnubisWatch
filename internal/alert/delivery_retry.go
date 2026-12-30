@@ -458,7 +458,7 @@ func (m *Manager) raisedAgain(event *core.AlertEvent) bool {
 	for _, cond := range rule.Conditions {
 		switch {
 		case cond.Type == "consecutive_failures" && event.Status == core.SoulDead,
-			cond.Type == "status_for" && (cond.Status == "" || cond.Status == string(event.Status)):
+			cond.Type == "status_for" && cond.Status == string(event.Status):
 			return true
 		}
 	}
