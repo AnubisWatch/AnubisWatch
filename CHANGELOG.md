@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-30
+
+### Fixed
+
+- `anubis souls export` on a stopped server read every check result to find the
+  monitors, and a cluster node read its whole log twice at each start to find the
+  first and last entry.
+- `anubis souls` ignored options it does not know: with `--replace` misspelled,
+  `import` merged instead. `anubis banish` took an option for a node's name, and
+  `--help` was an error after `anubis cluster token` and `admin reset-password`.
+- Response times are compared exactly instead of in whole milliseconds, in alert
+  conditions and journey assertions: 10.6 ms is now above a limit of 10.5. Large and
+  long decimal numbers in JSON answers no longer lose digits when compared.
+- SLA reports decide a budget that is used up exactly the same way every time, and
+  percentiles no longer land one step too high on whole ranks.
+- Checks made during maintenance no longer count in the uptime and latency summaries,
+  and saving the same check result twice counts it once.
+- Deleting a channel or rule that could not be removed from storage reported success,
+  and it came back at the next restart. It is now an error.
+- Alert rules with a negative duration or window, or with "at least" more conditions
+  than they have, are refused when saved. In a config file they are a warning.
+- A JSON schema with a mistyped `type`, `required` or `enum` let every answer pass.
+  A list of types, such as `["string", "null"]`, is now checked.
+- DNS checks refuse half-written MX and SRV values instead of ignoring the part they
+  could not read, and the monitor form keeps the comma inside an SRV value.
+- A check or journey that was stopped, edited or moved to another server while it ran
+  no longer records its late result.
+- When a server fails, its monitors move only to servers in their allowed regions.
+- The host agent understands very long mount lines, device names with spaces and a
+  `Retry-After` date, and stops without one last failed push.
+- Long messages are no longer cut in the middle of a character.
+- The monitor form accepts fractions of a second or minute and no longer rounds
+  durations that were set through the API.
+
 ## [0.6.1] - 2026-12-29
 
 ### Fixed

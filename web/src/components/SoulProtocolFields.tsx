@@ -436,8 +436,9 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
             id="heartbeat-grace"
             type="number"
             min="0"
+            step="any"
             value={formData.heartbeatGrace}
-            onChange={(e) => setFormData({ ...formData, heartbeatGrace: parseInt(e.target.value) || 0 })}
+            onChange={(e) => setFormData({ ...formData, heartbeatGrace: Number(e.target.value) || 0 })}
             className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
           />
           <p className="text-xs text-gray-500">
@@ -500,10 +501,11 @@ export function SoulProtocolFields({ formData, setFormData }: SoulProtocolFields
                 <input
                   id="agent-for"
                   type="number"
+                  step="any"
                   min="0"
                   max="1440"
                   value={formData.agentForMinutes}
-                  onChange={(e) => setFormData({ ...formData, agentForMinutes: parseInt(e.target.value) || 0 })}
+                  onChange={(e) => setFormData({ ...formData, agentForMinutes: Number(e.target.value) || 0 })}
                   className="w-full bg-gray-950 border border-gray-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-amber-500/50"
                 />
                 <p className="text-xs text-gray-500 mt-1">So a short spike does not alert. Disk has no delay.</p>

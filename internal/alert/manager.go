@@ -430,16 +430,18 @@ func (m *Manager) DeleteChannel(id string) error {
 		workspace = ch.WorkspaceID
 	}
 
-	m.mu.Lock()
-	delete(m.channels, id)
-	m.mu.Unlock()
-
 	if m.storage != nil {
 		if err := m.storage.DeleteChannel(id, workspace); err != nil {
 			m.logger.Warn("Failed to delete channel", "error", err)
+			return fmt.Errorf("delete channel: %w", err)
 		}
 	}
 
+	m.mu.Lock()
+	if m.channels[id] == ch {
+		delete(m.channels, id)
+	}
+	m.mu.Unlock()
 	return nil
 }
 
@@ -503,17 +505,19 @@ func (m *Manager) DeleteRule(id string) error {
 		workspace = rule.WorkspaceID
 	}
 
-	m.mu.Lock()
-	delete(m.rules, id)
-	m.clearRuleTransitionRetriesLocked(id)
-	m.mu.Unlock()
-
 	if m.storage != nil {
 		if err := m.storage.DeleteRule(id, workspace); err != nil {
 			m.logger.Warn("Failed to delete rule", "error", err)
+			return fmt.Errorf("delete rule: %w", err)
 		}
 	}
 
+	m.mu.Lock()
+	if m.rules[id] == rule {
+		delete(m.rules, id)
+		m.clearRuleTransitionRetriesLocked(id)
+	}
+	m.mu.Unlock()
 	return nil
 }
 
@@ -1227,7 +1231,7 @@ func (m *Manager) sendToChannel(ctx context.Context, event *core.AlertEvent, cha
 			return nil, dispatcher.Send(ctx, event, channel)
 		}, backoff.WithMaxTries(maxAttempts), backoff.WithBackOff(ebo))
 	} else {
-		// Linear retries: wait InitialWait between each attempt
+		wait := min(initialWait, maxWait)
 		for attempt := uint(0); attempt < maxAttempts; attempt++ {
 			// Check context before sending
 			if ctx.Err() != nil {
@@ -1244,7 +1248,7 @@ func (m *Manager) sendToChannel(ctx context.Context, event *core.AlertEvent, cha
 				case <-ctx.Done():
 					lastErr = ctx.Err()
 					goto done
-				case <-time.After(initialWait):
+				case <-time.After(wait):
 					// continue to next attempt
 				}
 			}
@@ -1684,12 +1688,11 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 	var currentValue float64
 	switch metric {
 	case "latency", "latency_ms", "duration":
-		currentValue = float64(judgment.Duration.Milliseconds())
+		currentValue = float64(judgment.Duration) / float64(time.Millisecond)
 	case "status_code":
 		currentValue = float64(judgment.StatusCode)
 	default:
-		// Default: check if status is dead (anomaly in status)
-		return judgment.Status == core.SoulDead
+		return false
 	}
 
 	history := m.anomalyHistory(cond, judgment)
@@ -1706,7 +1709,7 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 		var val float64
 		switch metric {
 		case "latency", "latency_ms", "duration":
-			val = float64(past.Duration.Milliseconds())
+			val = float64(past.Duration) / float64(time.Millisecond)
 		case "status_code":
 			val = float64(past.StatusCode)
 		}
@@ -1716,6 +1719,10 @@ func (m *Manager) checkAnomaly(cond core.AlertCondition, judgment *core.Judgment
 	}
 
 	if len(values) < 2 {
+		// Events without measurements cannot establish a baseline.
+		if threshold, _ := cond.NumericValue(); threshold > 0 {
+			return m.compareFloatValue(currentValue, cond.Operator, threshold)
+		}
 		return false
 	}
 
@@ -1769,7 +1776,7 @@ func (m *Manager) anomalyHistory(cond core.AlertCondition, judgment *core.Judgme
 			return nil
 		}
 		for _, event := range events {
-			if event.Judgment != nil {
+			if event != nil && event.Judgment != nil {
 				past = append(past, event.Judgment)
 			}
 		}
@@ -1904,7 +1911,7 @@ func (m *Manager) evaluateCondition(ruleID string, cond core.AlertCondition, pre
 		var currentValue float64
 		switch cond.Metric {
 		case "", "latency", "latency_ms", "duration":
-			currentValue = float64(judgment.Duration.Milliseconds())
+			currentValue = float64(judgment.Duration) / float64(time.Millisecond)
 		case "status_code":
 			currentValue = float64(judgment.StatusCode)
 		case "tls_expiry_days", "tls_days_until_expiry":

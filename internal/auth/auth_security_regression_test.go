@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -125,6 +126,38 @@ func TestOIDCRejectsMissingExpMissingAlgAndAlgMismatch(t *testing.T) {
 		map[string]any{"iss": srvURL, "aud": "anubis-client", "sub": "u1", "email": "a@example.com", "email_verified": true, "exp": futureExp},
 	); err != nil {
 		t.Fatalf("valid token rejected: %v", err)
+	}
+}
+
+func TestSaveSessionsDoesNotFollowSymlinkAtTmpPath(t *testing.T) {
+	dir := t.TempDir()
+	sessionsPath := filepath.Join(dir, "sessions.json")
+	victim := filepath.Join(dir, "victim.txt")
+	const orig = "not ours"
+	if err := os.WriteFile(victim, []byte(orig), 0644); err != nil {
+		t.Fatal(err)
+	}
+	planted := sessionsPath + ".tmp"
+	if err := os.Symlink(victim, planted); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+
+	a := newTestLocalAuth(t, sessionsPath, "admin@example.com", "Admin-Passw0rd-1!")
+	if _, _, err := a.Login("admin@example.com", "Admin-Passw0rd-1!"); err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	got, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != orig {
+		t.Fatalf("symlink target overwritten: %q", got)
+	}
+	if info, err := os.Lstat(planted); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("planted symlink altered: %v %v", info, err)
+	}
+	if info, err := os.Lstat(sessionsPath); err != nil || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0600 {
+		t.Fatalf("sessions.json unexpected mode/type: %v %v", info, err)
 	}
 }
 

@@ -50,11 +50,12 @@ type Batcher struct {
 	// back a monotonic counter metric; dropped above is reset by each log line.
 	droppedTotal atomic.Uint64
 
-	kick      chan struct{}
-	stopCh    chan struct{}
-	done      chan struct{}
-	startOnce sync.Once
-	stopOnce  sync.Once
+	kick       chan struct{}
+	stopCh     chan struct{}
+	done       chan struct{}
+	startOnce  sync.Once
+	stopOnce   sync.Once
+	finalFlush chan struct{}
 }
 
 // NewBatcher creates a batcher that submits batches through apply (normally
@@ -76,6 +77,7 @@ func NewBatcher(apply func(cmd core.FSMCommand, timeout time.Duration) (uint64, 
 		kick:        make(chan struct{}, 1),
 		stopCh:      make(chan struct{}),
 		done:        make(chan struct{}),
+		finalFlush:  make(chan struct{}, 1),
 	}
 }
 
@@ -126,6 +128,14 @@ func (b *Batcher) Stop(ctx context.Context) {
 	b.startOnce.Do(func() { close(b.done) }) // never started: nothing to wait for
 	select {
 	case <-b.done:
+	case <-ctx.Done():
+		return
+	}
+	// Only one caller can drain after shutdown. Other callers may time
+	// out while waiting or retry the remaining queue after a failed apply.
+	select {
+	case b.finalFlush <- struct{}{}:
+		defer func() { <-b.finalFlush }()
 	case <-ctx.Done():
 		return
 	}
@@ -187,7 +197,12 @@ func (b *Batcher) flushOnceWithTimeout(timeout time.Duration) error {
 		limit = b.splitTo
 	}
 	for n < len(b.pending) && n < limit {
-		size += len(b.pending[n].Value) + len(b.pending[n].Key)
+		next := len(b.pending[n].Value) + len(b.pending[n].Key)
+		// An oversized command must still make progress on its own.
+		if n > 0 && next > b.maxBytes-size {
+			break
+		}
+		size += next
 		n++
 		if size >= b.maxBytes {
 			break

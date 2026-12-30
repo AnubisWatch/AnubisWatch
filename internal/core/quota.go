@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -99,7 +100,10 @@ func CapRetention(r *RetentionConfig, days int) bool {
 	if r == nil || days <= 0 {
 		return false
 	}
-	limit := time.Duration(days) * 24 * time.Hour
+	limit := time.Duration(math.MaxInt64)
+	if days <= int(math.MaxInt64/(24*time.Hour)) {
+		limit = time.Duration(days) * 24 * time.Hour
+	}
 	changed := false
 	for _, tier := range []*Duration{&r.Raw, &r.Minute, &r.FiveMin, &r.Hour} {
 		if tier.Duration <= 0 || tier.Duration > limit {

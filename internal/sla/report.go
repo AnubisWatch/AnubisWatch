@@ -2,6 +2,8 @@ package sla
 
 import (
 	"math"
+	"math/big"
+	"strconv"
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
@@ -57,6 +59,9 @@ type Report struct {
 	Latency     *Latency     `json:"latency"`
 	ErrorBudget *ErrorBudget `json:"error_budget,omitempty"`
 	Sources     Sources      `json:"sources"`
+
+	// Preserve precision for ApplyBudget without changing the displayed seconds.
+	monitoredExact, downtimeExact float64
 }
 
 func round(v float64, places int) float64 {
@@ -81,6 +86,8 @@ func Build(t *Tally, periodSeconds, excludedSeconds float64, target *float64) Re
 		Failed:           t.Checks - t.Up,
 		DowntimeSeconds:  round(t.DowntimeSeconds, 3),
 		Sources:          t.Sources,
+		monitoredExact:   monitored,
+		downtimeExact:    t.DowntimeSeconds,
 	}
 	if t.Checks > 0 {
 		a := round(float64(t.Up)/float64(t.Checks)*100, 4)
@@ -104,12 +111,27 @@ func Build(t *Tally, periodSeconds, excludedSeconds float64, target *float64) Re
 
 func budget(target, monitoredSeconds, downtimeSeconds float64) *ErrorBudget {
 	allowed := monitoredSeconds * (100 - target) / 100
+	// Compute the configured decimal allowance before rounding to seconds.
+	// Converting downtime back to a percentage can miss an exact boundary.
+	if monitoredSeconds > 0 && target > 0 && target < 100 && !math.IsInf(monitoredSeconds, 1) {
+		decimal := func(v float64) *big.Rat {
+			r, _ := new(big.Rat).SetString(strconv.FormatFloat(v, 'f', -1, 64))
+			return r
+		}
+		hundred := big.NewRat(100, 1)
+		loss := new(big.Rat).Sub(hundred, decimal(target))
+		loss.Mul(loss, decimal(monitoredSeconds))
+		allowed, _ = loss.Quo(loss, hundred).Float64()
+	}
+	// Fractional buckets can sum to the next float above an equal budget.
+	// Keep zero downtime strict and leave the reported amounts unchanged.
+	met := downtimeSeconds <= allowed || (allowed > 0 && downtimeSeconds == math.Nextafter(allowed, math.Inf(1)))
 	b := &ErrorBudget{
 		TargetPercent:            target,
 		AllowedDowntimeSeconds:   round(allowed, 3),
 		ConsumedDowntimeSeconds:  round(downtimeSeconds, 3),
 		RemainingDowntimeSeconds: round(allowed-downtimeSeconds, 3),
-		Met:                      downtimeSeconds <= allowed,
+		Met:                      met,
 	}
 	if allowed > 0 {
 		pct := round((allowed-downtimeSeconds)/allowed*100, 2)
@@ -123,7 +145,15 @@ func budget(target, monitoredSeconds, downtimeSeconds float64) *ErrorBudget {
 func ApplyBudget(r *Report, target *float64) {
 	r.ErrorBudget = nil
 	if target != nil {
-		r.ErrorBudget = budget(*target, r.MonitoredSeconds, r.DowntimeSeconds)
+		monitored, down := r.MonitoredSeconds, r.DowntimeSeconds
+		// Assembled reports may have had their totals replaced since Build.
+		if monitored == round(r.monitoredExact, 3) {
+			monitored = r.monitoredExact
+		}
+		if down == round(r.downtimeExact, 3) {
+			down = r.downtimeExact
+		}
+		r.ErrorBudget = budget(*target, monitored, down)
 	}
 }
 
@@ -132,7 +162,7 @@ func ApplyBudget(r *Report, target *float64) {
 // that belong to the report (workspace and soul).
 func IncidentStats(incidents []*core.Incident, from, to time.Time, include func(*core.Incident) bool) (int, *float64) {
 	count, resolved := 0, 0
-	var total time.Duration
+	var totalSeconds float64
 	for _, inc := range incidents {
 		if inc == nil || inc.StartedAt.Before(from) || !inc.StartedAt.Before(to) {
 			continue
@@ -143,13 +173,13 @@ func IncidentStats(incidents []*core.Incident, from, to time.Time, include func(
 		count++
 		if inc.ResolvedAt != nil && !inc.ResolvedAt.Before(inc.StartedAt) {
 			resolved++
-			total += inc.ResolvedAt.Sub(inc.StartedAt)
+			totalSeconds += inc.ResolvedAt.Sub(inc.StartedAt).Seconds()
 		}
 	}
 	if resolved == 0 {
 		return count, nil
 	}
-	mttr := round(total.Seconds()/float64(resolved), 3)
+	mttr := round(totalSeconds/float64(resolved), 3)
 	return count, &mttr
 }
 

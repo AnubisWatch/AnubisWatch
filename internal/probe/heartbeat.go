@@ -140,13 +140,21 @@ func (c *HeartbeatChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Ju
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A runner may have been cancelled and forgotten during the state read.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	now := c.now().UTC()
 
 	p := c.progress[soul.ID]
 	if p == nil {
 		p = &heartbeatProgress{firstSeen: now}
 		if c.source != nil {
-			if latest, err := c.source.LatestJudgment(ctx, soul.WorkspaceID, soul.ID); err == nil && latest != nil {
+			latest, err := c.source.LatestJudgment(ctx, soul.WorkspaceID, soul.ID)
+			if err != nil {
+				return nil, fmt.Errorf("read latest heartbeat judgment: %w", err)
+			}
+			if latest != nil {
 				if !lastPing.IsZero() && !latest.Timestamp.Before(lastPing) {
 					p.judgedPing = lastPing
 				}
@@ -183,6 +191,10 @@ func (c *HeartbeatChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Ju
 		return j, nil
 	}
 
+	// A newer ping may have been judged while this state read was in flight.
+	if lastPing.Before(p.judgedPing) {
+		lastPing = p.judgedPing
+	}
 	interval := soul.HeartbeatInterval()
 	grace := soul.HeartbeatGrace()
 	ref := lastPing
@@ -224,7 +236,10 @@ func (c *HeartbeatChecker) applyAgentThresholds(ctx context.Context, soul *core.
 		return
 	}
 	as, err := src.GetAgentState(ctx, soul.WorkspaceID, soul.ID)
-	if err != nil || as == nil {
+	// The sample and heartbeat are written with one timestamp, but read
+	// separately. An older sample did not come with this ping; a newer one
+	// arrived meanwhile and still describes the host.
+	if err != nil || as == nil || as.At.Before(j.Timestamp) {
 		return
 	}
 	j.Message = "agent sample received"

@@ -56,6 +56,10 @@ func (c *TLSChecker) Validate(soul *core.Soul) error {
 			port = "443"
 		}
 		target = net.JoinHostPort(parsed.Hostname(), port)
+	} else if net.ParseIP(target) != nil {
+		target = net.JoinHostPort(target, "443")
+	} else if strings.HasPrefix(target, "[") && strings.HasSuffix(target, "]") && net.ParseIP(target[1:len(target)-1]) != nil {
+		target += ":443"
 	} else if !strings.Contains(target, ":") {
 		target += ":443"
 	}

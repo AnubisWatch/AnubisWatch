@@ -319,9 +319,10 @@ func rssPageItems(page *core.StatusPage, announcements []core.StatusAnnouncement
 	for _, inc := range core.PublicIncidentHistory(page.Incidents, now) {
 		latest := inc.Description
 		pub := inc.StartedAt
-		if n := len(inc.Updates); n > 0 {
-			latest = inc.Updates[n-1].Message
-			pub = inc.Updates[n-1].UpdatedAt
+		for i, update := range inc.Updates {
+			if i == 0 || !update.UpdatedAt.Before(pub) {
+				latest, pub = update.Message, update.UpdatedAt
+			}
 		}
 		fmt.Fprintf(&b, `    <item>
       <title>%s - %s</title>

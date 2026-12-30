@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -170,6 +171,7 @@ func (c AgentConfig) readings(s AgentSample) []agentReading {
 // every level the sample is at or above; levels it fell below are forgotten.
 func (st *AgentState) Apply(cfg AgentConfig, sample AgentSample, now time.Time) {
 	st.At = now
+	sample.Disks = slices.Clone(sample.Disks)
 	st.Sample = sample
 	next := map[string]time.Time{}
 	for _, r := range cfg.readings(sample) {
@@ -229,7 +231,7 @@ func percent(used, total uint64) float64 {
 	if total == 0 {
 		return 0
 	}
-	return float64(used) / float64(total) * 100
+	return float64(used) * 100 / float64(total)
 }
 
 // HostDisk is one mount's usage in a HostMetrics reading.

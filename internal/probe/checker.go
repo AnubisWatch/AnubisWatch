@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
@@ -109,6 +110,10 @@ func failJudgment(soul *core.Soul, err error) *core.Judgment {
 func truncateString(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
+	}
+	// Keep the byte limit without splitting a UTF-8 character.
+	for maxLen > 0 && !utf8.RuneStart(s[maxLen]) {
+		maxLen--
 	}
 	return s[:maxLen] + "..."
 }

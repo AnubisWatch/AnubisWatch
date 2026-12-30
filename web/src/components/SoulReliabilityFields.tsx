@@ -46,7 +46,8 @@ export function SoulReliabilityFields({ formData, setFormData }: SoulReliability
               <input
                 id="soul-retry-interval"
                 type="number"
-                min="1"
+                min="0.1"
+                step="any"
                 value={formData.retryInterval}
                 disabled={formData.retries <= 0}
                 onChange={(e) => setFormData({ ...formData, retryInterval: numberOr(e.target.value, 5) })}
@@ -95,6 +96,7 @@ export function SoulReliabilityFields({ formData, setFormData }: SoulReliability
                 id="soul-flap-window"
                 type="number"
                 min="0"
+                step="any"
                 value={formData.flapWindowMinutes}
                 onChange={(e) => setFormData({ ...formData, flapWindowMinutes: numberOr(e.target.value, 0) })}
                 className={inputClass}

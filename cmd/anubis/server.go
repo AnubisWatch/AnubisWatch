@@ -1235,6 +1235,9 @@ func (a *restStorageAdapter) DeleteSoul(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if soul == nil {
+		return &core.NotFoundError{Entity: "soul", ID: id}
+	}
 	if a.replicator != nil {
 		key := fmt.Sprintf("%s/souls/%s", soul.WorkspaceID, id)
 		err = a.applyMutation(core.FSMCommand{Op: core.FSMDelete, Key: key})
@@ -1472,6 +1475,9 @@ func (a *restStorageAdapter) DeleteStatusPageNoCtx(id string) error {
 	if err != nil {
 		return err
 	}
+	if page == nil {
+		return &core.NotFoundError{Entity: "status_page", ID: id}
+	}
 	if a.replicator != nil {
 		return a.applyMutation(core.FSMCommand{Op: core.FSMDelete, Key: fmt.Sprintf("%s/statuspages/%s", page.WorkspaceID, id)})
 	}
@@ -1514,6 +1520,9 @@ func (a *restStorageAdapter) DeleteJourneyNoCtx(id string) error {
 	journey, err := a.store.GetJourneyNoCtx(id)
 	if err != nil {
 		return err
+	}
+	if journey == nil {
+		return &core.NotFoundError{Entity: "journey", ID: id}
 	}
 	if a.replicator != nil {
 		return a.applyMutation(core.FSMCommand{Op: core.FSMDelete, Key: fmt.Sprintf("%s/journeys/%s", journey.WorkspaceID, id)})
@@ -1598,6 +1607,9 @@ func (a *restStorageAdapter) DeleteMaintenanceWindow(id string) error {
 	w, err := a.store.GetMaintenanceWindow(id)
 	if err != nil {
 		return err
+	}
+	if w == nil {
+		return &core.NotFoundError{Entity: "maintenance_window", ID: id}
 	}
 	if a.replicator != nil {
 		return a.applyMutation(core.FSMCommand{Op: core.FSMDelete, Key: fmt.Sprintf("%s/maintenance/%s", w.WorkspaceID, id)})
@@ -2041,6 +2053,9 @@ func (r *statusPageRepository) GetIncidentsByPage(pageID string) ([]core.Inciden
 		if err != nil {
 			return nil, err
 		}
+	}
+	if page == nil {
+		return nil, &core.NotFoundError{Entity: "status_page", ID: pageID}
 	}
 
 	// Create a set of soul IDs for this page

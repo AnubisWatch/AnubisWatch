@@ -150,7 +150,7 @@ func dnsExtractInt(s, marker string) (int, bool) {
 	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
 		end++
 	}
-	if end == 0 {
+	if end == 0 || (end < len(rest) && !strings.ContainsRune(", )", rune(rest[end]))) {
 		return 0, false
 	}
 	value, err := strconv.Atoi(rest[:end])
@@ -183,6 +183,9 @@ func dnsRecordMatches(recordType, actual, expected string) bool {
 			return true
 		}
 		got, want := parseDNSMX(actual), parseDNSMX(expected)
+		if fields := strings.Fields(expected); len(fields) > 2 || (len(fields) == 2 && !want.hasPreference) {
+			return false
+		}
 		if !dnsNamesEqual(got.host, want.host) {
 			return false
 		}
@@ -194,7 +197,39 @@ func dnsRecordMatches(recordType, actual, expected string) bool {
 		if actual == expected {
 			return true
 		}
+		fields := strings.Fields(expected)
+		if len(fields) > 1 {
+			if strings.Contains(fields[0], ":") {
+				metadata := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(expected), fields[0]))
+				seen := map[string]bool{}
+				for _, item := range strings.FieldsFunc(metadata, func(r rune) bool { return strings.ContainsRune("(), \t", r) }) {
+					name, value, ok := strings.Cut(item, "=")
+					if !ok || (name != "priority" && name != "weight") || seen[name] {
+						return false
+					}
+					if _, err := strconv.ParseUint(value, 10, 16); err != nil {
+						return false
+					}
+					seen[name] = true
+				}
+				if len(seen) == 0 {
+					return false
+				}
+			} else if len(fields) != 4 {
+				return false
+			}
+		}
 		got, want := parseDNSSRV(actual), parseDNSSRV(expected)
+		// A malformed metadata field must not become a wildcard.
+		if strings.Contains(expected, "priority=") && !want.hasPriority ||
+			strings.Contains(expected, "weight=") && !want.hasWeight ||
+			!strings.Contains(expected, ":") && len(strings.Fields(expected)) >= 4 && !want.hasMeta {
+			return false
+		}
+		// Only a bare target can omit the port.
+		if !want.hasPort && want.target != strings.TrimSpace(expected) {
+			return false
+		}
 		if !dnsNamesEqual(got.target, want.target) {
 			return false
 		}

@@ -132,12 +132,12 @@ func (c *HTTPChecker) getTransport(cfg *core.HTTPConfig, timeout time.Duration) 
 			MinVersion:         tls.VersionTLS12,
 			InsecureSkipVerify: cfg.InsecureSkipVerify, // #nosec G402 -- see K7 gate
 		},
-		// SSRF: wrap DialContext with DNS-rebinding protection so the
-		// blocklist is enforced at connection time, not just at config time.
-		DialContext: DefaultValidator.Load().WrapDialerContext((&net.Dialer{
+		// SSRF: load the active DefaultValidator on every dial via SafeDialContext
+		// so cached transports immediately follow runtime SSRF policy updates.
+		DialContext: SafeDialContext(&net.Dialer{
 			Timeout:   10 * time.Second,
 			KeepAlive: 30 * time.Second,
-		}).DialContext),
+		}),
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: idlePerHost,
 		MaxConnsPerHost:     idlePerHost * 2,
@@ -566,7 +566,7 @@ func (c *HTTPChecker) evaluateAssertions(cfg *core.HTTPConfig, bodyBytes []byte,
 	if cfg.ResponseHeaders != nil {
 		for headerName, expectedValue := range cfg.ResponseHeaders {
 			actualValue := resp.Header.Get(headerName)
-			passed := actualValue == expectedValue
+			passed := len(resp.Header.Values(headerName)) > 0 && actualValue == expectedValue
 			assertions = append(assertions, core.AssertionResult{
 				Type:     "response_header",
 				Expected: headerName,
@@ -626,6 +626,33 @@ func tlsVersionString(v uint16) string {
 	}
 }
 
+// decimalParts represents a decoded JSON number as digits times a power of
+// ten. Keeping the exponent separate avoids expanding tiny or large numbers.
+func decimalParts(raw string) (string, int) {
+	mantissa, exp, _ := strings.Cut(strings.ToLower(raw), "e")
+	power, err := strconv.Atoi(exp)
+	if exp != "" && (err != nil || power > 1<<30 || power < -(1<<30)) {
+		return raw, -1
+	}
+	whole, fraction, _ := strings.Cut(strings.TrimPrefix(mantissa, "-"), ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0", 0
+	}
+	trimmed := strings.TrimRight(digits, "0")
+	power += len(digits) - len(trimmed) - len(fraction)
+	if strings.HasPrefix(mantissa, "-") {
+		trimmed = "-" + trimmed
+	}
+	return trimmed, power
+}
+
+func equalDecimal(a, b string) bool {
+	left, lp := decimalParts(a)
+	right, rp := decimalParts(b)
+	return left == right && lp == rp
+}
+
 // jsonPathIndex matches the array index in "items[0].id".
 var jsonPathIndex = regexp.MustCompile(`\[(\d+)\]`)
 
@@ -654,7 +681,7 @@ func extractJSONPathValue(data []byte, path string) (string, bool) {
 
 	for _, part := range parts {
 		if part == "" {
-			continue
+			return "", false
 		}
 
 		switch v := current.(type) {
@@ -687,10 +714,14 @@ func extractJSONPathValue(data []byte, path string) (string, bool) {
 		if err != nil {
 			return "", false
 		}
+		formatted := fmt.Sprintf("%g", number)
 		if number == float64(int64(number)) {
-			return fmt.Sprintf("%d", int64(number)), true
+			formatted = fmt.Sprintf("%d", int64(number))
 		}
-		return fmt.Sprintf("%g", number), true
+		if !equalDecimal(formatted, v.String()) {
+			return v.String(), true
+		}
+		return formatted, true
 	case bool:
 		return fmt.Sprintf("%t", v), true
 	case nil:
@@ -730,6 +761,9 @@ func unsupportedKeyword(schema map[string]interface{}) string {
 		if !supportedSchemaKeywords[key] {
 			return key
 		}
+		if !validConstraint(key, schema[key]) {
+			return key
+		}
 		if key != "properties" {
 			continue
 		}
@@ -750,6 +784,34 @@ func unsupportedKeyword(schema map[string]interface{}) string {
 	return ""
 }
 
+// validConstraint reports whether a keyword's value can constrain anything: a
+// mistyped one would otherwise be skipped and let every response pass.
+func validConstraint(key string, value any) bool {
+	list, isList := value.([]any)
+	switch key {
+	case "type":
+		if !isList {
+			list = []any{value}
+		}
+		for _, name := range list {
+			switch name {
+			case "number", "integer", "string", "boolean", "array", "object", "null":
+			default:
+				return false
+			}
+		}
+		return len(list) > 0
+	case "required":
+		return isList && !slices.ContainsFunc(list, func(name any) bool {
+			_, ok := name.(string)
+			return !ok
+		})
+	case "enum":
+		return len(list) > 0
+	}
+	return true
+}
+
 func unsupportedSchemaKeyword(schema string) string {
 	var schemaObj map[string]interface{}
 	if json.Unmarshal([]byte(schema), &schemaObj) != nil {
@@ -761,7 +823,7 @@ func unsupportedSchemaKeyword(schema string) string {
 // validateJSONSchema validates JSON against a schema (simplified implementation)
 func validateJSONSchema(data []byte, schema string, strict bool) bool {
 	var schemaObj map[string]interface{}
-	if err := json.Unmarshal([]byte(schema), &schemaObj); err != nil {
+	if !decodeSchemaJSON([]byte(schema), &schemaObj) || schemaObj == nil {
 		return false
 	}
 	if unsupportedKeyword(schemaObj) != "" {
@@ -769,11 +831,52 @@ func validateJSONSchema(data []byte, schema string, strict bool) bool {
 	}
 
 	var dataObj interface{}
-	if err := json.Unmarshal(data, &dataObj); err != nil {
+	if !decodeSchemaJSON(data, &dataObj) {
 		return false
 	}
 
 	return validateNode(dataObj, schemaObj, strict)
+}
+
+func decodeSchemaJSON(data []byte, out any) bool {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var trailing any
+	return decoder.Decode(out) == nil && decoder.Decode(&trailing) == io.EOF
+}
+
+// Compare numeric values exactly, including nested array and object members.
+func equalSchemaValue(actual, allowed any) bool {
+	switch a := actual.(type) {
+	case json.Number:
+		b, ok := allowed.(json.Number)
+		return ok && equalDecimal(a.String(), b.String())
+	case []any:
+		b, ok := allowed.([]any)
+		if !ok || len(a) != len(b) {
+			return false
+		}
+		for i, v := range a {
+			if !equalSchemaValue(v, b[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		b, ok := allowed.(map[string]any)
+		if !ok || len(a) != len(b) {
+			return false
+		}
+		for k, v := range a {
+			other, found := b[k]
+			if !found || !equalSchemaValue(v, other) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(actual, allowed)
+	}
 }
 
 func validateNode(data interface{}, schema map[string]interface{}, strict bool) bool {
@@ -782,6 +885,11 @@ func validateNode(data interface{}, schema map[string]interface{}, strict bool) 
 		if !matchesType(data, expectedType) {
 			return false
 		}
+	} else if types, ok := schema["type"].([]any); ok && !slices.ContainsFunc(types, func(name any) bool {
+		expected, _ := name.(string)
+		return matchesType(data, expected)
+	}) {
+		return false
 	}
 
 	// Required fields
@@ -820,7 +928,7 @@ func validateNode(data interface{}, schema map[string]interface{}, strict bool) 
 	if enum, ok := schema["enum"].([]interface{}); ok {
 		matched := false
 		for _, allowed := range enum {
-			if reflect.DeepEqual(data, allowed) {
+			if equalSchemaValue(data, allowed) {
 				matched = true
 				break
 			}
@@ -859,9 +967,16 @@ func matchesType(data interface{}, expectedType string) bool {
 		_, ok := data.(string)
 		return ok
 	case "number":
+		if _, ok := data.(json.Number); ok {
+			return true
+		}
 		_, ok := data.(float64)
 		return ok
 	case "integer":
+		if n, ok := data.(json.Number); ok {
+			_, power := decimalParts(n.String())
+			return power >= 0
+		}
 		if f, ok := data.(float64); ok {
 			return f == float64(int64(f))
 		}

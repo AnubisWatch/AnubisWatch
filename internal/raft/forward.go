@@ -169,7 +169,8 @@ func (n *Node) sendForward(req core.ForwardRequest, timeout time.Duration) (*cor
 				return nil, &core.RaftError{Code: core.ErrTimeout, Message: "timeout forwarding to the leader"}
 			}
 			req.Origin = n.nodeID
-			req.TimeoutMs = remaining.Milliseconds()
+			// Zero means the maximum deadline to the receiving leader.
+			req.TimeoutMs = max(1, remaining.Milliseconds())
 			resp, err := n.forwardWhileLeader(ft, leader, req, remaining+forwardRPCSlack)
 			if errors.Is(err, errLeaderReplaced) && n.Leader() != "" {
 				continue // a new leader is known: ask it at once
@@ -188,11 +189,12 @@ func (n *Node) sendForward(req core.ForwardRequest, timeout time.Duration) (*cor
 				return resp, nil
 			}
 		}
-		if time.Now().After(leaderDeadline) {
+		remaining := time.Until(leaderDeadline)
+		if remaining <= 0 {
 			return nil, noLeaderError(lastErr)
 		}
 		select {
-		case <-time.After(retryDelay):
+		case <-time.After(min(retryDelay, remaining)):
 		case <-n.shutdownCh:
 		}
 	}
@@ -249,10 +251,11 @@ func (n *Node) WaitForApplied(index uint64, timeout time.Duration) error {
 		if n.shutdown.Load() {
 			return &core.RaftError{Code: core.ErrShutdown, Message: "node is shutting down"}
 		}
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			return &core.RaftError{Code: core.ErrTimeout, Message: fmt.Sprintf("timeout waiting for index %d to apply locally (applied %d)", index, applied)}
 		}
-		time.Sleep(applyPollInterval)
+		time.Sleep(min(applyPollInterval, remaining))
 	}
 }
 

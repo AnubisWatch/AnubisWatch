@@ -76,17 +76,18 @@ type JudgmentSummary struct {
 
 // SourceSnapshot is the part of a source summary a rollup is computed from.
 type SourceSnapshot struct {
-	Count        int     `json:"count"`
-	SuccessCount int     `json:"success_count"`
-	MinLatency   float64 `json:"min_latency_ms"`
-	MaxLatency   float64 `json:"max_latency_ms"`
-	AvgLatency   float64 `json:"avg_latency_ms"`
+	Count         int     `json:"count"`
+	SuccessCount  int     `json:"success_count"`
+	MinLatency    float64 `json:"min_latency_ms"`
+	MaxLatency    float64 `json:"max_latency_ms"`
+	AvgLatency    float64 `json:"avg_latency_ms"`
+	PacketLossAvg float64 `json:"packet_loss_avg,omitempty"`
 }
 
 func snapshotOf(s *JudgmentSummary) SourceSnapshot {
 	return SourceSnapshot{
 		Count: s.Count, SuccessCount: s.SuccessCount,
-		MinLatency: s.MinLatency, MaxLatency: s.MaxLatency, AvgLatency: s.AvgLatency,
+		MinLatency: s.MinLatency, MaxLatency: s.MaxLatency, AvgLatency: s.AvgLatency, PacketLossAvg: s.PacketLossAvg,
 	}
 }
 
@@ -99,15 +100,36 @@ func NewTimeSeriesStore(db *CobaltDB, config core.TimeSeriesConfig, logger *slog
 	}
 }
 
+// Keep maintenance judgments in raw history, but exclude them from
+// availability and latency summaries just as sla.Tally.CountJudgments does.
+func liveResolutions(j *core.Judgment) []TimeResolution {
+	if j.Status == core.SoulEmbalmed {
+		return nil
+	}
+	return []TimeResolution{Resolution1Min, Resolution1Hour, Resolution1Day}
+}
+
 // SaveJudgment saves a judgment and updates summaries
 func (ts *TimeSeriesStore) SaveJudgment(ctx context.Context, j *core.Judgment) error {
+	hasID := j.ID != ""
 	values, idxKey, err := ts.db.prepareJudgment(ctx, j)
 	if err != nil {
 		return err
 	}
 	ts.summaryMu.Lock()
 	defer ts.summaryMu.Unlock()
-	for _, resolution := range []TimeResolution{Resolution1Min, Resolution1Hour, Resolution1Day} {
+	// Match batch replay semantics while serializing the check with the write.
+	if hasID {
+		if _, err := ts.db.GetJudgmentByID(ctx, j.WorkspaceID, j.ID); err == nil {
+			return nil
+		} else {
+			var missing *core.NotFoundError
+			if !errors.As(err, &missing) {
+				return err
+			}
+		}
+	}
+	for _, resolution := range liveResolutions(j) {
 		key, data, err := ts.prepareSummary(ctx, j, resolution)
 		if err != nil {
 			return err
@@ -174,6 +196,9 @@ func (ts *TimeSeriesStore) SaveJudgments(ctx context.Context, judgments []*core.
 	for _, j := range judgments {
 		if j.ID != "" {
 			ws := j.WorkspaceID
+			if ws == "" && ctx != nil {
+				ws = core.WorkspaceIDFromContext(ctx)
+			}
 			if ws == "" {
 				ws = "default"
 			}
@@ -183,13 +208,18 @@ func (ts *TimeSeriesStore) SaveJudgments(ctx context.Context, judgments []*core.
 			seen[ws+"/"+j.ID] = true
 			if _, err := ts.db.GetJudgmentByID(ctx, ws, j.ID); err == nil {
 				continue
+			} else {
+				var missing *core.NotFoundError
+				if !errors.As(err, &missing) {
+					return err
+				}
 			}
 		}
 		group, idxKey, err := ts.db.prepareJudgment(ctx, j)
 		if err != nil {
 			return err
 		}
-		for _, resolution := range []TimeResolution{Resolution1Min, Resolution1Hour, Resolution1Day} {
+		for _, resolution := range liveResolutions(j) {
 			key, data, err := ts.prepareSummaryFrom(ctx, j, resolution, get)
 			if err != nil {
 				return err
@@ -318,10 +348,21 @@ func (ts *TimeSeriesStore) QuerySummaries(ctx context.Context, workspaceID, soul
 		workspaceID = "default"
 	}
 
-	startKey := fmt.Sprintf("%s/ts/%s/%s/%d", workspaceID, soulID, resolution, truncateToResolution(start, resolution).Unix())
-	endKey := fmt.Sprintf("%s/ts/%s/%s/%d", workspaceID, soulID, resolution, truncateToResolution(end, resolution).Unix()+1)
-
-	results, err := ts.db.RangeScan(startKey, endKey)
+	prefix := fmt.Sprintf("%s/ts/%s/%s/", workspaceID, soulID, resolution)
+	if end.Before(start) {
+		return nil, nil
+	}
+	first, last := truncateToResolution(start, resolution).Unix(), truncateToResolution(end, resolution).Unix()
+	startKey := prefix + strconv.FormatInt(first, 10)
+	endKey := prefix + strconv.FormatInt(last+1, 10)
+	var results map[string][]byte
+	var err error
+	// Only nonnegative timestamps of equal width sort chronologically.
+	if first < 0 || last < 0 || len(startKey) != len(endKey) {
+		results, err = ts.db.PrefixScan(prefix)
+	} else {
+		results, err = ts.db.RangeScan(startKey, endKey)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +377,9 @@ func (ts *TimeSeriesStore) QuerySummaries(ctx context.Context, workspaceID, soul
 			ts.logger.Warn("failed to unmarshal summary", "err", err)
 			continue
 		}
-		summaries = append(summaries, &summary)
+		if bucket := summary.BucketTime.Unix(); bucket >= first && bucket <= last {
+			summaries = append(summaries, &summary)
+		}
 	}
 
 	return summaries, nil
@@ -667,7 +710,7 @@ func (ts *TimeSeriesStore) rollupSources(key string, current map[string]*Judgmen
 		}
 		all = append(all, &JudgmentSummary{
 			BucketTime: time.Unix(sec, 0), Count: snap.Count, SuccessCount: snap.SuccessCount,
-			MinLatency: snap.MinLatency, MaxLatency: snap.MaxLatency, AvgLatency: snap.AvgLatency,
+			MinLatency: snap.MinLatency, MaxLatency: snap.MaxLatency, AvgLatency: snap.AvgLatency, PacketLossAvg: snap.PacketLossAvg,
 		})
 	}
 	return all, true
@@ -710,6 +753,7 @@ func (ts *TimeSeriesStore) aggregateAndSave(workspaceID, soulID string, resoluti
 	totalCount := 0
 	successCount := 0
 	totalLatencySum := 0.0
+	totalLoss := 0.0
 	var weighted []weightedLatency
 	globalMin := math.Inf(1)
 	globalMax := math.Inf(-1)
@@ -718,6 +762,7 @@ func (ts *TimeSeriesStore) aggregateAndSave(workspaceID, soulID string, resoluti
 		totalCount += src.Count
 		successCount += src.SuccessCount
 		totalLatencySum += src.AvgLatency * float64(src.Count)
+		totalLoss += src.PacketLossAvg * float64(src.Count)
 
 		if src.Count > 0 {
 			weighted = append(weighted, weightedLatency{value: src.AvgLatency, count: src.Count})
@@ -744,6 +789,7 @@ func (ts *TimeSeriesStore) aggregateAndSave(workspaceID, soulID string, resoluti
 		target.MinLatency = globalMin
 		target.MaxLatency = globalMax
 		target.AvgLatency = totalLatencySum / float64(totalCount)
+		target.PacketLossAvg = totalLoss / float64(totalCount)
 
 		// Weighted percentile calculation
 		if totalCount >= 2 {

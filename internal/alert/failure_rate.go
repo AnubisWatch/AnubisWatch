@@ -125,7 +125,19 @@ func (m *Manager) windowSamples(cond core.AlertCondition, judgment *core.Judgmen
 	samples := append([]rateSample(nil), m.rateSamples[rateKey(judgment)]...)
 	m.mu.RUnlock()
 	if len(samples) > 0 {
-		return samples
+		// Evaluation may run before this check reaches the buffer.
+		for i, sample := range samples {
+			if judgment.ID != "" && sample.id == judgment.ID {
+				return samples
+			}
+			// Untimed samples get separate clock readings at insertion and
+			// evaluation. Only the last anonymous entry can stand in for one.
+			lastUntimed := judgment.Timestamp.IsZero() && i == len(samples)-1
+			if judgment.ID == "" && sample.id == "" && sample.status == judgment.Status && (sample.at.Equal(end) || lastUntimed) {
+				return samples
+			}
+		}
+		return append(samples, rateSample{at: end, status: judgment.Status, id: judgment.ID})
 	}
 	if store, ok := m.storage.(JudgmentHistoryStore); ok {
 		history, err := store.ListAlertJudgments(defaultWorkspace(judgment.WorkspaceID), judgment.SoulID, start, end)
@@ -134,11 +146,23 @@ func (m *Manager) windowSamples(cond core.AlertCondition, judgment *core.Judgmen
 			return nil
 		}
 		currentIncluded := false
+		seen := make(map[string]bool)
 		for _, j := range history {
 			if j == nil || j.SoulID != judgment.SoulID || defaultWorkspace(j.WorkspaceID) != defaultWorkspace(judgment.WorkspaceID) {
 				continue
 			}
-			if (judgment.ID != "" && j.ID == judgment.ID) || (!judgment.Timestamp.IsZero() && j.Timestamp.Equal(judgment.Timestamp) && j.Status == judgment.Status) {
+			if j.Timestamp.Before(start) || j.Timestamp.After(end) {
+				continue
+			}
+			if j.ID != "" {
+				if seen[j.ID] {
+					continue
+				}
+				seen[j.ID] = true
+			}
+			if judgment.ID != "" && j.ID != "" {
+				currentIncluded = currentIncluded || j.ID == judgment.ID
+			} else if !judgment.Timestamp.IsZero() && j.Timestamp.Equal(judgment.Timestamp) && j.Status == judgment.Status {
 				currentIncluded = true
 			}
 			samples = append(samples, rateSample{at: j.Timestamp, status: j.Status, id: j.ID})
@@ -148,7 +172,7 @@ func (m *Manager) windowSamples(cond core.AlertCondition, judgment *core.Judgmen
 			samples = append(samples, rateSample{at: end, status: judgment.Status, id: judgment.ID})
 		}
 	} else {
-		samples = []rateSample{{at: end, status: judgment.Status}}
+		samples = []rateSample{{at: end, status: judgment.Status, id: judgment.ID}}
 	}
 	return samples
 }
@@ -181,12 +205,11 @@ func (m *Manager) percentageCondition(cond core.AlertCondition, judgment *core.J
 		if total == 0 {
 			return false
 		}
-		failurePct := float64(failed) * 100 / float64(total)
+		count := failed
 		if cond.Metric == "uptime_percent" {
-			value = 100 - failurePct
-		} else {
-			value = failurePct
+			count = total - failed
 		}
+		value = float64(count) * 100 / float64(total)
 	case "packet_loss_percent":
 		if judgment.Details == nil {
 			return false

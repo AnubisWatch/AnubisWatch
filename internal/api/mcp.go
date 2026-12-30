@@ -681,6 +681,9 @@ func (s *MCPServer) handleForceCheck(ctx context.Context, args json.RawMessage) 
 	if !mcpCanAccessWorkspace(ctx, soul.WorkspaceID) {
 		return nil, errAccessDenied
 	}
+	if s.probe == nil {
+		return nil, fmt.Errorf("probe engine not available")
+	}
 
 	return s.probe.ForceCheck(params.SoulID)
 }
@@ -785,6 +788,9 @@ func (s *MCPServer) handleAcknowledgeIncident(ctx context.Context, args json.Raw
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return nil, err
+	}
+	if s.alert == nil {
+		return nil, fmt.Errorf("alert manager not available")
 	}
 
 	user, _ := ctx.Value(mcpUserKey{}).(string)

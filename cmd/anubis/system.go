@@ -66,14 +66,16 @@ func selfHealth() {
 }
 
 func systemSouls(ctx context.Context, store *storage.CobaltDB) ([]*core.Soul, error) {
-	results, err := store.PrefixScan("")
+	results, err := store.SelectRecords(func(key string) bool {
+		return strings.Contains(key, "/souls/") || strings.HasPrefix(key, "souls/")
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	souls := make([]*core.Soul, 0)
-	for key, data := range results {
-		if data == nil || (!strings.Contains(key, "/souls/") && !strings.HasPrefix(key, "souls/")) {
+	for _, data := range results {
+		if data == nil {
 			continue
 		}
 		var soul core.Soul

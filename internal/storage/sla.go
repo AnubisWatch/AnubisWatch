@@ -189,10 +189,15 @@ func dailyRemainder(day *JudgmentSummary, hourly map[int64]*JudgmentSummary, fro
 func (db *CobaltDB) summariesByBucket(workspaceID, soulID string, res TimeResolution, from, to time.Time) (map[int64]*JudgmentSummary, error) {
 	prefix := fmt.Sprintf("%s/ts/%s/%s/", workspaceID, soulID, res)
 	startKey := fmt.Sprintf("%s%d", prefix, truncateToResolution(from, res).Unix())
-	endKey := fmt.Sprintf("%s%d", prefix, to.Unix())
+	// Bucket keys are integral seconds. Round the exclusive bound up.
+	endSecond := to.Unix()
+	if to.Nanosecond() != 0 {
+		endSecond++
+	}
+	endKey := fmt.Sprintf("%s%d", prefix, endSecond)
 	var results map[string][]byte
 	var err error
-	if len(startKey) == len(endKey) {
+	if from.Unix() >= 0 && to.Unix() >= 0 && len(startKey) == len(endKey) {
 		results, err = db.RangeScan(startKey, endKey)
 	} else {
 		results, err = db.PrefixScan(prefix) // decimal widths differ: lexical order breaks
@@ -203,7 +208,8 @@ func (db *CobaltDB) summariesByBucket(workspaceID, soulID string, res TimeResolu
 	out := make(map[int64]*JudgmentSummary, len(results))
 	for key, data := range results {
 		unix, err := strconv.ParseInt(key[strings.LastIndex(key, "/")+1:], 10, 64)
-		if err != nil || unix < from.Unix() || unix >= to.Unix() {
+		stamp := time.Unix(unix, 0)
+		if err != nil || stamp.Before(from) || !stamp.Before(to) {
 			continue
 		}
 		var s JudgmentSummary

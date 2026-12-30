@@ -2112,7 +2112,10 @@ func (db *CobaltDB) SaveSoul(ctx context.Context, soul *core.Soul) error {
 	}
 	key := fmt.Sprintf("%s/souls/%s", workspaceID, soul.ID)
 
-	data, _ := json.Marshal(soul)
+	data, err := json.Marshal(soul)
+	if err != nil {
+		return fmt.Errorf("encode soul: %w", err)
+	}
 
 	if err := db.Put(key, data); err != nil {
 		return err

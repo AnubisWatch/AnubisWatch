@@ -36,7 +36,10 @@ func (db *CobaltDB) SaveVerdict(ctx context.Context, v *core.Verdict) error {
 
 	key := fmt.Sprintf("%s/verdicts/%s", workspaceID, v.ID)
 
-	data, _ := json.Marshal(v)
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("encode %T: %w", v, err)
+	}
 
 	return db.Put(key, data)
 }
@@ -182,7 +185,13 @@ func (db *CobaltDB) SaveJourney(ctx context.Context, j *core.JourneyConfig) erro
 
 	key := fmt.Sprintf("%s/journeys/%s", workspaceID, j.ID)
 
-	data, _ := json.Marshal(j)
+	data, err := json.Marshal(j)
+	if err != nil {
+		return fmt.Errorf("encode %T: %w", j, err)
+	}
+	if err := db.Put(key, data); err != nil {
+		return err
+	}
 
 	// Update secondary index for O(1) GetJourneyNoCtx lookup.
 	// db.mu guards journeyIndex from concurrent mutation
@@ -192,7 +201,7 @@ func (db *CobaltDB) SaveJourney(ctx context.Context, j *core.JourneyConfig) erro
 	db.recordWorkspaceLocked(workspaceID)
 	db.mu.Unlock()
 
-	return db.Put(key, data)
+	return nil
 }
 
 // GetJourney retrieves a journey by ID
@@ -675,7 +684,10 @@ func (db *CobaltDB) ListRules(ctx context.Context, workspaceID string) ([]*core.
 // SaveRule saves an alert rule
 func (db *CobaltDB) SaveRule(ctx context.Context, rule *core.AlertRule) error {
 	key := fmt.Sprintf("default/rules/%s", rule.ID)
-	data, _ := json.Marshal(rule)
+	data, err := json.Marshal(rule)
+	if err != nil {
+		return fmt.Errorf("encode %T: %w", rule, err)
+	}
 	return db.Put(key, data)
 }
 
@@ -996,7 +1008,10 @@ func (db *CobaltDB) SaveAlertEvent(event *core.AlertEvent) error {
 	workspaceID := defaultWorkspace(event.WorkspaceID)
 	event.WorkspaceID = workspaceID
 	key := fmt.Sprintf("%s/alerts/events/%s/%d/%s", workspaceID, event.SoulID, event.Timestamp.UnixNano(), event.ID)
-	data, _ := json.Marshal(event)
+	data, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("encode %T: %w", event, err)
+	}
 	if err := db.Put(key, data); err != nil {
 		return err
 	}
@@ -1065,7 +1080,10 @@ func (db *CobaltDB) SaveIncident(incident *core.Incident) error {
 	workspaceID := defaultWorkspace(incident.WorkspaceID)
 	incident.WorkspaceID = workspaceID
 	key := fmt.Sprintf("%s/alerts/incidents/%s", workspaceID, incident.ID)
-	data, _ := json.Marshal(incident)
+	data, err := json.Marshal(incident)
+	if err != nil {
+		return fmt.Errorf("encode %T: %w", incident, err)
+	}
 	if err := db.Put(key, data); err != nil {
 		return err
 	}
@@ -1151,7 +1169,10 @@ func (db *CobaltDB) SaveStatusPage(page *core.StatusPage) error {
 	workspaceID := defaultWorkspace(page.WorkspaceID)
 	page.WorkspaceID = workspaceID
 	key := fmt.Sprintf("%s/statuspages/%s", workspaceID, page.ID)
-	data, _ := json.Marshal(page)
+	data, err := json.Marshal(page)
+	if err != nil {
+		return fmt.Errorf("encode %T: %w", page, err)
+	}
 	if err := db.Put(key, data); err != nil {
 		return err
 	}
@@ -1262,7 +1283,10 @@ func (db *CobaltDB) findStatusPageData(id string) ([]byte, error) {
 
 func (db *CobaltDB) SaveStatusPageSubscription(sub *core.StatusPageSubscription) error {
 	key := fmt.Sprintf("default/statuspages/subscriptions/%s", sub.ID)
-	data, _ := json.Marshal(sub)
+	data, err := json.Marshal(sub)
+	if err != nil {
+		return fmt.Errorf("encode %T: %w", sub, err)
+	}
 	return db.Put(key, data)
 }
 
@@ -1388,7 +1412,7 @@ func (db *CobaltDB) GetUptimeHistory(soulID string, days int) ([]core.UptimeDay,
 		}
 		for _, judgment := range judgments {
 			day := judgment.Timestamp.UTC().Format("2006-01-02")
-			if rawDays[day] && !sla.Overlaps(maintenance, judgment.Timestamp, judgment.Timestamp.Add(1)) {
+			if judgment.Status != core.SoulEmbalmed && rawDays[day] && !sla.Overlaps(maintenance, judgment.Timestamp, judgment.Timestamp.Add(1)) {
 				stats := dayStats[day]
 				stats.total++
 				if judgment.Status == core.SoulAlive {

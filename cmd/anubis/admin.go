@@ -16,7 +16,7 @@ import (
 //
 //	anubis admin reset-password [--email EMAIL] [--password-stdin] [--force]
 func adminCommand() {
-	if len(os.Args) < 3 || os.Args[2] != "reset-password" {
+	if len(os.Args) < 3 || os.Args[2] != "reset-password" || wantsHelp(os.Args[3:]) {
 		fmt.Println(`Usage: anubis admin reset-password [--email EMAIL] [--password-stdin] [--force] [--config FILE]
 
 Sets the local admin password in the data directory. Stop the server first:
@@ -26,7 +26,7 @@ members' passwords are changed in the dashboard.
 Cluster authentication uses replicated state; this local-file command refuses
 cluster configurations and stored consensus state. Restore quorum and use
 authenticated password rotation.`)
-		if len(os.Args) >= 3 && os.Args[2] != "--help" && os.Args[2] != "-h" {
+		if len(os.Args) >= 3 && !wantsHelp(os.Args[2:]) {
 			os.Exit(1)
 		}
 		return

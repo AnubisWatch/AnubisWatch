@@ -115,15 +115,24 @@ func (a StatusAnnouncement) PhaseAt(now time.Time) string {
 // and completed maintenance.
 const StatusIncidentHistoryWindow = 90 * 24 * time.Hour
 
-// PublicIncidentHistory returns the page's incidents that started or were
-// resolved within the history window, newest first.
+func (i StatusIncident) recentSince(cutoff time.Time) bool {
+	if i.IsActive() || !i.StartedAt.Before(cutoff) || (i.ResolvedAt != nil && !i.ResolvedAt.Before(cutoff)) {
+		return true
+	}
+	for _, update := range i.Updates {
+		if !update.UpdatedAt.Before(cutoff) {
+			return true
+		}
+	}
+	return false
+}
+
+// PublicIncidentHistory returns active or recently updated incidents, newest first.
 func PublicIncidentHistory(incidents []StatusIncident, now time.Time) []StatusIncident {
 	cutoff := now.Add(-StatusIncidentHistoryWindow)
 	out := make([]StatusIncident, 0, len(incidents))
 	for _, inc := range incidents {
-		recent := !inc.StartedAt.Before(cutoff) || inc.IsActive() ||
-			(inc.ResolvedAt != nil && !inc.ResolvedAt.Before(cutoff))
-		if recent {
+		if inc.recentSince(cutoff) {
 			out = append(out, inc)
 		}
 	}
@@ -156,14 +165,7 @@ func CompactStatusPage(page *StatusPage, now time.Time) int {
 	removed := 0
 	incidents := page.Incidents[:0:0]
 	for _, inc := range page.Incidents {
-		ended := inc.StartedAt
-		if inc.ResolvedAt != nil {
-			ended = *inc.ResolvedAt
-		}
-		if n := len(inc.Updates); n > 0 && inc.Updates[n-1].UpdatedAt.After(ended) {
-			ended = inc.Updates[n-1].UpdatedAt
-		}
-		if !inc.IsActive() && ended.Before(cutoff) {
+		if !inc.recentSince(cutoff) {
 			removed++
 			continue
 		}

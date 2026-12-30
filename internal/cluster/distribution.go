@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -21,8 +22,9 @@ type Distributor struct {
 	strategy DistributionStrategy
 
 	// Node load tracking
-	nodeLoads map[string]*NodeLoad
-	soulMap   map[string]string // soul ID -> node ID
+	nodeLoads   map[string]*NodeLoad
+	soulMap     map[string]string   // soul ID -> node ID
+	soulRegions map[string][]string // allowed regions retained across moves
 
 	// Configuration
 	rebalanceThreshold float64 // Load imbalance threshold
@@ -83,6 +85,7 @@ func NewDistributor(nodeID, region string, strategy DistributionStrategy, logger
 		strategy:           strategy,
 		nodeLoads:          make(map[string]*NodeLoad),
 		soulMap:            make(map[string]string),
+		soulRegions:        make(map[string][]string),
 		rebalanceThreshold: 0.2, // 20% imbalance threshold
 		rebalanceInterval:  5 * time.Minute,
 		failoverTimeout:    30 * time.Second,
@@ -198,7 +201,10 @@ func (d *Distributor) UpdateNodeLoad(nodeID string, cpu, memory float64, soulCou
 	if node, exists := d.nodeLoads[nodeID]; exists {
 		node.CPUUsage = cpu
 		node.MemoryUsage = memory
-		node.SoulCount = soulCount
+		// Keep the last valid count when only the load measurement failed.
+		if soulCount >= 0 {
+			node.SoulCount = soulCount
+		}
 		node.LastHeartbeat = time.Now()
 		node.Healthy = true
 	}
@@ -222,6 +228,9 @@ func (d *Distributor) AssignSoul(soul *core.Soul) (string, error) {
 
 	// Assign soul
 	d.soulMap[soul.ID] = selectedNode
+	if len(soul.Regions) > 0 {
+		d.soulRegions[soul.ID] = slices.Clone(soul.Regions)
+	}
 	if node, exists := d.nodeLoads[selectedNode]; exists {
 		node.SoulCount++
 	}
@@ -240,45 +249,45 @@ func (d *Distributor) UnassignSoul(soulID string) {
 	defer d.mu.Unlock()
 
 	if nodeID, exists := d.soulMap[soulID]; exists {
-		if node, nodeExists := d.nodeLoads[nodeID]; nodeExists {
+		if node, nodeExists := d.nodeLoads[nodeID]; nodeExists && node.SoulCount > 0 {
 			node.SoulCount--
 		}
 		delete(d.soulMap, soulID)
+		delete(d.soulRegions, soulID)
 	}
 }
 
 // ReassignSoul moves a soul to a different node
 func (d *Distributor) ReassignSoul(soulID string) error {
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.reassignSoulLocked(soulID)
+}
+
+func (d *Distributor) reassignSoulLocked(soulID string) error {
 	currentNode, exists := d.soulMap[soulID]
 	if !exists {
-		d.mu.Unlock()
 		return fmt.Errorf("soul not assigned: %s", soulID)
 	}
-	d.mu.Unlock()
-
-	// Unassign first
-	d.UnassignSoul(soulID)
-
-	// Note: Region-aware routing would require fetching the full soul object from storage.
-	// For now, we create a minimal soul object. The region field won't be set,
-	// so StrategyRegionAware will fall back to round-robin for this soul.
-	soul := &core.Soul{ID: soulID}
-
-	// Reassign
-	newNode, err := d.AssignSoul(soul)
-	if err != nil {
-		// Restore old assignment only if currentNode is still registered.
-		// Never re-attach a soul to an unregistered node, which would leave
-		// it permanently stranded even after healthy nodes join.
-		d.mu.Lock()
-		if node, exists := d.nodeLoads[currentNode]; exists {
-			d.soulMap[soulID] = currentNode
-			node.SoulCount++
-		}
-		d.mu.Unlock()
-		return err
+	// Keep the assignment and its restrictions together while selecting a replacement.
+	old := d.nodeLoads[currentNode]
+	counted := old != nil && old.SoulCount > 0
+	if counted {
+		old.SoulCount--
 	}
+	newNode := d.selectReplacement(&core.Soul{ID: soulID, Regions: d.soulRegions[soulID]}, currentNode)
+	if newNode == "" {
+		if counted {
+			old.SoulCount++
+		}
+		if old == nil {
+			delete(d.soulMap, soulID)
+			delete(d.soulRegions, soulID)
+		}
+		return fmt.Errorf("no healthy nodes available")
+	}
+	d.soulMap[soulID] = newNode
+	d.nodeLoads[newNode].SoulCount++
 
 	d.logger.Info("Soul reassigned",
 		"soul_id", soulID,
@@ -356,7 +365,8 @@ func (d *Distributor) failoverStaleNodes() {
 		staleNodes = append(staleNodes, nodeID)
 	}
 
-	var soulsToMove []string
+	type pendingMove struct{ soul, owner string }
+	var soulsToMove []pendingMove
 	if len(staleNodes) > 0 {
 		stale := make(map[string]bool, len(staleNodes))
 		for _, nodeID := range staleNodes {
@@ -364,7 +374,7 @@ func (d *Distributor) failoverStaleNodes() {
 		}
 		for soulID, nodeID := range d.soulMap {
 			if stale[nodeID] {
-				soulsToMove = append(soulsToMove, soulID)
+				soulsToMove = append(soulsToMove, pendingMove{soulID, nodeID})
 			}
 		}
 	}
@@ -373,19 +383,36 @@ func (d *Distributor) failoverStaleNodes() {
 	for _, nodeID := range staleNodes {
 		d.logger.Warn("Node missed its heartbeat and was marked unhealthy", "node_id", nodeID)
 	}
-	for _, soulID := range soulsToMove {
-		if err := d.ReassignSoul(soulID); err != nil {
+	for _, move := range soulsToMove {
+		// Recheck ownership and recovery atomically with the move.
+		d.mu.Lock()
+		owner := d.nodeLoads[move.owner]
+		if owner == nil || owner.Healthy || d.soulMap[move.soul] != move.owner {
+			d.mu.Unlock()
+			continue
+		}
+		err := d.reassignSoulLocked(move.soul)
+		d.mu.Unlock()
+		if err != nil {
 			d.logger.Error("Failed to reassign soul from a node that stopped heartbeating",
-				"soul_id", soulID, "error", err)
+				"soul_id", move.soul, "error", err)
 		}
 	}
 }
 
 // selectNodeForSoul selects the best node for a soul based on strategy
 func (d *Distributor) selectNodeForSoul(soul *core.Soul) string {
+	return d.selectReplacement(soul, "")
+}
+
+// Prefer another eligible node during reassignment, retaining the sole healthy owner.
+func (d *Distributor) selectReplacement(soul *core.Soul, current string) string {
 	var candidates []*NodeLoad
 
 	for _, node := range d.nodeLoads {
+		if len(soul.Regions) > 0 && !slices.Contains(soul.Regions, node.Region) {
+			continue
+		}
 		if node.Healthy && !d.nodeStale(node) {
 			candidates = append(candidates, node)
 		}
@@ -393,6 +420,9 @@ func (d *Distributor) selectNodeForSoul(soul *core.Soul) string {
 
 	if len(candidates) == 0 {
 		return ""
+	}
+	if current != "" && len(candidates) > 1 {
+		candidates = slices.DeleteFunc(candidates, func(n *NodeLoad) bool { return n.NodeID == current })
 	}
 
 	switch d.strategy {
@@ -426,14 +456,21 @@ func (d *Distributor) selectRoundRobin(candidates []*NodeLoad) string {
 
 // selectRegionAware prefers nodes in the same region
 func (d *Distributor) selectRegionAware(candidates []*NodeLoad, soul *core.Soul) string {
-	// First, try same region
+	// Prefer the soul's region, then the distributor's local region.
+	var preferred []*NodeLoad
 	var sameRegion []*NodeLoad
 	for _, node := range candidates {
+		if soul.Region != "" && node.Region == soul.Region {
+			preferred = append(preferred, node)
+		}
 		if node.Region == d.region {
 			sameRegion = append(sameRegion, node)
 		}
 	}
 
+	if len(preferred) > 0 {
+		return d.selectLoadBased(preferred)
+	}
 	// If same region nodes exist, pick least loaded
 	if len(sameRegion) > 0 {
 		return d.selectLoadBased(sameRegion)
@@ -541,6 +578,16 @@ func (d *Distributor) Rebuild(souls []*core.Soul, members []NodeLoad) map[string
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.soulMap = make(map[string]string, len(plan))
+	d.soulRegions = make(map[string][]string)
+	for _, soul := range souls {
+		if soul == nil || plan[soul.ID] == "" {
+			continue
+		}
+		// PlanOwnerSets keeps the first definition, including unrestricted ones.
+		if _, seen := d.soulRegions[soul.ID]; !seen {
+			d.soulRegions[soul.ID] = slices.Clone(soul.Regions)
+		}
+	}
 	counts := make(map[string]int, len(members))
 	for soulID, nodeID := range plan {
 		d.soulMap[soulID] = nodeID
@@ -602,7 +649,9 @@ func PlanOwnerSets(strategy DistributionStrategy, souls []*core.Soul, members []
 			ordered = append(ordered, soul)
 		}
 	}
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
+	// Count each Soul once, keeping the first definition as for members.
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
+	ordered = slices.CompactFunc(ordered, func(a, b *core.Soul) bool { return a.ID == b.ID })
 
 	counts := make(map[string]int, len(nodes))
 	leastLoaded := func(candidates []*NodeLoad) string {
@@ -792,6 +841,9 @@ func (d *Distributor) checkAndRebalance() {
 			// Find souls to move
 			for soulID, nodeID := range d.soulMap {
 				if nodeID == over.NodeID && !planned[soulID] {
+					if regions := d.soulRegions[soulID]; len(regions) > 0 && !slices.Contains(regions, under.Region) {
+						continue
+					}
 					moves = append(moves, SoulMove{
 						SoulID:   soulID,
 						FromNode: over.NodeID,
@@ -817,45 +869,35 @@ func (d *Distributor) checkAndRebalance() {
 			"overloaded", len(overloaded),
 			"underloaded", len(underloaded))
 
-		// Execute moves - use separate lock to avoid blocking other readers
-		// while moves are being executed
+		// Publish ownership under the same lock as the load counts. A later
+		// unassignment must not be overwritten by the rest of this plan.
+		for _, move := range moves {
+			d.executeMove(move)
+		}
+		callback := d.onRebalance
 		d.mu.Unlock()
 		for _, move := range moves {
-			if err := d.executeMove(move); err != nil {
-				d.logger.Error("Failed to execute move",
-					"soul_id", move.SoulID,
-					"error", err)
-			}
+			d.logger.Debug("Soul moved",
+				"soul_id", move.SoulID,
+				"from", move.FromNode,
+				"to", move.ToNode,
+				"reason", move.Reason)
 		}
-
-		d.mu.Lock()
-		callback := d.onRebalance
 
 		// Log rebalance completion before calling callback.
 		d.logger.Info("Rebalance moves completed",
 			"moves_executed", len(moves))
 
 		if callback != nil {
-			d.mu.Unlock()
 			callback(moves)
-			d.mu.Lock()
 		}
+		d.mu.Lock()
 	}
 }
 
-// executeMove executes a soul move
-func (d *Distributor) executeMove(move SoulMove) error {
-	d.mu.Lock()
+// executeMove updates ownership while the caller holds d.mu.
+func (d *Distributor) executeMove(move SoulMove) {
 	d.soulMap[move.SoulID] = move.ToNode
-	d.mu.Unlock()
-
-	d.logger.Debug("Soul moved",
-		"soul_id", move.SoulID,
-		"from", move.FromNode,
-		"to", move.ToNode,
-		"reason", move.Reason)
-
-	return nil
 }
 
 // SetCallbacks sets the distribution callbacks

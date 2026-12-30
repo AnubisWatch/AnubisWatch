@@ -433,8 +433,10 @@ func (f *AlertFilter) Matches(event *AlertEvent) bool {
 	case "soul_id":
 		value = event.SoulID
 	default:
-		if event.Details != nil {
-			value = event.Details[f.Field]
+		var found bool
+		value, found = event.Details[f.Field]
+		if !found && (f.Operator == "eq" || f.Operator == "in" || f.Operator == "contains") {
+			return false
 		}
 	}
 
@@ -546,6 +548,16 @@ func (r AlertRule) ValidateMetrics() error {
 func validateConditionMetrics(conds []AlertCondition, path string) error {
 	for i, cond := range conds {
 		field := fmt.Sprintf("%s[%d]", path, i)
+		switch {
+		case cond.Threshold < 0:
+			return &ValidationError{Field: field + ".threshold", Message: "threshold cannot be negative"}
+		case cond.Type == "status_for" && cond.Duration.Duration < 0:
+			return &ValidationError{Field: field + ".duration", Message: "duration cannot be negative"}
+		case (cond.Type == "failure_rate" || cond.Type == "percentage") && cond.Window.Duration < 0:
+			return &ValidationError{Field: field + ".window", Message: "window cannot be negative"}
+		case cond.Type == "compound" && cond.Logic == "at_least" && cond.Threshold > len(cond.SubConditions):
+			return &ValidationError{Field: field + ".threshold", Message: "threshold exceeds the number of conditions"}
+		}
 		var supported []string
 		switch cond.Type {
 		case "status_change", "status_for":

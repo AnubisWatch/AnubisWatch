@@ -31,9 +31,19 @@ func histIndex(valueMs float64) int {
 	if !(valueMs >= histMinMs) { // also NaN and negatives
 		return 0
 	}
-	i := int(math.Floor(math.Log(valueMs/histMinMs)/histLogGamma)) + 1
+	scaled := valueMs / histMinMs
+	if math.IsInf(scaled, 1) {
+		return histBuckets - 1
+	}
+	i := int(math.Floor(math.Log(scaled)/histLogGamma)) + 1
 	if i >= histBuckets {
-		i = histBuckets - 1
+		return histBuckets - 1
+	}
+	// Check the actual boundary when the logarithm lands one bucket off.
+	if valueMs < histMinMs*math.Pow(histGamma, float64(i-1)) {
+		i--
+	} else if i < histBuckets-1 && valueMs >= histMinMs*math.Pow(histGamma, float64(i)) {
+		i++
 	}
 	return i
 }
@@ -78,6 +88,10 @@ func (h *histogram) quantiles(ps ...float64) ([]float64, bool) {
 	out := make([]float64, len(ps))
 	for k, p := range ps {
 		rank := int(math.Ceil(p * float64(h.total)))
+		// A whole rank such as 7/100 can round just above 7 on multiplication.
+		if rank > 1 && float64(rank-1)/float64(h.total) >= p {
+			rank--
+		}
 		if rank < 1 {
 			rank = 1
 		}
