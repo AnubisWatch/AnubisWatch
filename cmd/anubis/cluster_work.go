@@ -648,6 +648,13 @@ func (w *clusterWork) handleEvent(ev clusterEvent) {
 	// A write whose answer got lost, for example to a change of leader, may
 	// take effect after this node reported it as failed. Channels and rules are
 	// therefore taken over from the log even when this node proposed them.
+	// Of its own incidents it takes only an acknowledgement or resolution it
+	// does not have yet.
+	case parts[1] == "alerts" && len(parts) == 4 && w.alerts != nil && local && parts[2] == "incidents":
+		var incident core.Incident
+		if cmd.Op == core.FSMSet && json.Unmarshal(cmd.Value, &incident) == nil {
+			w.alerts.LoadOwnIncident(&incident)
+		}
 	case parts[1] == "alerts" && len(parts) == 4 && w.alerts != nil && (!local || parts[2] == "channels" || parts[2] == "rules"):
 		if parts[2] == "outbox" {
 			w.applyPendingDelivery(parts[0], parts[3], cmd)

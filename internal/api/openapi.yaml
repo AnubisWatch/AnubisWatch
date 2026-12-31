@@ -1096,6 +1096,8 @@ paths:
           description: Acknowledged
         '404':
           $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: The incident is already resolved
       security:
       - BearerAuth: []
       summary: Acknowledge incident

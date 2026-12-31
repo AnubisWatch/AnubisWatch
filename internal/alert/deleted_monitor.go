@@ -1,6 +1,7 @@
 package alert
 
 import (
+	"errors"
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
@@ -71,7 +72,7 @@ func (m *Manager) closeIncidentsOfDeleted(consider func(*core.Incident) bool) {
 			updated.Status = core.IncidentResolved
 			updated.ResolvedAt = &now
 			updated.ResolvedBy = ResolvedMonitorDeleted
-		}, func() { m.stats.resolvedAlerts++ }); err != nil {
+		}, func() { m.stats.resolvedAlerts++ }); err != nil && !errors.Is(err, errAlreadyResolved) {
 			// Tried again with the next round; the others fail the same way.
 			return
 		}

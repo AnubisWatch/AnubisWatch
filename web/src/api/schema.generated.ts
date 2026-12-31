@@ -1972,6 +1972,13 @@ export interface paths {
                     content?: never;
                 };
                 404: components["responses"]["NotFoundError"];
+                /** @description The incident is already resolved */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;

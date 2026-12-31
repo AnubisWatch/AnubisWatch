@@ -58,11 +58,64 @@ func (m *Manager) LoadIncident(incident *core.Incident) {
 	}
 	m.mu.Lock()
 	if current := m.incidents[incident.ID]; current != nil {
+		if incidentStage(incident) < incidentStage(current) {
+			// Written before its node knew of the acknowledgement or
+			// resolution; that node writes the incident again.
+			m.mu.Unlock()
+			return
+		}
 		keepEscalation(incident, current)
 	}
 	m.incidents[incident.ID] = incident
 	delete(m.unsavedIncidents, incident.ID)
 	m.dropUnsavedTwinsLocked()
+	notify := m.incidentNotifier(incident)
+	m.mu.Unlock()
+	notify()
+}
+
+// incidentStage orders the statuses of an incident, which only move forward.
+func incidentStage(incident *core.Incident) int {
+	switch incident.Status {
+	case core.IncidentResolved:
+		return 2
+	case core.IncidentAcked:
+		return 1
+	}
+	return 0
+}
+
+// LoadOwnIncident compares an incident change of this node with what the
+// cluster committed. A later status is taken over: its answer was lost, so the
+// change was reported as failed and this node went on with the incident as it
+// was. An earlier one crossed a change made meanwhile and now stands in storage
+// in its place, so the incident is written again.
+func (m *Manager) LoadOwnIncident(incident *core.Incident) {
+	if incident == nil {
+		return
+	}
+	m.mu.Lock()
+	current := m.incidents[incident.ID]
+	if current == nil || incidentStage(incident) == incidentStage(current) {
+		m.mu.Unlock()
+		return
+	}
+	if incidentStage(incident) < incidentStage(current) {
+		again := listedIncident(current)
+		m.mu.Unlock()
+		if m.storage == nil {
+			return
+		}
+		err := m.storage.SaveIncident(again)
+		m.markIncidentSaved(again.ID, err)
+		if err != nil {
+			m.logger.Error("Failed to save incident", "incident_id", again.ID, "error", err)
+		}
+		return
+	}
+	incident.Events = current.Events // may have grown since
+	keepEscalation(incident, current)
+	m.incidents[incident.ID] = incident
 	notify := m.incidentNotifier(incident)
 	m.mu.Unlock()
 	notify()

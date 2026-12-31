@@ -42,6 +42,9 @@ func (s *lostAnswerStorage) SaveChannel(ch *core.AlertChannel) error {
 func (s *lostAnswerStorage) SaveRule(r *core.AlertRule) error {
 	return s.write(core.FSMSet, "rules/"+r.ID, r)
 }
+func (s *lostAnswerStorage) SaveIncidentDurable(i *core.Incident) error {
+	return s.write(core.FSMSet, "incidents/"+i.ID, i)
+}
 func (s *lostAnswerStorage) DeleteChannel(id, _ string) error {
 	return s.write(core.FSMDelete, "channels/"+id, nil)
 }
@@ -133,5 +136,60 @@ func TestChangeWithALostAnswerReachesTheNodeThatTookIt(t *testing.T) {
 		fails(m.RegisterRule(rule("new")))
 		settle()
 		check("created", "new")
+	}
+}
+
+// An acknowledgement or resolution whose answer was lost stayed unknown to the
+// node that took it: there the incident was open, elsewhere it was closed.
+func TestIncidentChangeWithALostAnswerReachesTheNodeThatTookIt(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	db, err := storage.NewEngine(core.StorageConfig{Path: t.TempDir()}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mgr, err := cluster.NewManager(core.NecropolisConfig{NodeName: "jackal-0"}, db, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, early := range []bool{true, false} {
+		work := &clusterWork{mgr: mgr, store: db, logger: logger, trigger: make(chan struct{}, 1)}
+		store := &lostAnswerStorage{alertStorageAdapter: &alertStorageAdapter{store: db, work: work}, early: early, lost: true,
+			apply: func(cmd core.FSMCommand) { work.handleEvent(clusterEvent{cmd: cmd}) }}
+		m := alert.NewManager(store, logger)
+		work.alerts = m
+		m.LoadIncident(&core.Incident{ID: "i", WorkspaceID: "default", Status: core.IncidentOpen,
+			Events: []core.AlertEvent{{ID: "e"}}})
+		var older []core.FSMCommand
+		check := func(want core.IncidentStatus) {
+			t.Helper()
+			got := m.ListIncidents()
+			if len(got) != 1 || got[0].Status != want || len(got[0].Events) != 1 {
+				t.Errorf("early=%v: incidents = %+v, want one that is %s with its event", early, got, want)
+			}
+		}
+		settle := func() {
+			for _, cmd := range store.late {
+				store.apply(cmd)
+				older = append(older, cmd)
+			}
+			store.late = nil
+		}
+		check(core.IncidentOpen)
+		if err := m.AcknowledgeIncident("i", "ops", "default"); !core.WriteOutcomeUnknown(err) {
+			t.Fatalf("error = %v, want an unknown outcome", err)
+		}
+		settle()
+		check(core.IncidentAcked)
+		if err := m.ResolveIncident("i", "ops", "default"); !core.WriteOutcomeUnknown(err) {
+			t.Fatalf("error = %v, want an unknown outcome", err)
+		}
+		settle()
+		check(core.IncidentResolved)
+		// Control: an older version arriving late does not reopen it.
+		if len(older) > 0 {
+			store.apply(older[0])
+		}
+		check(core.IncidentResolved)
 	}
 }

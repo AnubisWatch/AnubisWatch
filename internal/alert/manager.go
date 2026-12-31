@@ -3,6 +3,7 @@ package alert
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -2080,13 +2081,20 @@ func (m *Manager) AcknowledgeIncident(incidentID, userID, workspace string) erro
 	}, func() { m.stats.acknowledgedAlerts++ })
 }
 
-// ResolveIncident marks an incident as resolved
+var errAlreadyResolved = &core.ConflictError{Message: "the incident is already resolved"}
+
+// ResolveIncident marks an incident as resolved. One that is resolved already
+// keeps its time and who did it.
 func (m *Manager) ResolveIncident(incidentID, userID, workspace string) error {
-	return m.updateIncident(incidentID, workspace, func(incident *core.Incident, now time.Time) {
+	err := m.updateIncident(incidentID, workspace, func(incident *core.Incident, now time.Time) {
 		incident.Status = core.IncidentResolved
 		incident.ResolvedAt = &now
 		incident.ResolvedBy = userID
 	}, func() { m.stats.resolvedAlerts++ })
+	if errors.Is(err, errAlreadyResolved) {
+		return nil
+	}
+	return err
 }
 
 // DurableIncidentStore is implemented by storage whose SaveIncident may only
@@ -2117,6 +2125,14 @@ func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core
 		release()
 		return &core.NotFoundError{Entity: "incident", ID: incidentID}
 	}
+	// A page that is not up to date still offers the buttons. Acknowledging a
+	// resolved incident opened it again, and the next check announced a second
+	// recovery.
+	if incident.Status == core.IncidentResolved {
+		m.mu.RUnlock()
+		release()
+		return errAlreadyResolved
+	}
 	updated := *incident
 	updated.Events = append([]core.AlertEvent(nil), incident.Events...)
 	updated.Notes = append([]core.IncidentNote(nil), incident.Notes...)
@@ -2143,6 +2159,11 @@ func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core
 	if !ok {
 		current = &updated
 		m.incidents[incidentID] = current
+	} else if incidentStage(current) > incidentStage(&updated) {
+		// It was resolved while the acknowledgement was in flight.
+		m.mu.Unlock()
+		release()
+		return errAlreadyResolved
 	} else {
 		// Keep events appended and stages reached while the write was in
 		// flight.
