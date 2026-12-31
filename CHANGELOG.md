@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-31
+
 ### Fixed
 
 - Signing in opened the overview, whatever page had been asked for. A link to a monitor
