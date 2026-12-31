@@ -272,17 +272,14 @@ func soulsCommand() {
 	}
 	defer store.Close()
 
-	ctx := context.Background()
-
-	switch subcmd {
-	case "export":
-		exportSouls(store, ctx)
-	case "import":
-		importSouls(store, ctx)
-	case "add":
-		soulsAdd(store, ctx)
-	case "remove":
-		soulsRemove(store, ctx)
+	err = storedSoulsCommand(context.Background(), store, subcmd, os.Args[3:])
+	if errors.Is(err, errNoSouls) {
+		fmt.Println("No souls found in input file")
+		return
+	}
+	if err != nil {
+		_ = store.Close()
+		exitError(err)
 	}
 }
 
@@ -313,16 +310,6 @@ func checkSoulsOptions(subcmd string, args []string) error {
 		}
 	}
 	return nil
-}
-
-// exportSouls exports the stored souls to JSON or YAML
-func exportSouls(store *storage.CobaltDB, ctx context.Context) {
-	souls, err := store.ListSouls(ctx, "default", 0, 10000)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error listing souls: %v\n", err)
-		os.Exit(1)
-	}
-	writeSoulsExport(souls)
 }
 
 func writeSoulsExport(souls []*core.Soul) {
@@ -370,222 +357,4 @@ func writeSoulsExport(souls []*core.Soul) {
 	} else {
 		fmt.Println(string(output))
 	}
-}
-
-// importSouls imports souls from a JSON or YAML file
-func importSouls(store *storage.CobaltDB, ctx context.Context) {
-	replace := false
-	filePath := ""
-
-	for i := 3; i < len(os.Args); i++ {
-		switch os.Args[i] {
-		case "--replace":
-			replace = true
-		default:
-			if !strings.HasPrefix(os.Args[i], "-") {
-				filePath = os.Args[i]
-			}
-		}
-	}
-
-	if filePath == "" {
-		fmt.Fprintf(os.Stderr, "Error: no input file specified\n")
-		fmt.Println("Usage: anubis souls import [--replace] <file.json|file.yaml>")
-		os.Exit(1)
-	}
-
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error reading file: %v\n", err)
-		os.Exit(1)
-	}
-
-	var souls []*core.Soul
-	if strings.HasSuffix(filePath, ".yaml") || strings.HasSuffix(filePath, ".yml") {
-		if err := yaml.Unmarshal(data, &souls); err != nil {
-			fmt.Fprintf(os.Stderr, "Error parsing YAML: %v\n", err)
-			os.Exit(1)
-		}
-	} else {
-		if err := json.Unmarshal(data, &souls); err != nil {
-			fmt.Fprintf(os.Stderr, "Error parsing JSON: %v\n", err)
-			os.Exit(1)
-		}
-	}
-
-	if len(souls) == 0 {
-		fmt.Println("No souls found in input file")
-		return
-	}
-
-	for i, soul := range souls {
-		if soul == nil {
-			fmt.Fprintf(os.Stderr, "Error: soul at index %d is null\n", i)
-			os.Exit(1)
-		}
-	}
-
-	// If replace mode, delete existing souls first
-	if replace {
-		existing, _ := store.ListSouls(ctx, "default", 0, 10000)
-		for _, s := range existing {
-			if err := store.DeleteSoul(ctx, "default", s.ID); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: failed to delete soul %s: %v\n", s.ID, err)
-			}
-		}
-	}
-
-	imported := 0
-	skipped := 0
-	for _, soul := range souls {
-		if soul.ID == "" {
-			soul.ID = core.GenerateID()
-		}
-		if soul.WorkspaceID == "" {
-			soul.WorkspaceID = "default"
-		}
-		// A heartbeat soul needs a ping token; keep one the file carries.
-		_ = soul.EnsureHeartbeatToken()
-		soul.UpdatedAt = time.Now()
-		if soul.CreatedAt.IsZero() {
-			soul.CreatedAt = time.Now()
-		}
-
-		// Check if soul already exists
-		_, err := store.GetSoulNoCtx(soul.ID)
-		if err == nil && !replace {
-			skipped++
-			continue
-		}
-
-		if err := store.SaveSoul(ctx, soul); err != nil {
-			fmt.Fprintf(os.Stderr, "Error importing soul %q: %v\n", soul.Name, err)
-			continue
-		}
-		imported++
-	}
-
-	fmt.Printf("✓ Imported %d souls", imported)
-	if skipped > 0 {
-		fmt.Printf(", skipped %d (already exist)", skipped)
-	}
-	fmt.Println()
-	fmt.Println()
-	for _, soul := range souls {
-		fmt.Printf("  %s  %s (%s)\n", soul.ID, soul.Name, soul.Type)
-	}
-}
-
-// soulsAdd adds souls from a YAML/JSON file (merge mode)
-func soulsAdd(store *storage.CobaltDB, ctx context.Context) {
-	if len(os.Args) < 4 {
-		fmt.Fprintf(os.Stderr, "Usage: anubis souls add <file.yaml|file.json>\n")
-		os.Exit(1)
-	}
-
-	filePath := os.Args[3]
-
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error reading file: %v\n", err)
-		os.Exit(1)
-	}
-
-	var souls []*core.Soul
-	if strings.HasSuffix(filePath, ".yaml") || strings.HasSuffix(filePath, ".yml") {
-		if err := yaml.Unmarshal(data, &souls); err != nil {
-			fmt.Fprintf(os.Stderr, "Error parsing YAML: %v\n", err)
-			os.Exit(1)
-		}
-	} else {
-		if err := json.Unmarshal(data, &souls); err != nil {
-			fmt.Fprintf(os.Stderr, "Error parsing JSON: %v\n", err)
-			os.Exit(1)
-		}
-	}
-
-	if len(souls) == 0 {
-		fmt.Println("No souls found in input file")
-		return
-	}
-
-	for i, soul := range souls {
-		if soul == nil {
-			fmt.Fprintf(os.Stderr, "Error: soul at index %d is null\n", i)
-			os.Exit(1)
-		}
-	}
-
-	added := 0
-	skipped := 0
-	for _, soul := range souls {
-		if soul.ID == "" {
-			soul.ID = core.GenerateID()
-		}
-		if soul.WorkspaceID == "" {
-			soul.WorkspaceID = "default"
-		}
-		// A heartbeat soul needs a ping token; keep one the file carries.
-		_ = soul.EnsureHeartbeatToken()
-		soul.UpdatedAt = time.Now()
-		if soul.CreatedAt.IsZero() {
-			soul.CreatedAt = time.Now()
-		}
-
-		// Skip if soul already exists
-		_, err := store.GetSoulNoCtx(soul.ID)
-		if err == nil {
-			skipped++
-			continue
-		}
-
-		if err := store.SaveSoul(ctx, soul); err != nil {
-			fmt.Fprintf(os.Stderr, "Error saving soul %q: %v\n", soul.Name, err)
-			continue
-		}
-		added++
-	}
-
-	fmt.Printf("✓ Added %d souls", added)
-	if skipped > 0 {
-		fmt.Printf(", skipped %d (already exist)", skipped)
-	}
-	fmt.Println()
-}
-
-// soulsRemove removes a soul by name or ID
-func soulsRemove(store *storage.CobaltDB, ctx context.Context) {
-	if len(os.Args) < 4 {
-		fmt.Fprintf(os.Stderr, "Usage: anubis souls remove <name|id>\n")
-		os.Exit(1)
-	}
-
-	nameOrID := os.Args[3]
-
-	// List all souls to find the match
-	souls, err := store.ListSouls(ctx, "default", 0, 10000)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error listing souls: %v\n", err)
-		os.Exit(1)
-	}
-
-	var targetSoul *core.Soul
-	for _, s := range souls {
-		if s.ID == nameOrID || s.Name == nameOrID {
-			targetSoul = s
-			break
-		}
-	}
-
-	if targetSoul == nil {
-		fmt.Fprintf(os.Stderr, "Error: soul '%s' not found\n", nameOrID)
-		os.Exit(1)
-	}
-
-	if err := store.DeleteSoul(ctx, "default", targetSoul.ID); err != nil {
-		fmt.Fprintf(os.Stderr, "Error deleting soul: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("✓ Soul removed: %s (%s)\n", targetSoul.Name, targetSoul.ID)
 }

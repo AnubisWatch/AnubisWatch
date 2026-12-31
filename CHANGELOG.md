@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-31
+
+### Fixed
+
+- `anubis souls import --replace` on a stopped server deleted the monitors before it
+  looked at the file, so one bad entry lost monitors and the command still reported
+  success. Nothing is removed any more unless every entry was saved.
+- On a stopped server, `souls import` and `souls add` stored monitors that cannot run,
+  added a second copy of monitors listed without an ID, and `--replace` gave those a new
+  ID, which cut them off from their history. Both now follow the running server's rules.
+- `souls remove <name>` on a stopped server removed the first of several monitors with
+  that name. It now asks for the ID, and `souls export` no longer stops at 10,000.
+- `souls add` and `souls import`: monitors listed without `enabled` were added switched
+  off. They are now on, as in the API. `--config` works in front of the file name.
+
 ## [0.6.9] - 2026-12-31
 
 ### Fixed

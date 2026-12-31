@@ -105,19 +105,9 @@ func liveSoulsCommand(subcmd string, args []string) error {
 		return nil
 	}
 
-	replace, arg := false, ""
-	for _, a := range args {
-		switch {
-		case a == "--replace" && subcmd == "import":
-			replace = true
-		case !strings.HasPrefix(a, "-") && arg == "":
-			arg = a
-		default:
-			return fmt.Errorf("unexpected argument %q; see anubis souls", a)
-		}
-	}
-	if arg == "" {
-		return fmt.Errorf("anubis souls %s needs an argument; see anubis souls", subcmd)
+	arg, replace, err := parseSoulsArgs(subcmd, args)
+	if err != nil {
+		return err
 	}
 	token := getAPIToken()
 	if token == "" {
@@ -134,16 +124,47 @@ func liveSoulsCommand(subcmd string, args []string) error {
 	return api.load(souls, replace)
 }
 
+// parseSoulsArgs returns the file or name given to a subcommand, and whether
+// import is to replace.
+func parseSoulsArgs(subcmd string, args []string) (arg string, replace bool, err error) {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--config" || a == "-c": // read by loadLocalCLIConfig
+			i++
+		case strings.HasPrefix(a, "--config="):
+		case a == "--replace" && subcmd == "import":
+			replace = true
+		case !strings.HasPrefix(a, "-") && arg == "":
+			arg = a
+		default:
+			return "", false, fmt.Errorf("unexpected argument %q; see anubis souls", a)
+		}
+	}
+	if arg == "" {
+		return "", false, fmt.Errorf("anubis souls %s needs an argument; see anubis souls", subcmd)
+	}
+	return arg, replace, nil
+}
+
+var errNoSouls = errors.New("no souls in the file")
+
+// readSoulsFile reads a JSON or YAML list. As in the API, a soul is enabled
+// unless the file says otherwise.
 func readSoulsFile(path string) ([]*core.Soul, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- the file the user named
 	if err != nil {
 		return nil, err
 	}
-	var souls []*core.Soul
+	unmarshal := json.Unmarshal
 	if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {
-		err = yaml.Unmarshal(data, &souls)
-	} else {
-		err = json.Unmarshal(data, &souls)
+		unmarshal = yaml.Unmarshal
+	}
+	var souls []*core.Soul
+	var presence []*struct {
+		Enabled *bool `json:"enabled" yaml:"enabled"`
+	}
+	if err = unmarshal(data, &souls); err == nil {
+		err = unmarshal(data, &presence)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
@@ -152,14 +173,42 @@ func readSoulsFile(path string) ([]*core.Soul, error) {
 		if soul == nil {
 			return nil, fmt.Errorf("soul at index %d is null", i)
 		}
+		if presence[i].Enabled == nil {
+			soul.Enabled = true
+		}
 	}
 	if len(souls) == 0 {
-		return nil, fmt.Errorf("no souls in %s", path)
+		return nil, fmt.Errorf("%s: %w", path, errNoSouls)
 	}
 	return souls, nil
 }
 
+// soulTarget is where souls are loaded into or removed from: the running
+// server (soulAPI) or, while it is stopped, its data (storedSouls).
+type soulTarget interface {
+	list() ([]judgeSoul, error)
+	// send creates (POST), updates (PUT) or deletes (DELETE) one soul.
+	send(method, id string, soul *core.Soul) error
+}
+
 type soulAPI struct{ url, token string }
+
+func (a soulAPI) list() ([]judgeSoul, error) {
+	souls, err := fetchJudgeSouls(a.url, a.token)
+	for i := range souls {
+		souls[i].WorkspaceID = "" // the server works in the session's own
+	}
+	return souls, err
+}
+
+func (a soulAPI) remove(nameOrID string) error { return removeSoul(a, nameOrID) }
+
+func (a soulAPI) load(souls []*core.Soul, replace bool) error {
+	for _, soul := range souls {
+		soul.WorkspaceID = ""
+	}
+	return loadSouls(a, souls, replace)
+}
 
 func (a soulAPI) send(method, id string, soul *core.Soul) error {
 	var body []byte
@@ -200,8 +249,8 @@ func (a soulAPI) send(method, id string, soul *core.Soul) error {
 	}
 }
 
-func (a soulAPI) remove(nameOrID string) error {
-	souls, err := fetchJudgeSouls(a.url, a.token)
+func removeSoul(target soulTarget, nameOrID string) error {
+	souls, err := target.list()
 	if err != nil {
 		return err
 	}
@@ -226,18 +275,18 @@ func (a soulAPI) remove(nameOrID string) error {
 		}
 		return fmt.Errorf("%d souls are named '%s'; remove one by its ID: %s", len(found), nameOrID, strings.Join(ids, ", "))
 	}
-	if err := a.send(http.MethodDelete, found[0].ID, nil); err != nil {
+	if err := target.send(http.MethodDelete, found[0].ID, nil); err != nil {
 		return err
 	}
 	fmt.Printf("✓ Soul removed: %s (%s)\n", found[0].Name, found[0].ID)
 	return nil
 }
 
-// load adds souls that the server does not have, matched by ID, else by name.
+// loadSouls adds souls that the target does not have, matched by ID, else by name.
 // With replace it also updates those it has, which keeps their history, and
 // then removes the ones missing from souls, unless something failed before.
-func (a soulAPI) load(souls []*core.Soul, replace bool) error {
-	existing, err := fetchJudgeSouls(a.url, a.token)
+func loadSouls(target soulTarget, souls []*core.Soul, replace bool) error {
+	existing, err := target.list()
 	if err != nil {
 		return err
 	}
@@ -253,7 +302,9 @@ func (a soulAPI) load(souls []*core.Soul, replace bool) error {
 		}
 	}
 	match(func(s *core.Soul, have judgeSoul) bool { return s.ID != "" && s.ID == have.ID })
-	match(func(s *core.Soul, have judgeSoul) bool { return s.Name == have.Name })
+	match(func(s *core.Soul, have judgeSoul) bool {
+		return s.Name == have.Name && s.WorkspaceID == have.WorkspaceID
+	})
 
 	added, updated, skipped, removed, failed := 0, 0, 0, 0, 0
 	report := func(name string, err error, count *int) {
@@ -267,9 +318,9 @@ func (a soulAPI) load(souls []*core.Soul, replace bool) error {
 	for i, soul := range souls {
 		switch {
 		case matches[i] == "":
-			report(soul.Name, a.send(http.MethodPost, "", soul), &added)
+			report(soul.Name, target.send(http.MethodPost, "", soul), &added)
 		case replace:
-			report(soul.Name, a.send(http.MethodPut, matches[i], soul), &updated)
+			report(soul.Name, target.send(http.MethodPut, matches[i], soul), &updated)
 		default:
 			skipped++
 		}
@@ -277,7 +328,7 @@ func (a soulAPI) load(souls []*core.Soul, replace bool) error {
 	if replace && failed == 0 {
 		for _, have := range existing {
 			if !used[have.ID] {
-				report(have.Name, a.send(http.MethodDelete, have.ID, nil), &removed)
+				report(have.Name, target.send(http.MethodDelete, have.ID, nil), &removed)
 			}
 		}
 	}
