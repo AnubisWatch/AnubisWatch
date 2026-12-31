@@ -2762,6 +2762,10 @@ func (s *RESTServer) handleAcknowledgeIncident(ctx *Context) error {
 	userID := ctx.User.ID
 
 	if err := s.alert.AcknowledgeIncident(id, userID, ctx.Workspace); err != nil {
+		var conflict *core.ConflictError
+		if errors.As(err, &conflict) {
+			return ctx.Error(http.StatusConflict, conflict.Message)
+		}
 		if isNotFoundError(err) {
 			return ctx.Error(http.StatusNotFound, "incident not found")
 		}

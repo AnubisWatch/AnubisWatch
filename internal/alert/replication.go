@@ -68,6 +68,29 @@ func (m *Manager) LoadIncident(incident *core.Incident) {
 	notify()
 }
 
+// LoadOwnIncident takes over an incident change of this node that the cluster
+// committed after its answer was lost: the change was reported as failed and
+// this node went on with the incident as it was. Statuses only move forward, so
+// a version older than the current one is ignored.
+func (m *Manager) LoadOwnIncident(incident *core.Incident) {
+	if incident == nil {
+		return
+	}
+	stage := map[core.IncidentStatus]int{core.IncidentAcked: 1, core.IncidentResolved: 2}
+	m.mu.Lock()
+	current := m.incidents[incident.ID]
+	if current == nil || stage[incident.Status] <= stage[current.Status] {
+		m.mu.Unlock()
+		return
+	}
+	incident.Events = current.Events // may have grown since
+	keepEscalation(incident, current)
+	m.incidents[incident.ID] = incident
+	notify := m.incidentNotifier(incident)
+	m.mu.Unlock()
+	notify()
+}
+
 // Resync reloads channels, rules and incidents from storage, replacing
 // the channel and rule sets. A clustered node calls it after a snapshot
 // replaced its keyspace, which no per-record update describes.
