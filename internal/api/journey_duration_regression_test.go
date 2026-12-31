@@ -20,7 +20,7 @@ func TestJourneyRejectsBareNumberDurations(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"name":"j","steps":[{"name":"s","target":"https://x"}],`+body+`}`), &j); err != nil {
 			t.Fatal(err)
 		}
-		err := validateJourneyForAPI(&j)
+		err := ValidateJourney(&j)
 		if (err == nil) != (want == "") || (err != nil && !strings.Contains(err.Error(), want)) {
 			t.Errorf("%s: %v", body, err)
 		}

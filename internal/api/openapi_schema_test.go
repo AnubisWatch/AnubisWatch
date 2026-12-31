@@ -157,7 +157,7 @@ var requiredNeverNull = map[string]bool{
 	"AlertRule.conditions":    true, // core.AlertRule.Validate rejects an empty list
 	"AlertRule.channels":      true, // core.AlertRule.Validate rejects an empty list
 	"AlertChannel.config":     true, // redactChannelConfig returns {} for nil
-	"Journey.steps":           true, // validateJourneyForAPI rejects an empty list
+	"Journey.steps":           true, // ValidateJourney rejects an empty list
 	"JourneyListItem.steps":   true, // as Journey.steps
 	"SLAResponse.souls":       true, // built with make
 	"SoulUptime.windows":      true, // built as a literal map

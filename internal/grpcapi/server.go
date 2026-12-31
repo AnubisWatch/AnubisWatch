@@ -719,6 +719,41 @@ func pbJourneySteps(steps []*v1.JourneyStep) []core.JourneyStep {
 	return converted
 }
 
+// checkJourneySteps refuses step settings gRPC cannot store. They used to be
+// dropped, so a check the caller relied on never ran.
+func checkJourneySteps(steps []*v1.JourneyStep) error {
+	for i, step := range steps {
+		if step != nil && (len(step.Config) > 0 || step.ContinueOnFailure) {
+			return status.Errorf(codes.InvalidArgument, "journey step %d: config and continue_on_failure are not supported over gRPC; use the REST API", i+1)
+		}
+	}
+	return nil
+}
+
+// updateJourneySteps applies steps read over gRPC. They do not carry all
+// settings, such as the request body and assertions; a step that keeps its name
+// and type keeps those.
+func updateJourneySteps(old []core.JourneyStep, sent []*v1.JourneyStep) []core.JourneyStep {
+	steps := pbJourneySteps(sent)
+	used := make([]bool, len(old))
+	for i := range steps {
+		for k, before := range old {
+			if used[k] || before.Name != steps[i].Name || before.Type != steps[i].Type {
+				continue
+			}
+			used[k] = true
+			timeout := steps[i].Timeout
+			if int32(timeout.Seconds()) == int32(before.Timeout.Seconds()) {
+				timeout = before.Timeout // gRPC shows whole seconds
+			}
+			before.Target, before.Timeout = steps[i].Target, timeout
+			steps[i] = before
+			break
+		}
+	}
+	return steps
+}
+
 func pbToJourneyConfig(req *v1.CreateJourneyRequest) *core.JourneyConfig {
 	now := time.Now()
 	return &core.JourneyConfig{
@@ -844,7 +879,7 @@ func applyJourneyUpdates(journey *core.JourneyConfig, req *v1.UpdateJourneyReque
 		journey.Enabled = *req.Enabled
 	}
 	if req.Steps != nil {
-		journey.Steps = pbJourneySteps(req.Steps)
+		journey.Steps = updateJourneySteps(journey.Steps, req.Steps)
 	}
 	journey.UpdatedAt = time.Now()
 }
@@ -1881,6 +1916,12 @@ func (s *Server) CreateJourney(ctx context.Context, req *v1.CreateJourneyRequest
 
 	journey := pbToJourneyConfig(req)
 	journey.WorkspaceID = workspace
+	if err := checkJourneySteps(req.Steps); err != nil {
+		return nil, err
+	}
+	if err := api.ValidateJourney(journey); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 
 	if err := s.store.SaveJourneyNoCtx(journey); err != nil {
 		return nil, writeError(err, "failed to create journey")
@@ -1914,9 +1955,17 @@ func (s *Server) UpdateJourney(ctx context.Context, req *v1.UpdateJourneyRequest
 		return nil, status.Error(codes.PermissionDenied, "access denied: journey belongs to another workspace")
 	}
 
+	if err := checkJourneySteps(req.Steps); err != nil {
+		return nil, err
+	}
 	incoming := *api.RedactJourney(existing)
 	applyJourneyUpdates(&incoming, req)
 	if err := api.MergeJourneySecrets(existing, &incoming); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	// A journey stored before the rules applied here can still be renamed or
+	// switched off.
+	if err := api.ValidateJourney(&incoming); err != nil && api.ValidateJourney(api.RedactJourney(existing)) == nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if err := s.store.SaveJourneyNoCtx(&incoming); err != nil {
