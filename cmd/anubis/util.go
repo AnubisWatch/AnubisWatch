@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -121,6 +122,11 @@ func loadLocalCLIConfig() (*core.Config, error) {
 func getAPIURL() string {
 	host := os.Getenv("ANUBIS_HOST")
 	port := os.Getenv("ANUBIS_PORT")
+	// Kubernetes sets ANUBIS_PORT=tcp://<ip>:<port> in every pod next to a
+	// Service named "anubis". The server ignores what is not a number too.
+	if _, err := strconv.Atoi(port); err != nil {
+		port = ""
+	}
 	scheme := "http"
 	if host == "" || port == "" {
 		if cfg := loadCLIConfig(); cfg != nil {
