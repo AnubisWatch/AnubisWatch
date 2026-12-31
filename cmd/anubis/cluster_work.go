@@ -645,7 +645,10 @@ func (w *clusterWork) handleEvent(ev clusterEvent) {
 	switch {
 	case parts[1] == "souls", parts[1] == "journeys":
 		w.Trigger()
-	case parts[1] == "alerts" && len(parts) == 4 && w.alerts != nil && !local:
+	// A write whose answer got lost, for example to a change of leader, may
+	// take effect after this node reported it as failed. Channels and rules are
+	// therefore taken over from the log even when this node proposed them.
+	case parts[1] == "alerts" && len(parts) == 4 && w.alerts != nil && (!local || parts[2] == "channels" || parts[2] == "rules"):
 		if parts[2] == "outbox" {
 			w.applyPendingDelivery(parts[0], parts[3], cmd)
 			return

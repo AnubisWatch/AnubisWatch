@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-31
+
+### Fixed
+
+- A heartbeat monitor turned on again after a long pause, or given a shorter interval,
+  reported an outage at once. Its job now gets a full interval for the next ping.
+- A rule about a change, such as "from alive to dead", missed one that happened while
+  the server restarted or the monitor moved to another cluster server.
+- Cluster: when the leader changed while a rule or channel was being saved, the server
+  that took the change could go on without it although the cluster had saved it. Saving
+  the rule again then made two, and every alert was sent twice.
+- A channel that takes only critical alerts was told of an outage but never of its
+  end.
+
 ## [0.6.6] - 2026-12-31
 
 ### Fixed

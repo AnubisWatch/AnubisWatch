@@ -365,10 +365,13 @@ func (m *Manager) RegisterChannel(channel *core.AlertChannel) error {
 			// In a cluster the save is the replicated write; keeping a channel
 			// only this node knows about would make nodes disagree, so undo it
 			// and let the caller report the failure.
+			// A changed entry is the cluster's: it did take the write.
 			m.mu.Lock()
-			if hadPrevious {
+			switch {
+			case m.channels[channel.ID] != channel:
+			case hadPrevious:
 				m.channels[channel.ID] = previous
-			} else {
+			default:
 				delete(m.channels, channel.ID)
 			}
 			m.mu.Unlock()
@@ -459,9 +462,11 @@ func (m *Manager) RegisterRule(rule *core.AlertRule) error {
 			// Undo, as RegisterChannel does: an unsaved rule must not fire on
 			// this node alone.
 			m.mu.Lock()
-			if hadPrevious {
+			switch {
+			case m.rules[rule.ID] != rule:
+			case hadPrevious:
 				m.rules[rule.ID] = previous
-			} else {
+			default:
 				delete(m.rules, rule.ID)
 			}
 			m.mu.Unlock()
@@ -651,7 +656,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 					m.resolveWithOutbox(rule, soul, rulePrev, judgment)
 					continue
 				}
-				if escalated, resolved := m.autoResolveOpenIncident(rule, soul); resolved {
+				if escalated, severity, resolved := m.autoResolveOpenIncident(rule, soul); resolved {
 					// One recovery belongs to each incident, even if another
 					// incident recovered inside the rule's cooldown window.
 					event := &core.AlertEvent{
@@ -659,7 +664,7 @@ func (m *Manager) ProcessJudgment(soul *core.Soul, prevStatus core.SoulStatus, j
 						SoulName: soul.Name, SoulType: soul.Type, WorkspaceID: soul.WorkspaceID,
 						Status: core.SoulAlive, PrevStatus: rulePrev, Judgment: judgment,
 						Message: judgment.Message, Details: m.extractDetails(judgment),
-						Severity: core.SeverityInfo, Timestamp: time.Now().UTC(), AlsoNotify: escalated,
+						Severity: core.SeverityInfo, Timestamp: time.Now().UTC(), AlsoNotify: escalated, Recovered: severity,
 					}
 					m.enqueueRecovery(rule, event)
 					m.forgetFailures(rule.ID, soul)
@@ -954,7 +959,7 @@ func (m *Manager) recordIncident(rule *core.AlertRule, soul *core.Soul, event *c
 // recovery. It returns the channels the incidents were escalated to. A
 // clustered node that cannot save this leaves the incident open: the next
 // healthy check, here or on the node that takes over, resolves it.
-func (m *Manager) autoResolveOpenIncident(rule *core.AlertRule, soul *core.Soul) (escalated []string, resolved bool) {
+func (m *Manager) autoResolveOpenIncident(rule *core.AlertRule, soul *core.Soul) (escalated []string, severity core.Severity, resolved bool) {
 	m.mu.Lock()
 	var open []*core.Incident
 	for _, inc := range m.incidents {
@@ -966,10 +971,10 @@ func (m *Manager) autoResolveOpenIncident(rule *core.AlertRule, soul *core.Soul)
 	for _, target := range open {
 		if m.autoResolveIncident(target) {
 			escalated = append(escalated, escalatedChannels(rule, target)...)
-			resolved = true
+			severity, resolved = target.Severity, true
 		}
 	}
-	return escalated, resolved
+	return escalated, severity, resolved
 }
 
 func (m *Manager) autoResolveIncident(target *core.Incident) bool {
