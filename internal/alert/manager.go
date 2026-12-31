@@ -2159,6 +2159,11 @@ func (m *Manager) updateIncident(incidentID, workspace string, mutate func(*core
 	if !ok {
 		current = &updated
 		m.incidents[incidentID] = current
+	} else if incidentStage(current) > incidentStage(&updated) {
+		// It was resolved while the acknowledgement was in flight.
+		m.mu.Unlock()
+		release()
+		return errAlreadyResolved
 	} else {
 		// Keep events appended and stages reached while the write was in
 		// flight.
