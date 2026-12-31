@@ -736,6 +736,7 @@ paths:
       security:
       - BearerAuth: []
       summary: Update channel
+      description: An omitted enabled keeps the stored value.
       tags:
       - Alerts
   /api/v1/channels/{id}/test:
@@ -1228,6 +1229,7 @@ paths:
       security:
       - BearerAuth: []
       summary: Update journey
+      description: An omitted enabled keeps the stored value.
       tags:
       - Journeys
   /api/v1/journeys/{id}/run:
@@ -1532,6 +1534,7 @@ paths:
       security:
       - BearerAuth: []
       summary: Update rule
+      description: An omitted enabled keeps the stored value.
       tags:
       - Alerts
   /api/v1/souls:

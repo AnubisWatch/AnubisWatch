@@ -68,14 +68,14 @@ func (s *RESTServer) handleListJourneys(ctx *Context) error {
 // handleCreateJourney creates a new journey
 func (s *RESTServer) handleCreateJourney(ctx *Context) error {
 	var journey core.JourneyConfig
-	enabledSet, err := ctx.bindCreate(&journey)
+	enabledSet, err := ctx.bindEnabled(&journey)
 	if err != nil {
 		return ctx.Error(http.StatusBadRequest, "invalid journey data")
 	}
 	if !enabledSet {
 		journey.Enabled = true
 	}
-	if err := validateJourneyForAPI(&journey); err != nil {
+	if err := ValidateJourney(&journey); err != nil {
 		return ctx.Error(http.StatusBadRequest, err.Error())
 	}
 
@@ -127,10 +127,14 @@ func (s *RESTServer) handleUpdateJourney(ctx *Context) error {
 	}
 
 	var journey core.JourneyConfig
-	if err := ctx.Bind(&journey); err != nil {
+	enabledSet, err := ctx.bindEnabled(&journey)
+	if err != nil {
 		return ctx.Error(http.StatusBadRequest, "invalid journey data")
 	}
-	if err := validateJourneyForAPI(&journey); err != nil {
+	if !enabledSet {
+		journey.Enabled = existing.Enabled
+	}
+	if err := ValidateJourney(&journey); err != nil {
 		return ctx.Error(http.StatusBadRequest, err.Error())
 	}
 
@@ -206,7 +210,9 @@ func (s *RESTServer) handleRunJourney(ctx *Context) error {
 	})
 }
 
-func validateJourneyForAPI(journey *core.JourneyConfig) error {
+// ValidateJourney fills in the defaults of a journey sent through an API and
+// checks it.
+func ValidateJourney(journey *core.JourneyConfig) error {
 	if journey.Name == "" {
 		return fmt.Errorf("journey name is required")
 	}

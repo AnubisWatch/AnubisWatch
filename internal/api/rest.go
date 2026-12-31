@@ -1922,7 +1922,7 @@ func withDelivery(dto *redactedChannelDTO, deliveries map[string]core.AlertChann
 
 func (s *RESTServer) handleCreateChannel(ctx *Context) error {
 	var channel core.AlertChannel
-	enabledSet, err := ctx.bindCreate(&channel)
+	enabledSet, err := ctx.bindEnabled(&channel)
 	if err != nil {
 		return ctx.Error(http.StatusBadRequest, "invalid channel data")
 	}
@@ -1972,7 +1972,8 @@ func (s *RESTServer) handleGetChannel(ctx *Context) error {
 func (s *RESTServer) handleUpdateChannel(ctx *Context) error {
 	id := ctx.Params["id"]
 	var channel core.AlertChannel
-	if err := ctx.Bind(&channel); err != nil {
+	enabledSet, err := ctx.bindEnabled(&channel)
+	if err != nil {
 		return ctx.Error(http.StatusBadRequest, "invalid channel data")
 	}
 
@@ -1989,6 +1990,9 @@ func (s *RESTServer) handleUpdateChannel(ctx *Context) error {
 		return ctx.Error(http.StatusForbidden, "access denied: channel belongs to another workspace")
 	}
 
+	if !enabledSet {
+		channel.Enabled = existing.Enabled
+	}
 	channel.ID = id
 	channel.WorkspaceID = ctx.Workspace
 	channel.CreatedAt = existing.CreatedAt
@@ -2112,7 +2116,7 @@ func (s *RESTServer) channelExists(workspace string) func(id string) bool {
 
 func (s *RESTServer) handleCreateRule(ctx *Context) error {
 	var rule core.AlertRule
-	enabledSet, err := ctx.bindCreate(&rule)
+	enabledSet, err := ctx.bindEnabled(&rule)
 	if err != nil {
 		return ctx.Error(http.StatusBadRequest, "invalid rule data")
 	}
@@ -2162,7 +2166,8 @@ func (s *RESTServer) handleGetRule(ctx *Context) error {
 func (s *RESTServer) handleUpdateRule(ctx *Context) error {
 	id := ctx.Params["id"]
 	var rule core.AlertRule
-	if err := ctx.Bind(&rule); err != nil {
+	enabledSet, err := ctx.bindEnabled(&rule)
+	if err != nil {
 		return ctx.Error(http.StatusBadRequest, "invalid rule data")
 	}
 
@@ -2179,6 +2184,9 @@ func (s *RESTServer) handleUpdateRule(ctx *Context) error {
 		return ctx.Error(http.StatusForbidden, "access denied: rule belongs to another workspace")
 	}
 
+	if !enabledSet {
+		rule.Enabled = existing.Enabled
+	}
 	rule.ID = id
 	rule.WorkspaceID = ctx.Workspace
 	rule.CreatedAt = existing.CreatedAt
@@ -4421,11 +4429,11 @@ func (c *Context) Bind(v interface{}) error {
 	return json.NewDecoder(&maxDepthReader{r: c.Request.Body}).Decode(v)
 }
 
-// bindCreate binds a create request into v and reports whether the body set
-// "enabled". New channels, rules, journeys and maintenance windows are enabled
-// unless the request says otherwise; a missing field used to store them
-// disabled, so they silently did nothing.
-func (c *Context) bindCreate(v interface{}) (enabledSet bool, err error) {
+// bindEnabled binds a request into v and reports whether the body set
+// "enabled". What a request creates is enabled unless it says otherwise, and an
+// update keeps the stored value: a missing field used to switch channels,
+// rules and journeys off, so they silently did nothing.
+func (c *Context) bindEnabled(v interface{}) (enabledSet bool, err error) {
 	var raw json.RawMessage
 	if err := c.Bind(&raw); err != nil {
 		return false, err
@@ -4473,7 +4481,7 @@ func (s *RESTServer) handleListMaintenanceWindows(ctx *Context) error {
 
 func (s *RESTServer) handleCreateMaintenanceWindow(ctx *Context) error {
 	var w core.MaintenanceWindow
-	enabledSet, err := ctx.bindCreate(&w)
+	enabledSet, err := ctx.bindEnabled(&w)
 	if err != nil {
 		return ctx.Error(http.StatusBadRequest, "invalid JSON")
 	}

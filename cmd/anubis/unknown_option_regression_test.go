@@ -33,6 +33,11 @@ func TestCommandsRefuseUnknownOptions(t *testing.T) {
 		{"admin reset-password --help", "Usage: anubis admin reset-password", false},
 		{"souls import --replace " + file, "Added 1 souls", false}, // control
 		{"souls export --format json", "https://example.com", false},
+		// watch stored monitors that never run and ignored an option without a value.
+		{"watch db.example --type tcp", "port", true},
+		{"watch https://a.example --interval 1ms", "weight", true},
+		{"watch https://a.example --interval", "--interval needs a value", true},
+		{"watch db.example:5432 --name db", "added successfully", false}, // control
 	} {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCommandsRefuseUnknownOptions$") // #nosec G204 -- this test
 		cmd.Dir = dir

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.11] - 2026-12-31
+
+### Fixed
+
+- `anubis watch` on a stopped server stored monitors that never run, such as a TCP check
+  without a port or an interval of 1 ms, and reported success. It now says what is wrong.
+  An option without its value is refused as well.
+- API: updating a channel, an alert rule or a journey without `enabled` switched it off,
+  so alerts stopped silently. The stored value is kept, as for monitors.
+- gRPC: updating the steps of a journey lost their request method, headers, body and
+  assertions. A step that keeps its name and type now keeps them.
+- gRPC: journeys without a name, steps or targets were stored. They are refused, and
+  missing intervals and timeouts get the same defaults as in the REST API. Step settings
+  gRPC cannot store (`config`, `continue_on_failure`) are refused instead of ignored.
+
 ## [0.6.10] - 2026-12-31
 
 ### Fixed

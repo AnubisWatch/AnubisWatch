@@ -1281,7 +1281,10 @@ export interface paths {
                 };
             };
         };
-        /** Update channel */
+        /**
+         * Update channel
+         * @description An omitted enabled keeps the stored value.
+         */
         put: {
             parameters: {
                 query?: never;
@@ -2127,7 +2130,10 @@ export interface paths {
                 };
             };
         };
-        /** Update journey */
+        /**
+         * Update journey
+         * @description An omitted enabled keeps the stored value.
+         */
         put: {
             parameters: {
                 query?: never;
@@ -2690,7 +2696,10 @@ export interface paths {
                 };
             };
         };
-        /** Update rule */
+        /**
+         * Update rule
+         * @description An omitted enabled keeps the stored value.
+         */
         put: {
             parameters: {
                 query?: never;

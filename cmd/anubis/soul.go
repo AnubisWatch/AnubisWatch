@@ -32,6 +32,12 @@ func quickWatch() {
 	// Parse flags
 	for i := 3; i < len(os.Args); i++ {
 		switch os.Args[i] {
+		case "--name", "--interval", "-i", "--type", "-t", "--retries", "--retry-interval", "--config", "-c":
+			if i+1 == len(os.Args) {
+				exitError(fmt.Errorf("%s needs a value", os.Args[i]))
+			}
+		}
+		switch os.Args[i] {
 		case "--name":
 			if i+1 < len(os.Args) {
 				name = os.Args[i+1]
@@ -147,15 +153,6 @@ func quickWatch() {
 		soul.Target = ""
 		_ = soul.EnsureHeartbeatToken()
 	}
-	if retries != 0 || retryInterval != 0 {
-		// Reject out-of-range retry settings before the storage fallback
-		// can save them.
-		if err := soul.Validate(); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-	}
-
 	// Use the same Soul schema for the API and direct storage.
 	apiURL := getAPIURL()
 	token := getAPIToken()
@@ -193,6 +190,12 @@ func quickWatch() {
 		exitError(err)
 	}
 	defer store.Close()
+
+	// A stopped server cannot refuse a monitor that will never run.
+	if err := soul.Validate(); err != nil {
+		_ = store.Close()
+		exitError(err)
+	}
 
 	ctx := context.Background()
 
