@@ -11,7 +11,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-// removeClient closes client.send (under sendOnce) from whichever goroutine
+// removeClient closes client.send (under sendMu) from whichever goroutine
 // drops the client: a broadcast that found its buffer full, or Stop(). The
 // read pump is a different goroutine and may still be inside handleMessage,
 // which answers with a bare `c.send <- ...`. A send on a closed channel

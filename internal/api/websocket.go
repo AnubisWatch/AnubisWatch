@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -70,7 +71,8 @@ type WSClient struct {
 	IP        string // client IP for rate limiting
 	Rooms     map[string]bool
 	send      chan []byte
-	sendOnce  sync.Once // protect against double-close on send channel
+	sendMu    sync.Mutex // guards closing send against sending on it
+	closed    bool       // send is closed (guarded by sendMu)
 	server    *WebSocketServer
 	mu        sync.RWMutex
 	ctx       context.Context    // client connection context (cancelled on disconnect)
@@ -130,9 +132,7 @@ func (s *WebSocketServer) Stop() {
 
 	s.mu.Lock()
 	for _, client := range s.clients {
-		if client.send != nil {
-			client.sendOnce.Do(func() { close(client.send) })
-		}
+		client.closeSend()
 		if client.cancel != nil {
 			client.cancel()
 		}
@@ -381,14 +381,10 @@ func (s *WebSocketServer) releaseUserSlotLocked(userID string) {
 	s.userHandshakes[userID]--
 }
 
-// reply queues a server-to-client message without blocking and without
-// panicking. removeClient closes c.send from whichever goroutine evicts the
-// client, while the read pump may still be answering a message; a bare
-// `c.send <- msg` on the closed channel panics there, on a goroutine nothing
-// recovers, and takes the process down. A full buffer drops the reply, as
-// broadcasts to a slow client already do.
+// reply queues a server-to-client message without blocking. A full buffer
+// drops the reply, as broadcasts to a slow client already do.
 func (c *WSClient) reply(data []byte) {
-	_ = safeSend(c.ctx, c.send, data)
+	_ = c.queue(data)
 }
 
 // JoinRoom subscribes a client to a room
@@ -614,8 +610,7 @@ func (s *WebSocketServer) removeClient(clientID string) {
 	if client.cancel != nil {
 		client.cancel()
 	}
-	// Use sync.Once to prevent double-close if Stop() already closed it
-	client.sendOnce.Do(func() { close(client.send) })
+	client.closeSend()
 	_ = client.Conn.CloseNow()
 
 	s.logger.Info("Client disconnected", "client_id", clientID)
@@ -664,39 +659,41 @@ func (s *WebSocketServer) broadcastMessage(msg WSMessage) {
 	s.mu.RUnlock()
 
 	for _, client := range clients {
-		// safeSend uses the client context so that sends to a disconnecting
+		// queue uses the client context so that sends to a disconnecting
 		// client return immediately instead of hanging.
-		if err := safeSend(client.ctx, client.send, data); err != nil {
+		if err := client.queue(data); err != nil {
 			s.removeClient(client.ID)
 		}
 	}
 }
 
-// safeSend sends data to a client send channel.
-// It checks the client context first (cancellation), then attempts a
-// non-blocking send. If the channel is full it returns immediately;
-// if the channel is closed the select will unblock and return an error.
-// G118 fix: the ctx parameter makes the sender's goroutine cancellable.
-// A nil ctx is treated as a no-op (context never done) — safe for test clients.
-func safeSend(ctx context.Context, ch chan []byte, data []byte) error {
-	if ctx != nil {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
+// queue puts data into the client's send channel without blocking. It fails
+// when the channel is full, or closed by whichever goroutine evicted the
+// client: sending then would panic. A nil ctx (test clients) is never done.
+func (c *WSClient) queue(data []byte) error {
+	if c.ctx != nil && c.ctx.Err() != nil {
+		return c.ctx.Err()
 	}
-
-	// Uses a non-blocking send. The channel close is guarded by
-	// client.sendOnce.Do(close) in Stop() — the panic from sending
-	// on a closed channel can still occur in a race window, so a
-	// narrow defer/recover is kept as a safety net.
-	defer func() { _ = recover() }()
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if c.closed {
+		return errors.New("client is disconnected")
+	}
 	select {
-	case ch <- data:
+	case c.send <- data:
 		return nil
 	default:
-		return fmt.Errorf("send buffer full")
+		return errors.New("send buffer full")
+	}
+}
+
+// closeSend closes the send channel, once.
+func (c *WSClient) closeSend() {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if !c.closed && c.send != nil {
+		c.closed = true
+		close(c.send)
 	}
 }
 
@@ -741,9 +738,9 @@ func (s *WebSocketServer) broadcastToRoom(room string, msg WSMessage) {
 		s.mu.RUnlock()
 
 		if ok {
-			// safeSend uses client.ctx so sends to a disconnecting client
+			// queue uses client.ctx so sends to a disconnecting client
 			// fail immediately instead of blocking the broadcast loop.
-			if err := safeSend(client.ctx, client.send, data); err != nil {
+			if err := client.queue(data); err != nil {
 				s.removeClient(client.ID)
 			}
 		}
