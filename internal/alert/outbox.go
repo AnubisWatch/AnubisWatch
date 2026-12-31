@@ -222,10 +222,12 @@ func (m *Manager) resolveWithOutbox(rule *core.AlertRule, soul *core.Soul, previ
 	m.mu.RLock()
 	hasOpenIncident := false
 	var escalated []string
+	var severity core.Severity
 	for _, incident := range m.incidents {
 		if incident.RuleID == rule.ID && incident.SoulID == soul.ID && workspaceOrDefault(incident.WorkspaceID) == defaultWorkspace(soul.WorkspaceID) && incident.Status != core.IncidentResolved {
 			hasOpenIncident = true
 			escalated = escalatedChannels(rule, incident)
+			severity = incident.Severity
 			break
 		}
 	}
@@ -238,7 +240,7 @@ func (m *Manager) resolveWithOutbox(rule *core.AlertRule, soul *core.Soul, previ
 		SoulName: soul.Name, SoulType: soul.Type, WorkspaceID: defaultWorkspace(soul.WorkspaceID),
 		Status: core.SoulAlive, PrevStatus: previous, Judgment: judgment,
 		Message: judgment.Message, Details: m.extractDetails(judgment),
-		Severity: core.SeverityInfo, Timestamp: time.Now().UTC(), AlsoNotify: escalated,
+		Severity: core.SeverityInfo, Timestamp: time.Now().UTC(), AlsoNotify: escalated, Recovered: severity,
 	}
 	records, err := m.prepareDeliveries(rule, event)
 	if err != nil {

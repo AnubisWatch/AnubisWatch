@@ -1532,6 +1532,7 @@ func (s *RESTServer) handleCreateSoul(ctx *Context) error {
 	if soul.Heartbeat != nil {
 		// Ping tokens are always generated server-side.
 		soul.Heartbeat.Token = ""
+		soul.Heartbeat.WatchedSince = time.Time{}
 	}
 	soul.ApplyDefaults()
 
@@ -1602,6 +1603,7 @@ func (s *RESTServer) handleUpdateSoul(ctx *Context) error {
 		return ctx.Error(http.StatusBadRequest, "enter "+key+" again: stored values are not reused for another address, type or method")
 	}
 	soul.ApplyDefaults()
+	soul.RestartHeartbeatDeadline(existing, soul.UpdatedAt)
 
 	if err := soul.Validate(); err != nil {
 		return ctx.Error(http.StatusBadRequest, err.Error())

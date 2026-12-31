@@ -308,6 +308,10 @@ type AlertEvent struct {
 	// AlsoNotify names channels besides the rule's own: a recovery also goes
 	// to those the outage was escalated to.
 	AlsoNotify []string `json:"-"`
+	// Recovered is the severity of the incident a recovery ends. Severity
+	// filters go by it: a channel told of a critical outage hears its end,
+	// though a recovery itself is only information.
+	Recovered Severity `json:"-"`
 	// Claimed marks an event that holds its rule's cooldown entry.
 	Claimed    bool       `json:"-"`
 	AckedAt    *time.Time `json:"acked_at,omitempty"`
@@ -432,6 +436,9 @@ func (f *AlertFilter) Matches(event *AlertEvent) bool {
 		value = string(event.ChannelType)
 	case "severity":
 		value = string(event.Severity)
+		if event.Recovered != "" {
+			value = string(event.Recovered)
+		}
 	case "soul_id":
 		value = event.SoulID
 	default:

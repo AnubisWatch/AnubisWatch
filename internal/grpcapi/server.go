@@ -1103,8 +1103,14 @@ func (s *Server) UpdateSoul(ctx context.Context, req *v1.UpdateSoulRequest) (*v1
 		return nil, status.Error(codes.FailedPrecondition, "cannot change a soul destination while preserving hidden credentials; re-enter the full soul configuration")
 	}
 
+	before := *existing
+	if existing.Heartbeat != nil {
+		heartbeat := *existing.Heartbeat
+		existing.Heartbeat = &heartbeat
+	}
 	applySoulUpdates(existing, req)
 	existing.ApplyDefaults()
+	existing.RestartHeartbeatDeadline(&before, time.Now())
 	if err := existing.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}

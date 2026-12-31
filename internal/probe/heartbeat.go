@@ -204,6 +204,9 @@ func (c *HeartbeatChecker) Judge(ctx context.Context, soul *core.Soul) (*core.Ju
 			ref = p.firstSeen
 		}
 	}
+	if soul.Heartbeat != nil && soul.Heartbeat.WatchedSince.After(ref) && !soul.Heartbeat.WatchedSince.After(now) {
+		ref = soul.Heartbeat.WatchedSince
+	}
 	if now.Before(ref.Add(interval + grace)) {
 		return nil, ErrNoJudgment
 	}

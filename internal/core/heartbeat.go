@@ -36,6 +36,9 @@ const (
 type HeartbeatConfig struct {
 	Grace Duration `json:"grace" yaml:"grace"`
 	Token string   `json:"token,omitempty" yaml:"token,omitempty"`
+	// WatchedSince is when the deadline last started to count anew; set by the
+	// server, see RestartHeartbeatDeadline.
+	WatchedSince time.Time `json:"watched_since,omitzero" yaml:"-"`
 }
 
 // HeartbeatEvent names the kind of ping that was last received.
@@ -111,6 +114,24 @@ func HeartbeatStateKey(workspaceID, soulID string) string {
 		workspaceID = "default"
 	}
 	return workspaceID + "/heartbeats/" + soulID
+}
+
+// RestartHeartbeatDeadline gives the job a full interval for its next ping when
+// this change of before turned the monitor on, made it a heartbeat, or left the
+// job less time. Counted from the last ping, the deadline had often passed long
+// ago, and saving the change reported an outage.
+func (s *Soul) RestartHeartbeatDeadline(before *Soul, now time.Time) {
+	if s.Type != CheckHeartbeat || s.Heartbeat == nil {
+		return
+	}
+	s.Heartbeat.WatchedSince = time.Time{}
+	if before.Type == CheckHeartbeat && before.Heartbeat != nil {
+		s.Heartbeat.WatchedSince = before.Heartbeat.WatchedSince
+	}
+	if s.Enabled && (!before.Enabled || before.Type != CheckHeartbeat ||
+		s.HeartbeatInterval()+s.HeartbeatGrace() < before.HeartbeatInterval()+before.HeartbeatGrace()) {
+		s.Heartbeat.WatchedSince = now.UTC()
+	}
 }
 
 // HeartbeatInterval is the expected period between pings.
