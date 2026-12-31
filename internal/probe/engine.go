@@ -208,6 +208,8 @@ type soulRunner struct {
 	cancel     context.CancelFunc
 	ctx        context.Context
 	lastStatus core.SoulStatus
+	// storedStatus is the soul's last result from before this runner started.
+	storedStatus core.SoulStatus
 	// startDelay is the offset before the first check; set once at start.
 	startDelay time.Duration
 	// kick requests an out-of-schedule evaluation (heartbeat pings); it is
@@ -273,6 +275,13 @@ func (r *soulRunner) getStatus() core.SoulStatus {
 func (r *soulRunner) swapStatus(s core.SoulStatus) core.SoulStatus {
 	r.mu.Lock()
 	prev := r.lastStatus
+	// The first result after a restart or a move between nodes is compared
+	// with the one before it. Without that, rules about a change missed what
+	// changed meanwhile. A problem that is still there keeps counting as
+	// found anew: nobody may have heard of it, for example during maintenance.
+	if prev == "" && (r.storedStatus != s || s == core.SoulAlive) {
+		prev = r.storedStatus
+	}
 	r.lastStatus = s
 	r.mu.Unlock()
 	return prev

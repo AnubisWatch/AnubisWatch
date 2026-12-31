@@ -1124,14 +1124,15 @@ func (a *probeStorageAdapter) ListSouls(ctx context.Context, workspaceID string)
 }
 
 // LatestJudgment returns the soul's newest judgment since the given time (nil
-// when there is none); the probe engine restores flap state from it when a
+// when there is none); the probe engine restores its state from it when a
 // runner starts. Judgments are replicated, so this works after an owner change.
 func (a *probeStorageAdapter) LatestJudgment(ctx context.Context, workspaceID, soulID string, since time.Time) (*core.Judgment, error) {
-	judgments, err := a.store.QueryJudgments(ctx, workspaceID, soulID, since, time.Now().Add(time.Minute), 1)
-	if err != nil || len(judgments) == 0 {
-		return nil, err
+	latest, err := a.store.GetLatestJudgment(ctx, workspaceID, soulID)
+	var missing *core.NotFoundError
+	if errors.As(err, &missing) || err == nil && latest.Timestamp.Before(since) {
+		return nil, nil
 	}
-	return judgments[0], nil
+	return latest, err
 }
 
 // mutationApplier is the local interface for submitting commands through Raft

@@ -161,13 +161,13 @@ func (r *soulRunner) restoreFlap(latest *core.Judgment, cfg core.FlapSettings) {
 }
 
 // latestJudgmentStore is optionally implemented by Storage; the engine uses
-// it to restore flap state when a runner starts.
+// it to restore flap state and the last status when a runner starts.
 type latestJudgmentStore interface {
 	LatestJudgment(ctx context.Context, workspaceID, soulID string, since time.Time) (*core.Judgment, error)
 }
 
 // restoreRunnerFlap loads the latest judgment and seeds the runner's flap
-// state from it. Errors are ignored: the soul then starts unflagged.
+// state and previous status from it. Errors are ignored: the soul then starts unflagged.
 func (e *Engine) restoreRunnerFlap(ctx context.Context, runner *soulRunner) {
 	store, ok := e.store.(latestJudgmentStore)
 	if !ok {
@@ -186,8 +186,19 @@ func (e *Engine) restoreRunnerFlap(ctx context.Context, runner *soulRunner) {
 	if err == nil && latest == nil && settings.Enabled && settings.Window > short {
 		latest, err = store.LatestJudgment(ctx, soul.WorkspaceID, soul.ID, now.Add(-settings.Window))
 	}
+	if err == nil && latest != nil {
+		runner.restoreFlap(latest, settings)
+	} else if err == nil {
+		// Too old for flapping, but still what the next result is compared with.
+		latest, err = store.LatestJudgment(ctx, soul.WorkspaceID, soul.ID, time.Time{})
+	}
 	if err != nil || latest == nil {
 		return
 	}
-	runner.restoreFlap(latest, settings)
+	switch latest.Status {
+	case core.SoulAlive, core.SoulDead, core.SoulDegraded:
+		runner.mu.Lock()
+		runner.storedStatus = latest.Status
+		runner.mu.Unlock()
+	}
 }

@@ -552,12 +552,12 @@ func TestFlap_RestoredAfterLongOutage(t *testing.T) {
 		t.Fatal("flag older than the window was restored")
 	}
 
-	// Flap detection off: only the short scan runs.
+	// Flap detection off: no scan of the window, only the last result.
 	soul.FlapDetection = &core.FlapDetectionConfig{Enabled: false}
 	store.calls, store.latest = nil, flagged(8*time.Minute)
 	r = &soulRunner{soul: soul, interval: h.runner.interval}
 	h.engine.restoreRunnerFlap(context.Background(), r)
-	if len(store.calls) != 1 {
-		t.Fatalf("lookups with flap detection off = %d, want 1", len(store.calls))
+	if len(store.calls) != 2 || !store.calls[1].IsZero() || r.flapping {
+		t.Fatalf("lookups with flap detection off = %v, want short then last", store.calls)
 	}
 }
