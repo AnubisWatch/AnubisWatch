@@ -1,3 +1,4 @@
+import { ConfigFileBadge } from '../components/ConfigFileBadge'
 import { useEffect, useState, useMemo, useRef } from 'react'
 import {
   Plus,
@@ -255,12 +256,12 @@ export function Souls() {
           <table className="w-full">
             <thead className="bg-gray-800/50">
               <tr>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Monitor</th>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Status</th>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Type</th>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Target</th>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Latency</th>
-                <th className="text-right text-xs font-semibold text-gray-400 uppercase tracking-wider px-6 py-4">Actions</th>
+                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-4">Monitor</th>
+                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-4">Status</th>
+                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-4">Type</th>
+                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-4">Target</th>
+                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-4">Latency</th>
+                <th className="text-right text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-4">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-700/50">
@@ -271,14 +272,15 @@ export function Souls() {
 
                 return (
                   <tr key={soul.id} className="hover:bg-gray-800/30 transition-colors group">
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-4">
                       <div className="flex items-center gap-4">
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${soul.enabled ? typeInfo.bg : 'bg-gray-800'}`}>
+                        <div className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center ${soul.enabled ? typeInfo.bg : 'bg-gray-800'}`}>
                           <TypeIcon className={`w-5 h-5 ${soul.enabled ? typeInfo.color : 'text-gray-500'}`} />
                         </div>
-                        <div>
-                          <Link to={`/souls/${soul.id}`} className="font-semibold text-white whitespace-nowrap hover:text-amber-400 transition-colors">{soul.name}</Link>
-                          <div className="flex gap-1.5 mt-1.5">
+                        <div className="min-w-40">
+                          <Link to={`/souls/${soul.id}`} className="font-semibold text-white break-words hover:text-amber-400 transition-colors">{soul.name}</Link>
+                          <div className="flex flex-wrap gap-1.5 mt-1.5">
+                            <ConfigFileBadge id={soul.id} changes="fixed" className="" />
                             {(soul.tags ?? []).slice(0, 2).map(tag => (
                               <span key={tag} className="text-[10px] uppercase tracking-wider bg-gray-800 text-gray-400 px-2 py-0.5 rounded-md font-medium">
                                 {tag}
@@ -288,7 +290,7 @@ export function Souls() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-4">
                       <div className="flex items-center gap-2">
                         <div className={`w-2 h-2 rounded-full ${getStatusColor(displayStatus)}`} />
                         <span className={`text-sm font-medium ${getStatusText(displayStatus)}`}>
@@ -297,16 +299,16 @@ export function Souls() {
                         <FlappingBadge flapping={soul.flapping} />
                       </div>
                     </td>
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-4">
                       <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${typeInfo.bg} ${typeInfo.color}`}>
                         <TypeIcon className="w-3.5 h-3.5" />
                         {typeInfo.label}
                       </span>
                     </td>
-                    <td className="px-6 py-4">
-                      <span className="text-sm text-gray-400 font-mono">{soul.target}</span>
+                    <td className="px-4 py-4">
+                      <span title={soul.target} className="block max-w-48 2xl:max-w-md truncate text-sm text-gray-400 font-mono">{soul.target}</span>
                     </td>
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-4">
                       {displayStatus === 'checking' ? (
                         <div className="flex items-center gap-2 text-amber-400">
                           <RefreshCw className="w-4 h-4 animate-spin" />
@@ -333,7 +335,7 @@ export function Souls() {
                         <span className="text-sm text-gray-500">-</span>
                       )}
                     </td>
-                    <td className="px-6 py-4">
+                    <td className="px-4 py-4">
                       <div className="flex items-center justify-end gap-1">
                         <Link to={`/souls/${soul.id}`} className="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors" aria-label={`View monitor ${soul.name || soul.target}`}>
                           <Eye className="w-4 h-4" />
@@ -377,7 +379,7 @@ export function Souls() {
                       <TypeIcon className={`w-6 h-6 ${typeInfo.color}`} />
                     </div>
                     <div>
-                      <h3 className="font-semibold text-white">{soul.name}</h3>
+                      <h3 className="font-semibold text-white">{soul.name}<ConfigFileBadge id={soul.id} changes="fixed" /></h3>
                       <span className={`text-xs ${typeInfo.color}`}>{typeInfo.label}</span>
                     </div>
                   </div>

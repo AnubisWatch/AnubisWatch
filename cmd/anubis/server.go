@@ -807,7 +807,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 
 	// Initialize REST server dependencies
 	clusterAdapt := &clusterAdapter{mgr: clusterMgr}
-	restStore := &restStorageAdapter{store: store, quota: quota, configOwned: configOwned(cfg)}
+	restStore := &restStorageAdapter{store: store, quota: quota, configOwned: configOwned(cfg), configItems: configItems(cfg)}
 	if clusterMgr != nil && clusterMgr.IsClustered() {
 		restStore.replicator = clusterAdapt
 	}
@@ -1163,6 +1163,21 @@ type restStorageAdapter struct {
 	// configOwned, when set, returns an error for the ID of a monitor or
 	// journey that the config file defines.
 	configOwned func(id string) error
+	// configItems maps the IDs of everything the config file defines to
+	// workspaces.
+	configItems map[string]string
+}
+
+// ConfigFileItems lists the IDs of what the config file defines in workspace.
+func (a *restStorageAdapter) ConfigFileItems(workspace string) []string {
+	var ids []string
+	for id, ws := range a.configItems {
+		if ws == workspaceOrDefault(workspace) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func (a *restStorageAdapter) checkConfigOwned(id string) error {

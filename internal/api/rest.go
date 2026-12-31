@@ -660,6 +660,7 @@ func (s *RESTServer) setupRoutes() {
 
 	// Config
 	s.router.Handle("GET", "/api/v1/config", s.requireAuth(s.handleGetConfig))
+	s.router.Handle("GET", "/api/v1/config/file-items", s.requireAuth(s.handleConfigFileItems))
 	s.router.Handle("PUT", "/api/v1/config", s.requireRole(s.handleUpdateConfig, "settings:write"))
 
 	// Incidents
@@ -2921,6 +2922,18 @@ func (s *RESTServer) workspaceQuotaLimits(workspace string) core.QuotaConfig {
 		RetentionDays:    usage.RetentionDays,
 		CheckIntervalMin: usage.CheckIntervalMin,
 	}
+}
+
+// handleConfigFileItems lists the IDs of the monitors, journeys, channels and
+// rules the config file defines, so the dashboard can say where to change them.
+func (s *RESTServer) handleConfigFileItems(ctx *Context) error {
+	ids := []string{}
+	if lister, ok := s.store.(interface {
+		ConfigFileItems(workspace string) []string
+	}); ok {
+		ids = append(ids, lister.ConfigFileItems(contextWorkspace(ctx))...)
+	}
+	return ctx.JSON(http.StatusOK, map[string][]string{"ids": ids})
 }
 
 // handleGetQuota reports the caller's workspace usage against its quotas.

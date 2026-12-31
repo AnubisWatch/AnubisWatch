@@ -91,6 +91,18 @@ func TestConfigMonitorsAreStoredAndRemoved(t *testing.T) {
 		t.Error("an unchanged monitor was written again")
 	}
 
+	cfg.Channels = []core.ChannelConfig{{Name: "Ops"}}
+	cfg.Verdicts.Rules = []core.AlertRule{{Name: "Down"}, {ID: "named", Name: "Named", WorkspaceID: "other"}}
+	items := &restStorageAdapter{configItems: configItems(cfg)}
+	want := []string{cfg.Souls[0].ID, cfg.Journeys[0].ID, configEntityID(configChannelIDPrefix, "Ops"), configEntityID(configRuleIDPrefix, "Down")}
+	slices.Sort(want)
+	if got := items.ConfigFileItems(""); !slices.Equal(got, want) {
+		t.Errorf("from the file: %q, want %q", got, want)
+	}
+	if got := items.ConfigFileItems("other"); !slices.Equal(got, []string{"named"}) {
+		t.Errorf("another workspace: %q", got)
+	}
+
 	// The file's definition wins, so the API must not accept another.
 	rest := &restStorageAdapter{store: db, configOwned: configOwned(cfg)}
 	journey := cfg.Journeys[0]
