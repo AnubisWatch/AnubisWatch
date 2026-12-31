@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-31
+
 ### Fixed
 
 - Acknowledging an incident that had just been resolved opened it again and sent a
   second "recovered" notification. It now stays resolved.
 - Cluster: when the leader changed while an incident was being acknowledged or
   resolved, the server that took the change could go on showing it as open.
+- Cluster: an acknowledgement given on one server while another was just recording a
+  recovery reopened the incident, and one given while a new error was being recorded
+  could be lost.
 
 ## [0.6.7] - 2026-12-31
 
