@@ -72,9 +72,7 @@ func TestStepDownFailsPendingProposals(t *testing.T) {
 	fut := &applyFuture{command: core.FSMCommand{Op: core.FSMSet, Key: "k", Value: []byte("v")}, done: make(chan struct{})}
 	n.handleApply(fut)
 	n.mu.Lock()
-	if err := n.becomeFollower(3); err != nil {
-		t.Fatal(err)
-	}
+	n.becomeFollower(3)
 	n.mu.Unlock()
 	select {
 	case <-fut.done:

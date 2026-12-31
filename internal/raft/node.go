@@ -116,10 +116,12 @@ type Node struct {
 	selfAbsent atomic.Bool
 
 	// Storage
-	storage  LogStore
-	stable   StableStore
-	snapshot SnapshotStore
-	fsm      FSM
+	storage LogStore
+	stable  StableStore
+	// termUnsaved is set while currentTerm is ahead of the stable store.
+	termUnsaved bool
+	snapshot    SnapshotStore
+	fsm         FSM
 	// applyMu serializes committed-entry application with snapshot replacement
 	// and capture. Do not hold mu while waiting for it: observers may read Node.
 	applyMu sync.Mutex
@@ -198,6 +200,10 @@ type Node struct {
 	// awaitingJoin is set while a node started with raft.join waits to be
 	// added to a cluster (see join.go); it never campaigns meanwhile.
 	awaitingJoin atomic.Bool
+	// storeFailureLogged is when logStoreFailure last wrote (Unix nanoseconds).
+	storeFailureLogged atomic.Int64
+	// storeFailure is the last write the storage refused.
+	storeFailure atomic.Pointer[storeFailure]
 }
 
 // Peer represents a remote Raft node
@@ -884,6 +890,14 @@ func (n *Node) startElection() {
 		return
 	}
 
+	// A node that cannot write would win an election and then fail its first
+	// entry, or keep the others from holding theirs.
+	if err := n.persistHardStateLocked(); err != nil {
+		n.mu.Unlock()
+		n.logStoreFailure("Not standing for leader: the storage refuses writes", err)
+		return
+	}
+
 	// Multi-node: proceed with full election process
 	n.state.Store(core.StateCandidate)
 	preVoteTerm := n.currentTerm + 1
@@ -917,9 +931,12 @@ func (n *Node) startElection() {
 
 	// Pre-vote succeeded, start real election
 	n.state.Store(core.StateCandidate)
+	oldTerm, oldVote := n.currentTerm, n.votedFor
 	n.currentTerm++
 	n.votedFor = n.nodeID
 	if err := n.persistHardStateLocked(); err != nil {
+		// A term nobody else heard of would depose the next healthy leader.
+		n.currentTerm, n.votedFor = oldTerm, oldVote
 		n.logger.Error("Failed to persist election state", "error", err)
 		n.state.Store(core.StateFollower)
 		n.mu.Unlock()
@@ -1009,9 +1026,7 @@ func (n *Node) requestPreVotes(term, lastLogIndex, lastLogTerm uint64, peers []*
 				if resp.Term > n.currentTerm {
 					// The normal step-down path: persist the term, clear the
 					// leader, and fail any proposals if this node led.
-					if err := n.becomeFollower(resp.Term); err != nil {
-						n.logger.Error("Failed to persist higher term from a vote response", "error", err)
-					}
+					n.becomeFollower(resp.Term)
 				}
 				n.mu.Unlock()
 			}
@@ -1086,9 +1101,7 @@ func (n *Node) requestVotes(term, lastLogIndex, lastLogTerm uint64, peers []*Pee
 				if resp.Term > n.currentTerm {
 					// The normal step-down path: persist the term, clear the
 					// leader, and fail any proposals if this node led.
-					if err := n.becomeFollower(resp.Term); err != nil {
-						n.logger.Error("Failed to persist higher term from a vote response", "error", err)
-					}
+					n.becomeFollower(resp.Term)
 				}
 				n.mu.Unlock()
 			}
@@ -1164,14 +1177,18 @@ func (n *Node) becomeLeader(expectedTerm uint64) {
 	n.sendHeartbeats(commitIndex)
 }
 
-// becomeFollower transitions to follower state
-func (n *Node) becomeFollower(term uint64) error {
+// becomeFollower transitions to follower state. A term that cannot be stored
+// is followed all the same: a node with a full disk would otherwise not know
+// the leader any more. That is safe because nothing the term protects happens
+// before it is stored: a vote is stored with it, and saveTermLocked goes
+// before entries and snapshots of the new leader.
+func (n *Node) becomeFollower(term uint64) {
 	wasLeader := n.state.Load().(core.RaftState) == core.StateLeader
-	oldTerm, oldVote := n.currentTerm, n.votedFor
+	oldTerm := n.currentTerm
 	n.currentTerm, n.votedFor = term, ""
-	if err := n.persistHardStateLocked(); err != nil {
-		n.currentTerm, n.votedFor = oldTerm, oldVote
-		return err
+	n.termUnsaved = true
+	if err := n.saveTermLocked(); err != nil {
+		n.logStoreFailure("Failed to persist a higher term", err)
 	}
 	n.state.Store(core.StateFollower)
 	n.lastContact = time.Now()
@@ -1187,7 +1204,14 @@ func (n *Node) becomeFollower(term uint64) error {
 		// be overwritten: their outcome is unknown here, so none may succeed.
 		n.failPendingFutures(0, "leadership lost before the entry committed")
 	}
-	return nil
+}
+
+// saveTermLocked stores the current term unless it is stored already.
+func (n *Node) saveTermLocked() error {
+	if !n.termUnsaved {
+		return nil
+	}
+	return n.persistHardStateLocked()
 }
 
 func (n *Node) sendHeartbeats(commitIndex uint64) {
@@ -1365,7 +1389,7 @@ func (n *Node) handleAppendEntries(req *core.AppendEntriesRequest) *core.AppendE
 
 	// Persist and reconcile log entries before acknowledging the leader.
 	if err := n.reconcileLogEntries(req); err != nil {
-		n.logger.Error("Failed to persist AppendEntries", "error", err)
+		n.logStoreFailure("Failed to persist AppendEntries", err)
 		return &core.AppendEntriesResponse{Term: n.currentTerm, Success: false}
 	}
 
@@ -1386,10 +1410,7 @@ func (n *Node) validateTerm(req *core.AppendEntriesRequest) *core.AppendEntriesR
 		return &core.AppendEntriesResponse{Term: n.currentTerm, Success: false}
 	}
 	if req.Term > n.currentTerm {
-		if err := n.becomeFollower(req.Term); err != nil {
-			n.logger.Error("Failed to persist AppendEntries term", "error", err)
-			return &core.AppendEntriesResponse{Term: n.currentTerm, Success: false}
-		}
+		n.becomeFollower(req.Term)
 	}
 	return nil
 }
@@ -1424,6 +1445,11 @@ func (n *Node) checkLogConsistency(req *core.AppendEntriesRequest) *core.AppendE
 
 // reconcileLogEntries reconciles local log with entries from the leader
 func (n *Node) reconcileLogEntries(req *core.AppendEntriesRequest) error {
+	if len(req.Entries) > 0 {
+		if err := n.saveTermLocked(); err != nil {
+			return fmt.Errorf("persist term: %w", err)
+		}
+	}
 	truncateAt := uint64(0)
 	for i, incoming := range req.Entries {
 		idx := req.PrevLogIndex + uint64(i) + 1
@@ -1459,7 +1485,7 @@ func (n *Node) reconcileLogEntries(req *core.AppendEntriesRequest) error {
 		}
 	}
 	if len(appended) > 0 && n.storage != nil {
-		if err := n.storage.StoreLogs(appended); err != nil {
+		if err := n.noteStore(n.storage.StoreLogs(appended)); err != nil {
 			if truncateAt > 0 {
 				n.refreshMembershipLocked()
 			}
@@ -1530,9 +1556,7 @@ func (n *Node) handleRequestVote(req *core.RequestVoteRequest) *core.RequestVote
 		return &core.RequestVoteResponse{Term: n.currentTerm, VoteGranted: false, Reason: "term too old"}
 	}
 	if req.Term > n.currentTerm {
-		if err := n.becomeFollower(req.Term); err != nil {
-			return &core.RequestVoteResponse{Term: n.currentTerm, VoteGranted: false, Reason: "failed to persist term"}
-		}
+		n.becomeFollower(req.Term)
 	}
 	canVote := n.votedFor == "" || n.votedFor == req.CandidateID
 	logIsCurrent := n.isLogMoreUpToDate(req.LastLogTerm, req.LastLogIndex)
@@ -1656,11 +1680,7 @@ func (n *Node) handleInstallSnapshot(req *core.InstallSnapshotRequest) *core.Ins
 		return &core.InstallSnapshotResponse{Term: term, Success: false}
 	}
 	if req.Term > n.currentTerm {
-		if err := n.becomeFollower(req.Term); err != nil {
-			term := n.currentTerm
-			n.mu.Unlock()
-			return &core.InstallSnapshotResponse{Term: term, Success: false}
-		}
+		n.becomeFollower(req.Term)
 	}
 	n.lastContact, n.leaderID = time.Now(), req.LeaderID
 	term := n.currentTerm
@@ -1675,6 +1695,10 @@ func (n *Node) handleInstallSnapshot(req *core.InstallSnapshotRequest) *core.Ins
 		}
 		n.snapshotMu.Unlock()
 		return &core.InstallSnapshotResponse{Term: term, Success: true}
+	}
+	if err := n.saveTermLocked(); err != nil {
+		n.mu.Unlock()
+		return &core.InstallSnapshotResponse{Term: term, Success: false}
 	}
 	n.mu.Unlock()
 
@@ -1910,10 +1934,7 @@ func (n *Node) handleHeartbeat(req *core.HeartbeatRequest) *core.HeartbeatRespon
 	defer n.mu.Unlock()
 	if req.Term >= n.currentTerm {
 		if req.Term > n.currentTerm {
-			if err := n.becomeFollower(req.Term); err != nil {
-				n.logger.Error("Failed to persist heartbeat term", "error", err)
-				return &core.HeartbeatResponse{NodeID: n.nodeID, Term: n.currentTerm, LeaderID: n.leaderID, Timestamp: time.Now().UnixMilli()}
-			}
+			n.becomeFollower(req.Term)
 		}
 		n.lastContact = time.Now()
 		n.leaderID = req.LeaderID
@@ -2011,9 +2032,7 @@ func (n *Node) handleAppendEntriesResponse(peer *Peer, req *core.AppendEntriesRe
 	}
 
 	if resp.Term > n.currentTerm {
-		if err := n.becomeFollower(resp.Term); err != nil {
-			n.logger.Error("Failed to persist higher term", "error", err)
-		}
+		n.becomeFollower(resp.Term)
 		return
 	}
 
@@ -2109,7 +2128,8 @@ func (n *Node) checkCommit() {
 		n.commitIndex = index
 		if err := n.persistHardStateLocked(); err != nil {
 			n.commitIndex = old
-			n.logger.Error("Failed to persist leader commit index", "error", err)
+			n.logStoreFailure("Failed to persist leader commit index", err)
+			n.yieldOnStoreFailureLocked(err)
 			return
 		}
 		n.notifyCommit(index)
@@ -2195,6 +2215,7 @@ func (n *Node) processCommitted(commitIndex uint64) {
 				n.notifyApply(entry.Index, entry.Term, applyErr)
 				continue
 			}
+			_ = n.noteStore(applyErr)
 			n.logger.Error("Failed to apply committed entry", "index", entry.Index, "term", entry.Term, "error", applyErr)
 			n.notifyApply(entry.Index, entry.Term, applyErr)
 			// lastApplied stays behind the failed entry, so the commit
@@ -2354,6 +2375,10 @@ func (n *Node) handleApply(future *applyFuture) {
 	entry := core.RaftLogEntry{Term: n.currentTerm, Type: core.LogCommand, Data: cmdData}
 	if err := n.appendEntry(entry); err != nil {
 		future.err = fmt.Errorf("persist command: %w", err)
+		if n.yieldOnStoreFailureLocked(err) {
+			// Nothing was appended, so the caller may ask the next leader.
+			future.err = &core.RaftError{Code: core.ErrNotLeader, Message: "the leader cannot store entries: " + err.Error()}
+		}
 		close(future.done)
 		return
 	}
@@ -2451,7 +2476,11 @@ func (n *Node) persistHardStateLocked() error {
 	if err != nil {
 		return err
 	}
-	return n.stable.Set(stableHardState, data)
+	if err := n.noteStore(n.stable.Set(stableHardState, data)); err != nil {
+		return err
+	}
+	n.termUnsaved = false
+	return nil
 }
 
 // dialableAddr reports whether addr names a host another node can dial: a

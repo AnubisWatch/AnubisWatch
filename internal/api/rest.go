@@ -540,6 +540,7 @@ func (s *RESTServer) setupRoutes() {
 	s.router.Use(s.validateJSONMiddleware)
 	s.router.Use(s.validatePathParams) // Validate path parameters
 	s.router.Use(s.rateLimitMiddleware)
+	s.router.Use(s.fullDiskMiddleware)
 
 	// Requests no API route matches (the embedded dashboard, status pages,
 	// 404s) bypass the route chain above, but still need the browser
@@ -3820,6 +3821,30 @@ func (s *RESTServer) recoveryMiddleware(handler Handler) Handler {
 				}
 			}
 		}()
+		return handler(ctx)
+	}
+}
+
+// fullDiskMiddleware refuses a change on a cluster server whose disk is full.
+// The others would save it, but this server would wait for its own copy until
+// the request timed out, and whoever tried again would make the change twice.
+// Heartbeat pings still go through: a lost one is a false alarm.
+func (s *RESTServer) fullDiskMiddleware(handler Handler) Handler {
+	return func(ctx *Context) error {
+		path := ctx.Request.URL.Path
+		switch ctx.Request.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		default:
+			return handler(ctx)
+		}
+		store, ok := s.cluster.(interface{ StoreFailure() error })
+		if !ok || !strings.HasPrefix(path, "/api/v1/") || isHeartbeatPingPath(path) {
+			return handler(ctx)
+		}
+		if err := store.StoreFailure(); core.IsDiskFull(err) {
+			s.logger.Warn("change refused: this server's disk is full", "path", path)
+			return ctx.Error(http.StatusInsufficientStorage, "not saved: this server's disk is full; use another server of the cluster")
+		}
 		return handler(ctx)
 	}
 }

@@ -926,6 +926,18 @@ const readinessCacheTTL = time.Second
 // readinessTimeout stays below the usual 3 s probe timeout.
 const readinessTimeout = 2 * time.Second
 
+// StoreFailure returns why this node cannot store cluster data at the moment, or
+// nil.
+func (m *Manager) StoreFailure() error {
+	m.mu.RLock()
+	node := m.node
+	m.mu.RUnlock()
+	if node == nil {
+		return nil
+	}
+	return node.StoreFailure()
+}
+
 // ReadinessProblem says why this node cannot serve requests, or "" when it
 // can. Every authenticated request needs a read barrier, so a node that has
 // not joined, sees no majority or cannot reach its leader answers only 503.
