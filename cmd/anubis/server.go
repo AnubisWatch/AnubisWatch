@@ -1643,6 +1643,14 @@ func (a *clusterAdapter) IsClustered() bool {
 	return a.mgr.IsClustered()
 }
 
+// StoreFailure returns why this node cannot store cluster data, or nil.
+func (a *clusterAdapter) StoreFailure() error {
+	if a.mgr == nil {
+		return nil
+	}
+	return a.mgr.StoreFailure()
+}
+
 // ReadinessProblem says why this node cannot serve requests yet, or "".
 func (a *clusterAdapter) ReadinessProblem() string {
 	if a.mgr == nil {

@@ -202,6 +202,8 @@ type Node struct {
 	awaitingJoin atomic.Bool
 	// storeFailureLogged is when logStoreFailure last wrote (Unix nanoseconds).
 	storeFailureLogged atomic.Int64
+	// storeFailure is the last write the storage refused.
+	storeFailure atomic.Pointer[storeFailure]
 }
 
 // Peer represents a remote Raft node
@@ -1483,7 +1485,7 @@ func (n *Node) reconcileLogEntries(req *core.AppendEntriesRequest) error {
 		}
 	}
 	if len(appended) > 0 && n.storage != nil {
-		if err := n.storage.StoreLogs(appended); err != nil {
+		if err := n.noteStore(n.storage.StoreLogs(appended)); err != nil {
 			if truncateAt > 0 {
 				n.refreshMembershipLocked()
 			}
@@ -2213,6 +2215,7 @@ func (n *Node) processCommitted(commitIndex uint64) {
 				n.notifyApply(entry.Index, entry.Term, applyErr)
 				continue
 			}
+			_ = n.noteStore(applyErr)
 			n.logger.Error("Failed to apply committed entry", "index", entry.Index, "term", entry.Term, "error", applyErr)
 			n.notifyApply(entry.Index, entry.Term, applyErr)
 			// lastApplied stays behind the failed entry, so the commit
@@ -2473,7 +2476,7 @@ func (n *Node) persistHardStateLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := n.stable.Set(stableHardState, data); err != nil {
+	if err := n.noteStore(n.stable.Set(stableHardState, data)); err != nil {
 		return err
 	}
 	n.termUnsaved = false

@@ -10,6 +10,33 @@ import (
 // every heartbeat fails, and the log is often on the same full disk.
 const storeFailureLogInterval = 10 * time.Second
 
+// storeFailureFor is how long a refused write says something about the next one.
+// Both the leader and applyRetryLoop repeat it more often than that. A write
+// that goes through proves nothing: on a full disk a small one may still fit.
+const storeFailureFor = 7 * time.Second
+
+type storeFailure struct {
+	err error
+	at  time.Time
+}
+
+func (n *Node) noteStore(err error) error {
+	if err != nil {
+		n.storeFailure.Store(&storeFailure{err, time.Now()})
+	}
+	return err
+}
+
+// StoreFailure returns why this node cannot store entries at the moment, or
+// nil. A change made through it is committed by the others, but this node
+// cannot apply it, so whoever waits for that waits in vain.
+func (n *Node) StoreFailure() error {
+	if f := n.storeFailure.Load(); f != nil && time.Since(f.at) < storeFailureFor {
+		return f.err
+	}
+	return nil
+}
+
 func (n *Node) logStoreFailure(msg string, err error) {
 	now := time.Now().UnixNano()
 	last := n.storeFailureLogged.Load()

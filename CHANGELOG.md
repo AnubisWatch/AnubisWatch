@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A cluster whose leader ran out of disk space could save nothing on any server and
   sent no alerts until there was space again. The leader now hands over to a server
   that can write, and follows it.
+- A change made through a cluster server with a full disk left the page waiting until
+  it timed out, though the cluster had saved it. It is now refused at once, with the
+  reason.
 - A cluster server with a full disk wrote about 30 errors a second to its log.
 
 ## [0.6.5] - 2026-12-31

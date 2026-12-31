@@ -75,6 +75,9 @@ func TestLeaderWithAFullDiskIsReplaced(t *testing.T) {
 	if leader.node.Leader() == "" {
 		t.Fatal("the full server does not know its new leader")
 	}
+	if !errors.Is(leader.node.StoreFailure(), syscall.ENOSPC) || follower.node.StoreFailure() != nil {
+		t.Fatalf("store failure: full %v, healthy %v", leader.node.StoreFailure(), follower.node.StoreFailure())
+	}
 
 	full.Store(false)
 	if _, _, err := leader.node.ApplyOrForward(set("b"), 8*time.Second); err != nil {
