@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.13] - 2027-01-01
+
 ### Added
 
 - Monitors, journeys, channels and rules defined in the config file carry a "Config file"
