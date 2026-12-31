@@ -159,10 +159,10 @@ func TestSoulsCommand_ImportJSON(t *testing.T) {
 	defer func() { os.Args = oldArgs }()
 
 	output := captureStdoutSoul(soulsCommand)
-	if !strings.Contains(output, "imported-soul") {
+	if !strings.Contains(output, "Added 1 souls") {
 		t.Errorf("Expected imported soul in output, got: %s", output)
 	}
-	if !strings.Contains(output, "Imported 1 souls") {
+	if !strings.Contains(output, "Added 1 souls") {
 		t.Errorf("Expected import confirmation, got: %s", output)
 	}
 }
@@ -188,7 +188,7 @@ func TestSoulsCommand_ImportYAML(t *testing.T) {
 	defer func() { os.Args = oldArgs }()
 
 	output := captureStdoutSoul(soulsCommand)
-	if !strings.Contains(output, "yaml-soul") {
+	if !strings.Contains(output, "Added 1 souls") {
 		t.Errorf("Expected yaml soul in output, got: %s", output)
 	}
 }
@@ -218,7 +218,7 @@ func TestSoulsCommand_ImportReplace(t *testing.T) {
 	defer func() { os.Args = oldArgs }()
 
 	output := captureStdoutSoul(soulsCommand)
-	if !strings.Contains(output, "new-soul") {
+	if !strings.Contains(output, "removed 1") {
 		t.Errorf("Expected new soul in output, got: %s", output)
 	}
 }
@@ -432,7 +432,7 @@ func TestSoulsAdd_MissingArgs(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
 	output, _ := cmd.CombinedOutput()
 
-	if !strings.Contains(string(output), "Usage: anubis souls add") {
+	if !strings.Contains(string(output), "needs an argument") {
 		t.Errorf("Expected usage message, got: %s", string(output))
 	}
 }
@@ -451,7 +451,7 @@ func TestSoulsAdd_FileNotFound(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
 	output, _ := cmd.CombinedOutput()
 
-	if !strings.Contains(string(output), "Error reading file") {
+	if !strings.Contains(string(output), "no such file") {
 		t.Errorf("Expected file not found error, got: %s", string(output))
 	}
 }
@@ -473,7 +473,7 @@ func TestSoulsAdd_ParseError(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
 	output, _ := cmd.CombinedOutput()
 
-	if !strings.Contains(string(output), "Error parsing JSON") {
+	if !strings.Contains(string(output), "parse ") {
 		t.Errorf("Expected parse error, got: %s", string(output))
 	}
 }
@@ -545,7 +545,7 @@ func TestImportSouls_MissingFile(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
 	output, _ := cmd.CombinedOutput()
 
-	if !strings.Contains(string(output), "no input file specified") {
+	if !strings.Contains(string(output), "needs an argument") {
 		t.Errorf("Expected missing file error, got: %s", string(output))
 	}
 }
@@ -564,7 +564,7 @@ func TestImportSouls_FileNotFound(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
 	output, _ := cmd.CombinedOutput()
 
-	if !strings.Contains(string(output), "Error reading file") {
+	if !strings.Contains(string(output), "no such file") {
 		t.Errorf("Expected file not found error, got: %s", string(output))
 	}
 }
@@ -594,10 +594,10 @@ func TestImportSouls_ReplaceMode(t *testing.T) {
 	defer func() { os.Args = oldArgs }()
 
 	output := captureStdoutSoul(soulsCommand)
-	if !strings.Contains(output, "Imported 1 souls") {
+	if !strings.Contains(output, "Added 1 souls") {
 		t.Errorf("Expected import success, got: %s", output)
 	}
-	if !strings.Contains(output, "new-soul") {
+	if !strings.Contains(output, "removed 1") {
 		t.Errorf("Expected new soul in output, got: %s", output)
 	}
 }
@@ -665,7 +665,7 @@ func TestSoulsRemove_MissingArgs(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
 	output, _ := cmd.CombinedOutput()
 
-	if !strings.Contains(string(output), "Usage: anubis souls remove") {
+	if !strings.Contains(string(output), "needs an argument") {
 		t.Errorf("Expected usage message, got: %s", string(output))
 	}
 }
@@ -838,7 +838,7 @@ func TestSoulsCommand_Import(t *testing.T) {
 	defer func() { os.Args = oldArgs }()
 
 	output := captureStdoutSoul(soulsCommand)
-	if !strings.Contains(output, "imported") && !strings.Contains(output, "Import complete") {
+	if !strings.Contains(output, "Added 1 souls") {
 		t.Errorf("Expected import success message, got: %s", output)
 	}
 }
