@@ -153,11 +153,6 @@ func quickWatch() {
 		soul.Target = ""
 		_ = soul.EnsureHeartbeatToken()
 	}
-	// A stopped server cannot refuse a monitor that will never run.
-	if err := soul.Validate(); err != nil {
-		exitError(err)
-	}
-
 	// Use the same Soul schema for the API and direct storage.
 	apiURL := getAPIURL()
 	token := getAPIToken()
@@ -195,6 +190,12 @@ func quickWatch() {
 		exitError(err)
 	}
 	defer store.Close()
+
+	// A stopped server cannot refuse a monitor that will never run.
+	if err := soul.Validate(); err != nil {
+		_ = store.Close()
+		exitError(err)
+	}
 
 	ctx := context.Background()
 
