@@ -365,10 +365,13 @@ func (m *Manager) RegisterChannel(channel *core.AlertChannel) error {
 			// In a cluster the save is the replicated write; keeping a channel
 			// only this node knows about would make nodes disagree, so undo it
 			// and let the caller report the failure.
+			// A changed entry is the cluster's: it did take the write.
 			m.mu.Lock()
-			if hadPrevious {
+			switch {
+			case m.channels[channel.ID] != channel:
+			case hadPrevious:
 				m.channels[channel.ID] = previous
-			} else {
+			default:
 				delete(m.channels, channel.ID)
 			}
 			m.mu.Unlock()
@@ -459,9 +462,11 @@ func (m *Manager) RegisterRule(rule *core.AlertRule) error {
 			// Undo, as RegisterChannel does: an unsaved rule must not fire on
 			// this node alone.
 			m.mu.Lock()
-			if hadPrevious {
+			switch {
+			case m.rules[rule.ID] != rule:
+			case hadPrevious:
 				m.rules[rule.ID] = previous
-			} else {
+			default:
 				delete(m.rules, rule.ID)
 			}
 			m.mu.Unlock()
