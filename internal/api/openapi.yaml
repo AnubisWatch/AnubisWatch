@@ -4788,6 +4788,22 @@ components:
           description: Version the server runs; absent when it did not report it (v0.5.21 and older, or unreachable)
         memory:
           $ref: '#/components/schemas/PeerMemory'
+        disk:
+          $ref: '#/components/schemas/PeerDisk'
+    PeerDisk:
+      type: object
+      description: >-
+        The disk that holds one server's data. Absent when the server did not
+        report it: it runs v0.6.4 or older, or Windows, or cannot be reached.
+      required: [free_bytes, total_bytes, low]
+      properties:
+        free_bytes:
+          type: integer
+        total_bytes:
+          type: integer
+        low:
+          type: boolean
+          description: Whether the disk is almost full. On a full one check results and changes are not saved
     PeerMemory:
       type: object
       description: >-

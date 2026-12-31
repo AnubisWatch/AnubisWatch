@@ -992,7 +992,7 @@ fi
 | `name` | string | - | **Yes** | Channel name |
 | `type` | string | - | **Yes** | Channel type |
 | `enabled` | bool | `true` | No | Whether the channel is used |
-| `server_alerts` | bool | `false` | No | Also report problems of the AnubisWatch servers themselves, such as low memory. Needs no rule |
+| `server_alerts` | bool | `false` | No | Also report problems of the AnubisWatch servers themselves, such as low memory or disk space. Needs no rule |
 | `<type>` | object | - | **Yes** | Type-specific config |
 
 ### Supported Channel Types

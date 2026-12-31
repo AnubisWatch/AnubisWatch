@@ -39,7 +39,7 @@ func TestRestoreWritesHistoryInFewSyncs(t *testing.T) {
 	const checks = 1000
 	ctx := context.Background()
 	open := func(dir string) *storage.CobaltDB {
-		db, err := storage.NewEngine(core.StorageConfig{Path: dir}, newTestLogger())
+		db, err := storage.NewEngine(core.StorageConfig{Path: dir, Engine: core.StorageEngineFeather}, newTestLogger())
 		if err != nil {
 			t.Fatal(err)
 		}

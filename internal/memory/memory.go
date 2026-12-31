@@ -51,7 +51,7 @@ func smallest(a, b int64) int64 {
 	return a
 }
 
-// Usage returns the memory the process cannot do without: the data that
+// Usage returns the last reading of the disk (see ReadDisk) and the memory the process cannot do without: the data that
 // survived the last garbage collection and what the runtime itself holds. The
 // resident size would say little: with a limit the heap may fill up to it with
 // garbage before it is collected, however little of it is needed.
@@ -75,7 +75,7 @@ func Usage() core.NodeReport {
 	if total, heap := value(1), value(2)+value(3)+value(4)+value(5); total > heap {
 		used += total - heap
 	}
-	return core.NodeReport{UsedBytes: used, LimitBytes: uint64(max(Limit(), 0))}
+	return addDisk(core.NodeReport{UsedBytes: used, LimitBytes: uint64(max(Limit(), 0))})
 }
 
 // clearReadings in a row must be well below the limit before a shortage is over.

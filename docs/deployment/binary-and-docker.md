@@ -68,6 +68,11 @@ memory or shorten `storage.timeseries.retention`. For Prometheus, compare
 `anubis_memory_needed_bytes` with `anubis_memory_limit_bytes`; the size of the
 process says little, because it includes garbage that is collected when needed.
 
+The same places warn when less than 1 GB (a tenth of a disk under 10 GB) is free
+where a server keeps its data. On a full disk nothing already stored is lost, but
+check results and changes are refused until there is space again. Prometheus:
+`anubis_disk_free_bytes` and `anubis_disk_total_bytes`.
+
 ## Docker installation
 
 Set `ANUBIS_IMAGE` to the release's immutable image reference, preferably

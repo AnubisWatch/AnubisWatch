@@ -38,7 +38,7 @@ func TestServerAlertsTellEachChannelOnce(t *testing.T) {
 	add("customers", true, false)
 	add("off", false, true)
 	dir := t.TempDir()
-	a := m.NewServerAlerts("one", dir)
+	a := m.NewServerAlerts("one", dir, "")
 	expect := func(step string, want ...string) {
 		t.Helper()
 		if len(got) != len(want) {
@@ -69,7 +69,7 @@ func TestServerAlertsTellEachChannelOnce(t *testing.T) {
 	expect("channel added meanwhile", "/late degraded server-one low")
 
 	// The usual cure is a restart with more memory: the all-clear still comes.
-	a = m.NewServerAlerts("one", dir)
+	a = m.NewServerAlerts("one", dir, "")
 	if !a.Active() {
 		t.Fatal("forgotten over a restart")
 	}
@@ -80,14 +80,14 @@ func TestServerAlertsTellEachChannelOnce(t *testing.T) {
 	expect("over", "/ops alive server-one fine")
 	a.Update(context.Background(), false, "fine")
 	expect("still over")
-	if a.Active() || m.NewServerAlerts("one", dir).Active() {
+	if a.Active() || m.NewServerAlerts("one", dir, "").Active() {
 		t.Fatal("still active after the all-clear")
 	}
 
 	if err := os.WriteFile(filepath.Join(dir, "server-alerts.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if m.NewServerAlerts("one", dir).Active() {
+	if m.NewServerAlerts("one", dir, "").Active() {
 		t.Fatal("a damaged file counts as a problem")
 	}
 }

@@ -66,6 +66,9 @@ type NodeReport struct {
 	UsedBytes  uint64 `json:"used_bytes"`
 	LimitBytes uint64 `json:"limit_bytes"`
 	Version    string `json:"version,omitempty"`
+	// The disk that holds the node's data; both 0 when the node did not tell.
+	DiskFreeBytes  uint64 `json:"disk_free_bytes,omitempty"`
+	DiskTotalBytes uint64 `json:"disk_total_bytes,omitempty"`
 }
 
 // memoryLowPercent is the share of its limit a node's data may take before the
@@ -77,6 +80,24 @@ const memoryLowPercent = 70
 func (m NodeReport) Low() bool {
 	return m.LimitBytes > 0 && m.UsedBytes >= m.LimitBytes/100*memoryLowPercent
 }
+
+// diskReserve is the free space below which a node counts as short of it. The
+// data is rewritten now and then, which takes its size once more for a moment.
+const diskReserve = 1 << 30
+
+// DiskLow reports whether the disk with the node's data is almost full.
+func (m NodeReport) DiskLow() bool {
+	return m.DiskTotalBytes > 0 && m.DiskFreeBytes < m.diskNeeded()
+}
+
+// DiskClear reports whether there is well more space again than DiskLow asks
+// for: free space goes up and down all the time.
+func (m NodeReport) DiskClear() bool {
+	return m.DiskTotalBytes > 0 && m.DiskFreeBytes >= m.diskNeeded()/4*5
+}
+
+// diskNeeded is a tenth of a small disk: 1 GB would be all of it.
+func (m NodeReport) diskNeeded() uint64 { return min(diskReserve, m.DiskTotalBytes/10) }
 
 // AppendEntriesResponse is the response to an AppendEntries RPC
 type AppendEntriesResponse struct {

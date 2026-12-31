@@ -168,6 +168,15 @@ func (s *RESTServer) buildSystemMetrics() string {
 		out += fmt.Sprintf("anubis_memory_limit_bytes %d\n", used.LimitBytes)
 	}
 
+	if used.DiskTotalBytes > 0 {
+		out += "# HELP anubis_disk_free_bytes Free space on the disk that holds the data\n"
+		out += "# TYPE anubis_disk_free_bytes gauge\n"
+		out += fmt.Sprintf("anubis_disk_free_bytes %d\n", used.DiskFreeBytes)
+		out += "# HELP anubis_disk_total_bytes Size of the disk that holds the data\n"
+		out += "# TYPE anubis_disk_total_bytes gauge\n"
+		out += fmt.Sprintf("anubis_disk_total_bytes %d\n", used.DiskTotalBytes)
+	}
+
 	out += "# HELP anubis_goroutines Number of goroutines\n"
 	out += "# TYPE anubis_goroutines gauge\n"
 	out += fmt.Sprintf("anubis_goroutines %d\n", runtime.NumGoroutine())

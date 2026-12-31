@@ -723,7 +723,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 	// Cluster nodes send first and share what was not delivered, so the
 	// monitor's owner retries it, also after another node takes over.
 	if work == nil {
-		alertMgr.SetDeliveryOutbox(store)
+		alertMgr.SetDeliveryOutbox(alert.KeepOnWriteFailure(store, logger))
 	} else {
 		alertMgr.SetDeliveryRetries(&clusterDeliveries{work: work, store: store}, work.sendsAlertsFor)
 	}
@@ -1690,6 +1690,7 @@ func (a *clusterAdapter) ClusterPeers() []api.ClusterPeer {
 			IsLeader:    member.IsLeader,
 			Region:      member.Region,
 			Memory:      api.NewClusterPeerMemory(member.Memory),
+			Disk:        api.NewClusterPeerDisk(member.Memory),
 			Version:     member.Version,
 		})
 	}

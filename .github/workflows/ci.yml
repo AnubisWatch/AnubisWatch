@@ -20,6 +20,36 @@ env:
 
 jobs:
   # Backend Tests
+  test-sqlite:
+    name: SQLite Engine Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Cache Go modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Download dependencies
+        run: go mod download
+
+      # The storage package tests every engine itself (TestBackends); most of
+      # its other tests reach into the built-in engine's files.
+      - name: Run the application tests on SQLite
+        run: go test -timeout 15m $(go list ./cmd/... ./internal/... | grep -v /internal/storage$)
+        env:
+          ANUBIS_STORAGE_ENGINE: sqlite
+
   test-backend:
     name: Backend Tests
     runs-on: ubuntu-latest

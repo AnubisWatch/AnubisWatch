@@ -8,11 +8,21 @@ import (
 	"testing"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
+	"github.com/AnubisWatch/anubiswatch/internal/storage"
 )
 
 // Commands that work on the stopped server's data copied the whole store, check results
 // included, to find the monitors.
 func TestSystemSoulsDoesNotReadTheHistory(t *testing.T) {
+	for _, engine := range []string{core.StorageEngineFeather, core.StorageEngineSQLite} {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv(storage.StorageEngineEnv, engine)
+			systemSoulsWithoutHistory(t)
+		})
+	}
+}
+
+func systemSoulsWithoutHistory(t *testing.T) {
 	store := openTestStore(t, t.TempDir())
 	ctx := context.Background()
 	if err := store.SaveSoul(ctx, &core.Soul{ID: "shop", WorkspaceID: "default", Name: "Shop", Type: core.CheckHTTP}); err != nil {

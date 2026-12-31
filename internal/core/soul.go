@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -802,6 +803,17 @@ func IsRecordTooLarge(err error) bool {
 	var tooLarge *RecordTooLargeError
 	var raftErr *RaftError
 	return errors.As(err, &tooLarge) || errors.As(err, &raftErr) && raftErr.Code == ErrRecordTooLarge
+}
+
+// IsDiskFull reports whether err means that there was no space left to write
+// to. The text counts too: a cluster server passes the error on as such.
+func IsDiskFull(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := err.Error()
+	return errors.Is(err, syscall.ENOSPC) || strings.Contains(text, "no space left on device") ||
+		strings.Contains(text, "database or disk is full")
 }
 
 // Common Raft error codes

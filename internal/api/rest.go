@@ -2512,6 +2512,8 @@ type ClusterPeer struct {
 	Version string `json:"version,omitempty"`
 	// Memory is nil when the node did not report it.
 	Memory *ClusterPeerMemory `json:"memory,omitempty"`
+	// Disk is nil when the node did not report it.
+	Disk *ClusterPeerDisk `json:"disk,omitempty"`
 }
 
 // ClusterPeerMemory is the memory a node's data needs, the most the node may
@@ -2528,6 +2530,23 @@ func NewClusterPeerMemory(m *core.NodeReport) *ClusterPeerMemory {
 		return nil
 	}
 	return &ClusterPeerMemory{UsedBytes: m.UsedBytes, LimitBytes: m.LimitBytes, Low: m.Low()}
+}
+
+// ClusterPeerDisk is the disk that holds a node's data, and whether it is
+// almost full.
+type ClusterPeerDisk struct {
+	FreeBytes  uint64 `json:"free_bytes"`
+	TotalBytes uint64 `json:"total_bytes"`
+	Low        bool   `json:"low"`
+}
+
+// NewClusterPeerDisk converts what a node reported; nil when it said nothing
+// about its disk.
+func NewClusterPeerDisk(m *core.NodeReport) *ClusterPeerDisk {
+	if m == nil || m.DiskTotalBytes == 0 {
+		return nil
+	}
+	return &ClusterPeerDisk{FreeBytes: m.DiskFreeBytes, TotalBytes: m.DiskTotalBytes, Low: m.DiskLow()}
 }
 
 // clusterPeerLister is implemented by cluster managers that can enumerate
@@ -2551,6 +2570,7 @@ func (s *RESTServer) handleClusterPeers(ctx *Context) error {
 	s.metricsMu.RUnlock()
 	self := ClusterPeer{
 		Memory:      NewClusterPeerMemory(&own),
+		Disk:        NewClusterPeerDisk(&own),
 		Version:     version,
 		ID:          "standalone",
 		State:       "leader",
@@ -4302,6 +4322,9 @@ func (s *RESTServer) internalError(ctx *Context, err error, context string) erro
 		return ctx.Error(http.StatusRequestEntityTooLarge, "too large to save: make it smaller or split it up")
 	}
 	s.logger.Error("internal server error", "context", context, "error", err, "path", ctx.Request.URL.Path)
+	if core.IsDiskFull(err) {
+		return ctx.Error(http.StatusInsufficientStorage, "not saved: the server's disk is full")
+	}
 	return ctx.Error(http.StatusInternalServerError, "internal server error")
 }
 
