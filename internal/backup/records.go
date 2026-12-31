@@ -19,7 +19,7 @@ import (
 // data. Restoring them onto another node would give it the wrong identity.
 // system/auth/ is a cluster's shared account state, which includes login
 // sessions; its accounts travel in the Auth section instead.
-var nodeLocalPrefixes = []string{"raft/", "system/cluster/", "system/jackals/", "system/auth/"}
+var nodeLocalPrefixes = []string{"raft/", "system/cluster/", "system/jackals/", "system/auth/", "system/config-monitors"}
 
 // History collections, the second key segment under a workspace. They are
 // backed up only with --include-history.

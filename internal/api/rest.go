@@ -1638,6 +1638,9 @@ func (s *RESTServer) handleDeleteSoul(ctx *Context) error {
 	}
 
 	if err := s.store.DeleteSoul(ctx.Request.Context(), id); err != nil {
+		if refused, werr := quotaExceeded(ctx, err); refused {
+			return werr
+		}
 		if handled, werr := s.leaderUnavailable(ctx, err); handled {
 			return werr
 		}
@@ -4367,10 +4370,14 @@ func (s *RESTServer) internalError(ctx *Context, err error, context string) erro
 	return ctx.Error(http.StatusInternalServerError, "internal server error")
 }
 
-// quotaExceeded answers 409 Conflict when err is a workspace quota refusal,
+// quotaExceeded answers 409 Conflict when err says that the config file defines
+// the resource, or is a workspace quota refusal,
 // naming the quota and its limit so clients can say which one was hit. It
 // reports false (writing nothing) for any other error.
 func quotaExceeded(ctx *Context, err error) (bool, error) {
+	if errors.Is(err, core.ErrInConfigFile) {
+		return true, ctx.Error(http.StatusConflict, err.Error())
+	}
 	qe, ok := core.AsQuotaExceeded(err)
 	if !ok {
 		return false, nil

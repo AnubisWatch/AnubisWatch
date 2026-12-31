@@ -42,6 +42,9 @@ func (e *QuotaExceededError) Error() string {
 		e.Quota, e.Workspace, e.Current, e.Limit)
 }
 
+// ErrInConfigFile refuses an API change to something the config file defines.
+var ErrInConfigFile = errors.New("defined in the config file: change it there and restart the server")
+
 // AsQuotaExceeded reports whether err (or anything it wraps) is a quota refusal.
 func AsQuotaExceeded(err error) (*QuotaExceededError, bool) {
 	var qe *QuotaExceededError

@@ -4,6 +4,7 @@ package grpcapi
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -1207,6 +1208,9 @@ func (s *Server) DeleteSoul(ctx context.Context, req *v1.DeleteSoulRequest) (*em
 // anything else is codes.Internal. Every mutating RPC reports its store
 // failure through here.
 func writeError(err error, what string) error {
+	if errors.Is(err, core.ErrInConfigFile) {
+		return status.Error(codes.FailedPrecondition, what+": "+err.Error())
+	}
 	if qe, ok := core.AsQuotaExceeded(err); ok {
 		return status.Error(codes.ResourceExhausted, what+": "+qe.Error())
 	}
