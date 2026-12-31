@@ -31,7 +31,7 @@ func TestCommandsRefuseUnknownOptions(t *testing.T) {
 		{"banish --force node-1", "Usage: anubis banish <node-id>", true},
 		{"cluster token --help", "Usage: sudo anubis cluster", false},
 		{"admin reset-password --help", "Usage: anubis admin reset-password", false},
-		{"souls import --replace " + file, "Shop", false}, // control
+		{"souls import --replace " + file, "Added 1 souls", false}, // control
 		{"souls export --format json", "https://example.com", false},
 	} {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCommandsRefuseUnknownOptions$") // #nosec G204 -- this test
