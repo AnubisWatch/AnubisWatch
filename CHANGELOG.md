@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-31
+
+### Fixed
+
+- Monitors defined in the config file were checked but appeared nowhere: not in the
+  dashboard, reports or status pages. They are now listed like any other monitor.
+- A journey taken out of the config file went on running, and one switched off there was
+  still shown as enabled. Monitors and journeys removed from the file are now removed at
+  the next start. One left over from an earlier version can be deleted in the dashboard.
+- Changes made in the dashboard or API to a monitor or journey of the config file are
+  refused with the reason. The file's definition won anyway.
+
 ## [0.6.11] - 2026-12-31
 
 ### Fixed

@@ -613,6 +613,12 @@ dashboard:
 
 ### Root `souls` Array
 
+At each start the server saves the monitors and journeys of the config file to its
+data, where the dashboard, reports and status pages read them. The file decides:
+the dashboard and API refuse to change or delete them, and one removed from the
+file is removed at the next start. Values filled in from environment variables
+are saved too; set an encryption key to keep credentials encrypted on disk.
+
 Each soul represents a monitored target.
 
 | Field | Type | Default | Required | Description |

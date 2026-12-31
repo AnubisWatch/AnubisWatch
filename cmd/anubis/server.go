@@ -131,6 +131,8 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 	}
 
+	storeConfigMonitors(ctx, cfg, s.deps.Store, logger)
+
 	// Assign configured souls plus API-created souls persisted in storage. In
 	// cluster mode ClusterWork assigns only the souls this node owns, once the
 	// cluster manager is up.
@@ -178,14 +180,7 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	// Start journey executors
-	for _, j := range cfg.Journeys {
-		if j.Enabled {
-			j.WorkspaceID = "default"
-			if err := s.deps.Store.SaveJourney(ctx, &j); err != nil {
-				logger.Warn("failed to save journey", "journey", j.Name, "err", err)
-			}
-		}
-	}
+	//
 	// In cluster mode the ownership pass schedules each journey on its owner
 	// only; standalone schedules every stored and configured journey.
 	if s.deps.Journeys != nil {
@@ -812,7 +807,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 
 	// Initialize REST server dependencies
 	clusterAdapt := &clusterAdapter{mgr: clusterMgr}
-	restStore := &restStorageAdapter{store: store, quota: quota}
+	restStore := &restStorageAdapter{store: store, quota: quota, configOwned: configOwned(cfg)}
 	if clusterMgr != nil && clusterMgr.IsClustered() {
 		restStore.replicator = clusterAdapt
 	}
@@ -1165,6 +1160,16 @@ type restStorageAdapter struct {
 	// onStatusPageSave, when set, gets the page before and after every
 	// successful save so subscribers hear about posted incidents.
 	onStatusPageSave func(previous, current *core.StatusPage)
+	// configOwned, when set, returns an error for the ID of a monitor or
+	// journey that the config file defines.
+	configOwned func(id string) error
+}
+
+func (a *restStorageAdapter) checkConfigOwned(id string) error {
+	if a.configOwned == nil {
+		return nil
+	}
+	return a.configOwned(id)
 }
 
 // QuotaUsage reports the workspace's resource counts against its quotas for
@@ -1211,6 +1216,9 @@ func (a *restStorageAdapter) ListSoulsNoCtx(workspace string, offset, limit int)
 }
 
 func (a *restStorageAdapter) SaveSoul(ctx context.Context, soul *core.Soul) error {
+	if err := a.checkConfigOwned(soul.ID); err != nil {
+		return err
+	}
 	release, err := a.quota.admitSoul(soul)
 	if err != nil {
 		return err
@@ -1239,6 +1247,9 @@ func (a *restStorageAdapter) SaveSoul(ctx context.Context, soul *core.Soul) erro
 }
 
 func (a *restStorageAdapter) DeleteSoul(ctx context.Context, id string) error {
+	if err := a.checkConfigOwned(id); err != nil {
+		return err
+	}
 	soul, err := a.store.GetSoulNoCtx(id)
 	if err != nil {
 		return err
@@ -1502,6 +1513,9 @@ func (a *restStorageAdapter) ListJourneysNoCtx(workspace string, offset, limit i
 }
 
 func (a *restStorageAdapter) SaveJourneyNoCtx(journey *core.JourneyConfig) error {
+	if err := a.checkConfigOwned(journey.ID); err != nil {
+		return err
+	}
 	release, err := a.quota.admitJourney(journey)
 	if err != nil {
 		return err
@@ -1525,6 +1539,9 @@ func (a *restStorageAdapter) SaveJourneyNoCtx(journey *core.JourneyConfig) error
 }
 
 func (a *restStorageAdapter) DeleteJourneyNoCtx(id string) error {
+	if err := a.checkConfigOwned(id); err != nil {
+		return err
+	}
 	journey, err := a.store.GetJourneyNoCtx(id)
 	if err != nil {
 		return err
