@@ -30,6 +30,15 @@ func TestClientDefaultsComeFromConfigFile(t *testing.T) {
 		t.Errorf("ANUBIS_PORT should override config, got %s", got)
 	}
 
+	// Kubernetes sets this one for a Service named "anubis"; the server listens
+	// on the config's port all the same.
+	for _, port := range []string{"tcp://10.43.0.9:8443", "80a0"} {
+		t.Setenv("ANUBIS_PORT", port)
+		if got := getAPIURL(); got != "http://localhost:18555" {
+			t.Errorf("ANUBIS_PORT=%s: getAPIURL() = %s, want the config's port", port, got)
+		}
+	}
+
 	// ANUBIS_DATA_DIR and testDataDir win; without them the config is used.
 	t.Setenv("ANUBIS_DATA_DIR", "")
 	prev := testDataDir

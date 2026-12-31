@@ -545,6 +545,13 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 			return nil, err
 		}
 	}
+	// Kubernetes sets ANUBIS_PORT=tcp://... next to a Service named "anubis";
+	// any other value that is not a number is a mistake.
+	if v := os.Getenv("ANUBIS_PORT"); v != "" && !strings.Contains(v, "://") {
+		if _, err := strconv.Atoi(v); err != nil {
+			logger.Warn("ANUBIS_PORT is not a number and is ignored", "value", v, "port", cfg.Server.Port)
+		}
+	}
 	applyServerOptionOverrides(cfg, opts)
 	if err := cfg.Necropolis.CheckSecret(); err != nil {
 		return nil, err

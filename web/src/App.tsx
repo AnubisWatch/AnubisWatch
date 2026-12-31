@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
-import { Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { dispatchAuthSessionChanged } from "./api/authEvents";
 import { useAuth } from "./api/hooks";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -7,6 +7,7 @@ import { Layout } from "./components/Layout";
 import { WebSocketProvider } from "./hooks/useWebSocket";
 import { useBrandingStore } from "./stores/brandingStore";
 import { applyTheme, useThemeStore } from "./stores/themeStore";
+import { takeSSOReturnPath } from "./utils/returnPath";
 
 const Dashboard = lazy(() =>
 	import("./pages/Dashboard").then((module) => ({ default: module.Dashboard })),
@@ -116,6 +117,13 @@ function ServerUnavailable() {
 
 function ProtectedRoute() {
 	const { isAuthenticated, loading, unavailable, user } = useAuth();
+	const navigate = useNavigate();
+
+	useEffect(() => {
+		if (!isAuthenticated) return;
+		const path = takeSSOReturnPath();
+		if (path !== "/") navigate(path, { replace: true });
+	}, [isAuthenticated, navigate]);
 
 	if (unavailable && !isAuthenticated) {
 		return <ServerUnavailable />;

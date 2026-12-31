@@ -3,6 +3,7 @@ import {
   dispatchAuthTokenChanged,
   isLeavingForSignIn,
 } from './authEvents'
+import { rememberReturnPath } from '../utils/returnPath'
 import type { components, paths } from './schema.generated'
 
 type Schemas = components['schemas']
@@ -494,6 +495,7 @@ class ApiClient {
       if (response.status === 401 && !wrongPassword) {
         this.token = null
         localStorage.removeItem('auth_token')
+        if (endpoint !== '/auth/login' && !isLeavingForSignIn()) rememberReturnPath()
         if (!isLeavingForSignIn()) dispatchAuthSessionChanged({ state: 'anonymous' })
         if (endpoint !== '/auth/me' && endpoint !== '/auth/login' && !isLeavingForSignIn()) {
           window.location.href = '/login'

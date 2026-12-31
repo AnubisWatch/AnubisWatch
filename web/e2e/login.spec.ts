@@ -63,6 +63,31 @@ test.describe("Login / Logout journey", () => {
 		expect(filterExpectedE2EIssues(issues)).toEqual([]);
 	});
 
+	test("signing in opens the page that was asked for", async ({ page }) => {
+		await page.goto(`${server.baseURL}/incidents?status=open`);
+		await page.waitForURL("**/login", { timeout: 10_000 });
+		await fillLoginForm(page);
+		await page.getByText("Log out").waitFor({ timeout: 10_000 });
+		expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(
+			"/incidents?status=open",
+		);
+
+		// The session ends on the server while the page is open.
+		await page.context().clearCookies();
+		await page.locator('a[href="/souls"]').first().click();
+		await page.waitForURL("**/login", { timeout: 10_000 });
+		await fillLoginForm(page);
+		await page.getByText("Log out").waitFor({ timeout: 10_000 });
+		expect(new URL(page.url()).pathname).toBe("/souls");
+
+		// Signing out is a fresh start.
+		await page.getByRole("button", { name: "Log out" }).click();
+		await page.waitForURL("**/login", { timeout: 10_000 });
+		await fillLoginForm(page);
+		await page.getByText("Log out").waitFor({ timeout: 10_000 });
+		expect(new URL(page.url()).pathname).toBe("/");
+	});
+
 	test("login with wrong credentials shows error", async ({ page }) => {
 		const issues = trackRuntimeIssues(page);
 

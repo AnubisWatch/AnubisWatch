@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-31
+
+### Fixed
+
+- Signing in opened the overview, whatever page had been asked for. A link to a monitor
+  or incident now opens that page after signing in, also with single sign-on and when a
+  session has ended.
+- Kubernetes: commands run in a pod next to a Service named "anubis", such as
+  `anubis health`, could not reach the server, because Kubernetes sets `ANUBIS_PORT` to
+  an address there. Values that are not a number are ignored, as the server does.
+- The server now warns when `ANUBIS_PORT` is not a number instead of ignoring it silently.
+
 ## [0.6.8] - 2026-12-31
 
 ### Fixed

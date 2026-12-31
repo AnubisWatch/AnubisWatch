@@ -9,6 +9,7 @@ import {
   type AuthSessionChange,
 } from './authEvents'
 import type { components, paths } from './schema.generated'
+import { forgetReturnPath } from '../utils/returnPath'
 
 /** GET /souls/:id/judgments, with the judgments normalised for the UI. */
 type SoulJudgmentsPage = Omit<
@@ -553,6 +554,7 @@ export function useAuth() {
     // authorizing immediately, even if the server request is slow or fails.
     dispatchAuthSessionChanged({ state: 'anonymous' })
     api.clearToken(false)
+    forgetReturnPath()
     await api.post('/auth/logout')
   }
 

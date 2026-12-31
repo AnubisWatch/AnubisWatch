@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type AuthMethods } from "../api/client";
 import { dispatchAuthSessionChanged } from "../api/authEvents";
 import { DEFAULT_LOGO, useBrandingStore } from "../stores/brandingStore";
+import { returnAfterSSO, takeReturnPath } from "../utils/returnPath";
 
 
 const AnkhIcon = () => (
@@ -61,7 +62,7 @@ export function Login() {
 			// Same-tab consumers do not receive storage events, so ask every
 			// auth hook to validate the newly set HttpOnly cookie via /auth/me.
 			dispatchAuthSessionChanged({ state: "resync" });
-			navigate("/");
+			navigate(takeReturnPath());
 		} catch (err) {
 			setError(
 				err instanceof Error
@@ -128,6 +129,7 @@ export function Login() {
 					{methods.oidc && (
 						<a
 							href="/api/v1/auth/oidc/login"
+							onClick={returnAfterSSO}
 							className="mb-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] px-4 py-3 text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-secondary)]"
 						>
 							Sign in with SSO
