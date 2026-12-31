@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-31
+
 ### Fixed
 
 - A heartbeat monitor turned on again after a long pause, or given a shorter interval,
