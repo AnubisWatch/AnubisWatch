@@ -3042,6 +3042,33 @@ paths:
       summary: Update workspace
       tags:
       - Workspaces
+  /api/v1/config/file-items:
+    get:
+      tags:
+      - System
+      summary: List what the config file defines
+      description: >-
+        IDs of the monitors, journeys, alert channels and alert rules defined in
+        the server's config file. Changes to these monitors and journeys are
+        refused with 409; changes to these channels and rules last until the
+        server restarts.
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: IDs from the config file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ids]
+                properties:
+                  ids:
+                    type: array
+                    items:
+                      type: string
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
   /api/v1/quota:
     get:
       tags:

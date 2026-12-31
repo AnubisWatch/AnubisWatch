@@ -136,3 +136,26 @@ func configOwned(cfg *core.Config) func(id string) error {
 		return nil
 	}
 }
+
+// configItems maps the IDs of the monitors, journeys, channels and rules of the
+// config file to their workspaces.
+func configItems(cfg *core.Config) map[string]string {
+	items := map[string]string{}
+	for i := range cfg.Souls {
+		items[cfg.Souls[i].ID] = workspaceOrDefault(cfg.Souls[i].WorkspaceID)
+	}
+	for i := range cfg.Journeys {
+		items[cfg.Journeys[i].ID] = workspaceOrDefault(cfg.Journeys[i].WorkspaceID)
+	}
+	for _, channel := range cfg.Channels {
+		items[configEntityID(configChannelIDPrefix, channel.Name)] = "default"
+	}
+	for _, rule := range cfg.Verdicts.Rules {
+		id := rule.ID
+		if id == "" {
+			id = configEntityID(configRuleIDPrefix, rule.Name)
+		}
+		items[id] = workspaceOrDefault(rule.WorkspaceID)
+	}
+	return items
+}

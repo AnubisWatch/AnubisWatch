@@ -1,3 +1,4 @@
+import { ConfigFileBadge } from '../components/ConfigFileBadge'
 import { useState, useRef, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
@@ -804,7 +805,7 @@ export function Alerts() {
                   <tr key={rule.id} className="hover:bg-gray-800/30 transition-colors group">
                     <td className="px-6 py-4">
                       <div>
-                        <p className="font-semibold text-white">{rule.name}</p>
+                        <p className="font-semibold text-white">{rule.name}<ConfigFileBadge id={rule.id} changes="untilRestart" /></p>
                         {rule.created_at && (
                           <p className="text-xs text-gray-500 mt-1">Created: {formatDate(rule.created_at)}</p>
                         )}
@@ -897,7 +898,7 @@ export function Alerts() {
                       <Icon className={`w-6 h-6 ${config.color}`} />
                     </div>
                     <div>
-                      <p className="font-semibold text-white">{channel.name}</p>
+                      <p className="font-semibold text-white">{channel.name}<ConfigFileBadge id={channel.id} changes="untilRestart" /></p>
                       <p className="text-sm text-gray-500 uppercase tracking-wider mt-0.5">{config.label}</p>
                       <p className="text-xs text-gray-400 mt-1">
                         {channelSummary(channel.config)}

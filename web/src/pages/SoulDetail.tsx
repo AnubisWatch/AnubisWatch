@@ -1,3 +1,4 @@
+import { ConfigFileBadge } from '../components/ConfigFileBadge'
 import { useParams, useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { HeartbeatPanel } from '../components/HeartbeatPanel'
@@ -285,6 +286,7 @@ export function SoulDetail() {
           <div className="min-w-0 [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h1 className="text-2xl sm:text-3xl font-bold text-white">{soul.name}</h1>
+              <ConfigFileBadge id={soul.id} changes="fixed" className="" />
               <span className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-800 ${
                 soul.enabled ? getStatusText(soul.status) : 'text-gray-500'
               }`}>

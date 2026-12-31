@@ -1,3 +1,4 @@
+import { ConfigFileBadge } from '../components/ConfigFileBadge'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import {
  Route,
@@ -796,7 +797,7 @@ export function Journeys() {
                       <Route className={`w-6 h-6 ${journey.enabled ? 'text-amber-400' : 'text-gray-500'}`} />
                     </div>
                     <div>
-                      <h3 className="font-semibold text-white">{journey.name}</h3>
+                      <h3 className="font-semibold text-white">{journey.name}<ConfigFileBadge id={journey.id} changes="fixed" /></h3>
                       <p className="text-sm text-gray-500">{journey.step_count === 1 ? '1 step' : `${journey.step_count || 0} steps`}</p>
                     </div>
                   </div>

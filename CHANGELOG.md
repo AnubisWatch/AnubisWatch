@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.13] - 2027-01-01
+
+### Added
+
+- Monitors, journeys, channels and rules defined in the config file carry a "Config file"
+  mark in the dashboard that says where to change them. The API lists them at
+  `GET /api/v1/config/file-items`.
+
+### Fixed
+
+- The monitor list cut off its pause and delete buttons on a 1280-pixel-wide screen. Long
+  targets are now shortened, with the full address on hover.
+
 ## [0.6.12] - 2026-12-31
 
 ### Fixed
