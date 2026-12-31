@@ -457,57 +457,38 @@ func TestMain_NoArgs(t *testing.T) {
 }
 
 func TestJudgeAll_APISuccess(t *testing.T) {
-	callCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/souls":
-			if r.Method != "GET" {
-				t.Errorf("Expected GET, got %s", r.Method)
+	if os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/souls":
+				json.NewEncoder(w).Encode([]*core.Soul{{ID: "soul-1", Name: "fail-soul"}, {ID: "soul-2", Name: "pass-soul"}})
+			case "/api/v1/souls/soul-2/check":
+				w.WriteHeader(http.StatusOK)
+			default:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				w.Write([]byte(`{"error":"no leader"}`))
 			}
-			souls := []*core.Soul{
-				{ID: "soul-1", Name: "pass-soul", Type: "http", Target: "https://a.com", Enabled: true, Weight: core.Duration{Duration: time.Second}, Timeout: core.Duration{Duration: 5 * time.Second}},
-				{ID: "soul-2", Name: "fail-soul", Type: "http", Target: "https://b.com", Enabled: true, Weight: core.Duration{Duration: time.Second}, Timeout: core.Duration{Duration: 5 * time.Second}},
-			}
-			json.NewEncoder(w).Encode(souls)
-		case "/api/v1/souls/soul-1/check":
-			callCount++
-			w.WriteHeader(http.StatusOK)
-		case "/api/v1/souls/soul-2/check":
-			callCount++
-			w.WriteHeader(http.StatusInternalServerError)
-		default:
-			t.Errorf("Unexpected path: %s", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer server.Close()
+		u, _ := url.Parse(server.URL)
+		os.Setenv("ANUBIS_HOST", u.Hostname())
+		os.Setenv("ANUBIS_PORT", u.Port())
+		os.Setenv("ANUBIS_API_TOKEN", "test-token")
+		os.Args = []string{"anubis", "judge", "--all"}
+		judgeCommand()
+		return
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestJudgeAll_APISuccess$")
+	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Error("a failed check must give a non-zero exit code")
+	}
+	for _, want := range []string{"Force-checking all souls", "pass-soul: check triggered", "fail-soul: no leader (status 503)", "1 triggered, 1 failed"} {
+		if !strings.Contains(string(output), want) {
+			t.Errorf("missing %q in: %s", want, output)
 		}
-	}))
-	defer server.Close()
-
-	u, _ := url.Parse(server.URL)
-	os.Setenv("ANUBIS_HOST", u.Hostname())
-	os.Setenv("ANUBIS_PORT", u.Port())
-	os.Setenv("ANUBIS_API_TOKEN", "test-token")
-	defer func() {
-		os.Unsetenv("ANUBIS_HOST")
-		os.Unsetenv("ANUBIS_PORT")
-		os.Unsetenv("ANUBIS_API_TOKEN")
-	}()
-
-	oldArgs := os.Args
-	os.Args = []string{"anubis", "judge", "--all"}
-	defer func() { os.Args = oldArgs }()
-
-	output := captureStdout(judgeCommand)
-	if !strings.Contains(output, "Force-checking all souls") {
-		t.Errorf("Expected header, got: %s", output)
-	}
-	if !strings.Contains(output, "pass-soul: check triggered") {
-		t.Errorf("Expected success message, got: %s", output)
-	}
-	if !strings.Contains(output, "fail-soul: failed to trigger") {
-		t.Errorf("Expected failure message, got: %s", output)
-	}
-	if callCount != 2 {
-		t.Errorf("Expected 2 check calls, got %d", callCount)
 	}
 }
 
@@ -1091,5 +1072,24 @@ func TestLatestJudgmentMessage(t *testing.T) {
 				t.Fatalf("Authorization = %q", gotAuth)
 			}
 		})
+	}
+}
+
+// `judge <name>` checked the first of several monitors with that name.
+func TestFindSoulWithSharedName(t *testing.T) {
+	soul := func(id, name, target string) judgeSoul {
+		return judgeSoul{Soul: core.Soul{ID: id, Name: name, Target: target}}
+	}
+	souls := []judgeSoul{soul("a", "twin", "one:1"), soul("b", "twin", "two:2"), soul("c", "single", ""), soul("d", "twin-id", ""), soul("twin-id", "x", "")}
+	if _, err := findSoul(souls, "twin"); err == nil || !strings.Contains(err.Error(), "a (one:1), b (two:2)") {
+		t.Errorf("shared name: EXPECTED a refusal naming both ACTUAL %v", err)
+	}
+	for ask, want := range map[string]string{"b": "b", "single": "c", "twin-id": "twin-id"} {
+		if got, err := findSoul(souls, ask); err != nil || got.ID != want {
+			t.Errorf("%s: got %q, %v", ask, got.ID, err)
+		}
+	}
+	if _, err := findSoul(souls, "none"); err == nil {
+		t.Error("an unknown name was found")
 	}
 }

@@ -249,16 +249,12 @@ func (a soulAPI) send(method, id string, soul *core.Soul) error {
 	}
 }
 
-func removeSoul(target soulTarget, nameOrID string) error {
-	souls, err := target.list()
-	if err != nil {
-		return err
-	}
+// findSoul returns the soul with this ID, else the only one with this name.
+func findSoul(souls []judgeSoul, nameOrID string) (judgeSoul, error) {
 	var found []judgeSoul
 	for _, soul := range souls {
 		if soul.ID == nameOrID {
-			found = []judgeSoul{soul}
-			break
+			return soul, nil
 		}
 		if soul.Name == nameOrID {
 			found = append(found, soul)
@@ -266,19 +262,30 @@ func removeSoul(target soulTarget, nameOrID string) error {
 	}
 	switch len(found) {
 	case 0:
-		return fmt.Errorf("soul '%s' not found", nameOrID)
+		return judgeSoul{}, fmt.Errorf("soul '%s' not found", nameOrID)
 	case 1:
-	default:
-		ids := make([]string, len(found))
-		for i, soul := range found {
-			ids[i] = soul.ID + " (" + soul.Target + ")"
-		}
-		return fmt.Errorf("%d souls are named '%s'; remove one by its ID: %s", len(found), nameOrID, strings.Join(ids, ", "))
+		return found[0], nil
 	}
-	if err := target.send(http.MethodDelete, found[0].ID, nil); err != nil {
+	ids := make([]string, len(found))
+	for i, soul := range found {
+		ids[i] = soul.ID + " (" + soul.Target + ")"
+	}
+	return judgeSoul{}, fmt.Errorf("%d souls are named '%s'; use the ID of one: %s", len(found), nameOrID, strings.Join(ids, ", "))
+}
+
+func removeSoul(target soulTarget, nameOrID string) error {
+	souls, err := target.list()
+	if err != nil {
 		return err
 	}
-	fmt.Printf("✓ Soul removed: %s (%s)\n", found[0].Name, found[0].ID)
+	soul, err := findSoul(souls, nameOrID)
+	if err != nil {
+		return err
+	}
+	if err := target.send(http.MethodDelete, soul.ID, nil); err != nil {
+		return err
+	}
+	fmt.Printf("✓ Soul removed: %s (%s)\n", soul.Name, soul.ID)
 	return nil
 }
 
