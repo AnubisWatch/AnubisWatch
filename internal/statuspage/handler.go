@@ -91,12 +91,13 @@ func (h *Handler) activeMaintenance(now time.Time) []*core.MaintenanceWindow {
 
 // soulPageStatus is the status a public page shows for soul: "embalmed"
 // during maintenance, otherwise the latest judgment's status, or "unknown"
-// before the first check. Stored judgments are never rewritten.
+// before the first check and while the monitor is paused. Stored judgments are
+// never rewritten.
 func soulPageStatus(soul *core.Soul, last core.Judgment, windows []*core.MaintenanceWindow, now time.Time) string {
 	if core.SoulInMaintenance(windows, soul, now) {
 		return string(core.SoulEmbalmed)
 	}
-	if last.ID == "" {
+	if last.ID == "" || !soul.Enabled {
 		return "unknown"
 	}
 	return string(last.Status)

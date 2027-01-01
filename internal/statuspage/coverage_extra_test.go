@@ -39,7 +39,7 @@ func (r *coverageRepo) GetSoul(id string) (*core.Soul, error) {
 	if r.soulErr != nil {
 		return nil, r.soulErr
 	}
-	return &core.Soul{ID: id, Name: "Soul " + id}, nil
+	return &core.Soul{Enabled: true, ID: id, Name: "Soul " + id}, nil
 }
 func (r *coverageRepo) GetSoulJudgments(id string, _ int) ([]core.Judgment, error) {
 	if r.judgeErr != nil {

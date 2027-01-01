@@ -1437,6 +1437,10 @@ func (s *RESTServer) soulWithLatestJudgmentAt(soul *core.Soul, windows []*core.M
 		response.Latency = latest.Duration.Milliseconds()
 		response.Flapping = judgmentFlapping(latest)
 	}
+	if !soul.Enabled {
+		// Not being checked: the last result says nothing about now.
+		response.Status = "unknown"
+	}
 	if core.SoulInMaintenance(windows, soul, now) {
 		response.Status = string(core.SoulEmbalmed)
 	}
@@ -2434,27 +2438,20 @@ func (s *RESTServer) statsOverview(workspace string) (map[string]interface{}, er
 		if soul == nil {
 			continue
 		}
-		judgments, err := s.store.ListJudgmentsNoCtx(soul.ID, start, end, 1)
-		if err != nil {
-			judgments = nil
-		}
-		// A soul with no judgment in the window has not been checked (or not
-		// recently): that is unknown, not dead. Maintenance overrides both.
-		switch {
-		case core.SoulInMaintenance(windows, soul, end):
+		current, latest := s.currentStatus(soul, windows, end)
+		switch current {
+		case core.SoulEmbalmed:
 			embalmed++
-		case len(judgments) == 0 || judgments[0] == nil:
-			unknown++
-		case judgments[0].Status == core.SoulAlive:
+		case core.SoulAlive:
 			healthy++
-		case judgments[0].Status == core.SoulDegraded:
+		case core.SoulDegraded:
 			degraded++
-		case judgments[0].Status == core.SoulDead:
+		case core.SoulDead:
 			dead++
 		default:
 			unknown++
 		}
-		if len(judgments) == 0 {
+		if latest == nil || latest.Timestamp.Before(start) {
 			continue // nothing in the window to count
 		}
 		tallies, err := s.tallyChecks(soul.ID, []core.TimeRange{{Start: start, End: end}})

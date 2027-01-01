@@ -15,7 +15,7 @@ import (
 // its usual value.
 func TestSoulPayloadsExposeRetriesAndFlapping(t *testing.T) {
 	store := newMockStorage()
-	soul := &core.Soul{
+	soul := &core.Soul{Enabled: true,
 		ID: "s1", WorkspaceID: "default", Name: "api", Type: core.CheckTCP, Target: "example.com:443",
 		Retries: 2, RetryInterval: core.Duration{Duration: 3 * time.Second},
 		FlapDetection: &core.FlapDetectionConfig{Enabled: true, Threshold: 4},

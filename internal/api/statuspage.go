@@ -3,15 +3,35 @@ package api
 import (
 	"html"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/AnubisWatch/anubiswatch/internal/core"
 )
 
+// currentStatus returns a monitor's state now and its latest judgment (nil if
+// it was never checked). Maintenance overrides the last result, which counts
+// however long ago it was: a monitor checked once a day has a state in between.
+// A paused monitor is unknown, as its last result says nothing about now.
+func (s *RESTServer) currentStatus(soul *core.Soul, windows []*core.MaintenanceWindow, now time.Time) (core.SoulStatus, *core.Judgment) {
+	var latest *core.Judgment
+	judgments, err := s.store.ListJudgmentsNoCtx(soul.ID, time.Time{}, now.Add(time.Hour), 1)
+	if err == nil && len(judgments) > 0 {
+		latest = judgments[0]
+	}
+	switch {
+	case core.SoulInMaintenance(windows, soul, now):
+		return core.SoulEmbalmed, latest
+	case !soul.Enabled || latest == nil:
+		return core.SoulUnknown, latest
+	}
+	return latest.Status, latest
+}
+
 // handleStatusPage returns public status page data (no auth required)
 func (s *RESTServer) handleStatusPage(ctx *Context) error {
 	// Get all souls
-	souls, err := s.store.ListSoulsNoCtx(contextWorkspace(ctx), 0, 10000)
+	souls, err := s.store.ListSoulsNoCtx(contextWorkspace(ctx), 0, 0)
 	if err != nil {
 		return ctx.Error(http.StatusInternalServerError, "failed to fetch status")
 	}
@@ -31,26 +51,23 @@ func (s *RESTServer) handleStatusPage(ctx *Context) error {
 	windows := s.activeMaintenanceWindows(now)
 
 	for _, soul := range souls {
-		// Get latest judgment
-		judgments, _ := s.store.ListJudgmentsNoCtx(soul.ID, now.Add(-24*time.Hour), now, 1)
+		current, latest := s.currentStatus(soul, windows, now)
 
 		status := "unknown"
-		if core.SoulInMaintenance(windows, soul, now) {
+		switch current {
+		case core.SoulEmbalmed:
 			// Planned maintenance is neither an outage nor operational.
 			status = "under_maintenance"
-		} else if len(judgments) > 0 {
-			switch judgments[0].Status {
-			case core.SoulAlive:
-				status = "operational"
-				operationalCount++
-			case core.SoulDead:
-				status = "major_outage"
-				overallStatus = "major_outage"
-			case core.SoulDegraded:
-				status = "degraded_performance"
-				if overallStatus == "operational" {
-					overallStatus = "degraded_performance"
-				}
+		case core.SoulAlive:
+			status = "operational"
+			operationalCount++
+		case core.SoulDead:
+			status = "major_outage"
+			overallStatus = "major_outage"
+		case core.SoulDegraded:
+			status = "degraded_performance"
+			if overallStatus == "operational" {
+				overallStatus = "degraded_performance"
 			}
 		}
 
@@ -62,9 +79,9 @@ func (s *RESTServer) handleStatusPage(ctx *Context) error {
 			UpdatedAt: soul.UpdatedAt,
 		}
 
-		if len(judgments) > 0 {
-			component.LastChecked = judgments[0].Timestamp
-			component.Latency = judgments[0].Duration.String()
+		if latest != nil {
+			component.LastChecked = latest.Timestamp
+			component.Latency = latest.Duration.String()
 		}
 
 		response.Components = append(response.Components, component)
@@ -109,7 +126,7 @@ type StatusComponent struct {
 // handlePublicStatus returns simple status for public access (no auth)
 func (s *RESTServer) handlePublicStatus(ctx *Context) error {
 	// Count souls by status
-	souls, err := s.store.ListSoulsNoCtx(contextWorkspace(ctx), 0, 10000)
+	souls, err := s.store.ListSoulsNoCtx(contextWorkspace(ctx), 0, 0)
 	if err != nil {
 		return ctx.JSON(http.StatusOK, map[string]interface{}{
 			"status":  "unknown",
@@ -125,16 +142,10 @@ func (s *RESTServer) handlePublicStatus(ctx *Context) error {
 	windows := s.activeMaintenanceWindows(now)
 
 	for _, soul := range souls {
-		if core.SoulInMaintenance(windows, soul, now) {
+		current, _ := s.currentStatus(soul, windows, now)
+		switch current {
+		case core.SoulEmbalmed:
 			maintenance++
-			continue
-		}
-		judgments, _ := s.store.ListJudgmentsNoCtx(soul.ID, now.Add(-1*time.Hour), now, 1)
-		if len(judgments) == 0 {
-			continue
-		}
-
-		switch judgments[0].Status {
 		case core.SoulAlive:
 			operational++
 		case core.SoulDegraded:
@@ -165,7 +176,7 @@ func (s *RESTServer) handlePublicStatus(ctx *Context) error {
 // handleStatusPageHTML returns HTML status page
 func (s *RESTServer) handleStatusPageHTML(ctx *Context) error {
 	// Get status data
-	souls, _ := s.store.ListSoulsNoCtx(contextWorkspace(ctx), 0, 10000)
+	souls, _ := s.store.ListSoulsNoCtx(contextWorkspace(ctx), 0, 0)
 
 	htmlOut := `<!DOCTYPE html>
 <html>
@@ -238,6 +249,7 @@ func (s *RESTServer) handleStatusPageHTML(ctx *Context) error {
         .dot-degraded { background: #F59E0B; }
         .dot-outage { background: #EF4444; }
         .dot-maintenance { background: #3B82F6; }
+        .dot-unknown { background: #6B7280; }
         .footer {
             text-align: center;
             margin-top: 40px;
@@ -250,26 +262,20 @@ func (s *RESTServer) handleStatusPageHTML(ctx *Context) error {
         <div class="header">
             <h1>⚖️ System Status</h1>`
 
-	// Calculate overall status. Souls under maintenance count as neither
-	// operational nor down.
-	operational := 0
+	// Calculate overall status. Souls under maintenance, paused or not checked
+	// yet count as neither operational nor down.
+	degraded := 0
 	outage := 0
 	now := time.Now()
 	windows := s.activeMaintenanceWindows(now)
-	inMaintenance := 0
-	for _, soul := range souls {
-		if core.SoulInMaintenance(windows, soul, now) {
-			inMaintenance++
-			continue
-		}
-		judgments, _ := s.store.ListJudgmentsNoCtx(soul.ID, now.Add(-1*time.Hour), now, 1)
-		if len(judgments) > 0 {
-			switch judgments[0].Status {
-			case core.SoulAlive:
-				operational++
-			case core.SoulDead:
-				outage++
-			}
+	current := make([]core.SoulStatus, len(souls))
+	for i, soul := range souls {
+		current[i], _ = s.currentStatus(soul, windows, now)
+		switch current[i] {
+		case core.SoulDegraded:
+			degraded++
+		case core.SoulDead:
+			outage++
 		}
 	}
 
@@ -278,38 +284,35 @@ func (s *RESTServer) handleStatusPageHTML(ctx *Context) error {
 	if outage > 0 {
 		statusClass = "status-outage"
 		statusText = "Major System Outage"
-	} else if operational+inMaintenance < len(souls) {
+	} else if degraded > 0 {
 		statusClass = "status-degraded"
 		statusText = "Degraded Performance"
 	}
 
-	htmlOut += `<div class="status-badge ` + statusClass + `">` + statusText + `</div>
+	var out strings.Builder
+	out.WriteString(htmlOut + `<div class="status-badge ` + statusClass + `">` + statusText + `</div>
         </div>
-        <div class="components">`
+        <div class="components">`)
 
-	for _, soul := range souls {
-		judgments, _ := s.store.ListJudgmentsNoCtx(soul.ID, time.Now().Add(-24*time.Hour), time.Now(), 1)
-
-		dotClass := "dot-outage"
+	for i, soul := range souls {
+		dotClass := "dot-unknown"
 		statusText := "Unknown"
-		if core.SoulInMaintenance(windows, soul, now) {
+		switch current[i] {
+		case core.SoulEmbalmed:
 			dotClass = "dot-maintenance"
 			statusText = "Under Maintenance"
-		} else if len(judgments) > 0 {
-			switch judgments[0].Status {
-			case core.SoulAlive:
-				dotClass = "dot-operational"
-				statusText = "Operational"
-			case core.SoulDegraded:
-				dotClass = "dot-degraded"
-				statusText = "Degraded"
-			case core.SoulDead:
-				dotClass = "dot-outage"
-				statusText = "Major Outage"
-			}
+		case core.SoulAlive:
+			dotClass = "dot-operational"
+			statusText = "Operational"
+		case core.SoulDegraded:
+			dotClass = "dot-degraded"
+			statusText = "Degraded"
+		case core.SoulDead:
+			dotClass = "dot-outage"
+			statusText = "Major Outage"
 		}
 
-		htmlOut += `<div class="component">
+		out.WriteString(`<div class="component">
             <div>
                 <div class="component-name">` + html.EscapeString(soul.Name) + `</div>
             </div>
@@ -317,20 +320,20 @@ func (s *RESTServer) handleStatusPageHTML(ctx *Context) error {
                 <div class="status-dot ` + dotClass + `"></div>
                 <span>` + statusText + `</span>
             </div>
-        </div>`
+        </div>`)
 	}
 
-	htmlOut += `</div>
+	out.WriteString(`</div>
         <div class="footer">
             <p>Powered by AnubisWatch - The Judgment Never Sleeps</p>
             <p>Last updated: ` + time.Now().Format(time.RFC3339) + `</p>
         </div>
     </div>
 </body>
-</html>`
+</html>`)
 
 	ctx.Response.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if _, err := ctx.Response.Write([]byte(htmlOut)); err != nil {
+	if _, err := ctx.Response.Write([]byte(out.String())); err != nil {
 		s.logger.Warn("failed to write status page preview", "err", err)
 	}
 	return nil

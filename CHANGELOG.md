@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A paused monitor stayed at its last result on public status pages, badges and widgets: a
+  service switched off while it was down was shown as an outage for good. It is now shown
+  as unknown, as in the status endpoints, the overview counts and custom dashboards.
+- `GET /public/status` reported "operational" for a service that was down when its monitor
+  runs less than once an hour; `/status`, `/status.html` and the overview counts had the
+  same gap for monitors that run less than once a day.
+- `/status.html` said "Degraded Performance" while a new monitor waited for its first check,
+  and the status endpoints left out monitors beyond the first 10,000.
+- gRPC: a forced check of a slow target, or a write waiting for the cluster, held up
+  unrelated calls.
+
 ## [0.6.14] - 2027-01-01
 
 ### Fixed
