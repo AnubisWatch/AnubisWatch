@@ -116,7 +116,7 @@ func TestLoadSoulsIntoRunningServer(t *testing.T) {
 func TestRemoveSoulFromRunningServer(t *testing.T) {
 	souls := map[string]*core.Soul{"a": {ID: "a", Name: "Same"}, "b": {ID: "b", Name: "Same"}, "c": {ID: "c", Name: "C"}}
 	api := soulAPI{url: fakeSoulServer(t, souls).URL, token: "good"}
-	if err := api.remove("Same"); err == nil || !strings.Contains(err.Error(), "by its ID") || len(souls) != 3 {
+	if err := api.remove("Same"); err == nil || !strings.Contains(err.Error(), "use the ID of one") || len(souls) != 3 {
 		t.Fatalf("ambiguous name: %v, %d souls left", err, len(souls))
 	}
 	if err := api.remove("nosuch"); err == nil || !strings.Contains(err.Error(), "not found") {
