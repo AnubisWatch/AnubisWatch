@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.15] - 2027-01-01
+
 ### Fixed
 
 - A paused monitor stayed at its last result on public status pages, badges and widgets: a
