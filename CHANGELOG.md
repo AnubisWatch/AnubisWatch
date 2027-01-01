@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.14] - 2027-01-01
+
 ### Fixed
 
 - Buttons out of reach in the dashboard: the delete button of a journey on a
