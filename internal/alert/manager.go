@@ -99,6 +99,10 @@ type Manager struct {
 	// monitorExists looks up a monitor or journey; nil: never known to be gone.
 	monitorExists func(workspace, id string) (bool, error)
 
+	// monitor returns a monitor, or a journey as the soul its alerts carry;
+	// nil when it cannot be found.
+	monitor func(workspace, id string) *core.Soul
+
 	// Lifecycle hooks (see SetIncidentHook / SetAlertHook). Guarded by hookMu,
 	// not mu, so a hook can call back into the manager without deadlocking.
 	hookMu     sync.RWMutex
@@ -2368,8 +2372,28 @@ func (m *Manager) checkEscalations() {
 			return
 		default:
 		}
+		if m.escalationOnHold(w.incident) {
+			continue
+		}
 		m.escalateIncident(w.incident, w.rule)
 	}
+}
+
+// escalationOnHold reports whether an incident waits with its next stage: no
+// alerts are sent for a monitor under maintenance, and a paused one is not
+// being checked. The incident stays open and goes on afterwards.
+func (m *Manager) escalationOnHold(incident *core.Incident) bool {
+	m.mu.RLock()
+	id, workspace := incident.SoulID, defaultWorkspace(incident.WorkspaceID)
+	m.mu.RUnlock()
+	var soul *core.Soul
+	if m.monitor != nil {
+		soul = m.monitor(workspace, id)
+	}
+	if soul == nil {
+		soul = &core.Soul{ID: id, WorkspaceID: workspace, Enabled: true}
+	}
+	return !soul.Enabled || m.isSuppressedByMaintenance(soul, time.Now().UTC())
 }
 
 // shouldEscalate determines if an incident needs escalation

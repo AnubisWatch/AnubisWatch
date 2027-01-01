@@ -17,6 +17,12 @@ func (m *Manager) SetMonitorLookup(exists func(workspace, id string) (bool, erro
 	m.monitorExists = exists
 }
 
+// SetMonitorSource lets the manager look up the monitor or journey (as the soul
+// its alerts carry) an incident belongs to. Call it before Start.
+func (m *Manager) SetMonitorSource(find func(workspace, id string) *core.Soul) {
+	m.monitor = find
+}
+
 // monitorGone reports whether a monitor certainly no longer exists.
 func (m *Manager) monitorGone(workspace, id string) bool {
 	if m.monitorExists == nil || id == "" {
