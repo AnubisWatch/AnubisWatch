@@ -789,15 +789,15 @@ export function Journeys() {
               className="bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-700/50 rounded-2xl overflow-hidden hover:border-gray-600 transition-all group"
             >
               <div className="p-5">
-                <div className="flex items-start justify-between mb-4">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${
+                <div className="flex items-start justify-between gap-3 mb-4">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-12 h-12 shrink-0 rounded-xl flex items-center justify-center ${
                       journey.enabled ? 'bg-amber-500/10' : 'bg-gray-800'
                     }`}>
                       <Route className={`w-6 h-6 ${journey.enabled ? 'text-amber-400' : 'text-gray-500'}`} />
                     </div>
-                    <div>
-                      <h3 className="font-semibold text-white">{journey.name}<ConfigFileBadge id={journey.id} changes="fixed" /></h3>
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-white break-words">{journey.name}<ConfigFileBadge id={journey.id} changes="fixed" /></h3>
                       <p className="text-sm text-gray-500">{journey.step_count === 1 ? '1 step' : `${journey.step_count || 0} steps`}</p>
                     </div>
                   </div>
@@ -860,7 +860,7 @@ export function Journeys() {
                 )}
               </div>
 
-              <div className="px-5 py-3 bg-gray-800/30 flex items-center justify-between">
+              <div className="px-5 py-3 bg-gray-800/30 flex flex-wrap items-center justify-between gap-2">
                 {journey.last_status === 'unknown' ? <span /> : <div className="flex items-center gap-2" title="Success rate of the last 100 runs">
                   <div className="w-16 h-1.5 bg-gray-700 rounded-full overflow-hidden">
                     <div
@@ -872,7 +872,7 @@ export function Journeys() {
                     {journey.success_rate.toFixed(1)}%
                   </span>
                 </div>}
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 ml-auto">
                   <button
                     onClick={() => handleRun(journey.id)}
                     hidden={!can('souls:write')}

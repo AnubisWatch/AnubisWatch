@@ -387,16 +387,16 @@ export function Maintenance() {
                     : 'border-gray-700/50'
                 }`}
               >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start gap-4 flex-1">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div className="flex items-start gap-4 flex-1 min-w-0">
                     <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${
                       active ? 'bg-emerald-500/10' : 'bg-gray-800'
                     }`}>
                       <Wrench className={`w-6 h-6 ${active ? 'text-emerald-400' : 'text-gray-500'}`} />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-3">
-                        <h3 className="font-semibold text-white">{w.name}</h3>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <h3 className="font-semibold text-white break-words">{w.name}</h3>
                         <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-xs font-semibold ${
                           active
                             ? 'bg-emerald-500/10 text-emerald-400'
@@ -434,7 +434,7 @@ export function Maintenance() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 ml-4">
+                  <div className="flex items-center gap-2 self-end sm:self-auto">
                     <button
                       onClick={() => handleToggle(w)}
                       hidden={!can('settings:write')}

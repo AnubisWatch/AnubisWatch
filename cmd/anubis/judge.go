@@ -477,17 +477,9 @@ func judgeSingle(nameOrID string) {
 		os.Exit(1)
 	}
 
-	// Find matching soul
-	var targetSoul *judgeSoul
-	for _, s := range souls {
-		if s.ID == nameOrID || s.Name == nameOrID {
-			targetSoul = &s
-			break
-		}
-	}
-
-	if targetSoul == nil {
-		fmt.Fprintf(os.Stderr, "Error: soul '%s' not found\n", nameOrID)
+	targetSoul, err := findSoul(souls, nameOrID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -500,7 +492,7 @@ func judgeSingle(nameOrID string) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(os.Stderr, "Error: API returned status %d\n", resp.StatusCode)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", apiError(resp))
 		os.Exit(1)
 	}
 
@@ -560,12 +552,13 @@ func judgeAll() {
 
 	for _, soul := range souls {
 		resp, err := httpPost(apiURL+"/api/v1/souls/"+url.PathEscape(soul.ID)+"/check", "application/json", []byte("{}"), token)
-		if err != nil || resp.StatusCode != http.StatusOK {
+		if err == nil && resp.StatusCode != http.StatusOK {
+			err = apiError(resp)
+			resp.Body.Close()
+		}
+		if err != nil {
 			failCount++
-			if resp != nil {
-				resp.Body.Close()
-			}
-			fmt.Printf("  ✗ %s: failed to trigger\n", soul.Name)
+			fmt.Printf("  ✗ %s: %v\n", soul.Name, err)
 			continue
 		}
 		resp.Body.Close()
@@ -575,5 +568,8 @@ func judgeAll() {
 
 	fmt.Println()
 	fmt.Printf("Results: %d triggered, %d failed\n", successCount, failCount)
-	fmt.Println("Checks run asynchronously. Use 'anubis judge' to view results.")
+	fmt.Println("Use 'anubis judge' to view the results.")
+	if failCount > 0 {
+		os.Exit(1)
+	}
 }

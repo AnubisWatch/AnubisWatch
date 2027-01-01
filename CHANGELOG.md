@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.14] - 2027-01-01
+
+### Fixed
+
+- Buttons out of reach in the dashboard: the delete button of a journey on a
+  1280-pixel-wide screen, the delete button of a maintenance window on a phone, and the
+  export buttons of the reports, which needed sideways scrolling on a laptop.
+- `anubis judge <name>` silently checked the first of several monitors with the same name.
+  It now lists their IDs and asks for one. `judge` also shows the server's reason when a
+  check is refused, and `judge --all` exits with an error when a check could not be run.
+
 ## [0.6.13] - 2027-01-01
 
 ### Added

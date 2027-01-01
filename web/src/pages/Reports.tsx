@@ -273,16 +273,16 @@ export function Reports() {
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-gray-400 border-b border-gray-700/50">
-              <th className="px-4 py-3 font-medium">Monitor</th>
-              <th className="px-4 py-3 font-medium">Availability</th>
-              <th className="px-4 py-3 font-medium">Checks</th>
-              <th className="px-4 py-3 font-medium">Failed</th>
-              <th className="px-4 py-3 font-medium">Downtime</th>
-              <th className="px-4 py-3 font-medium">Incidents</th>
-              <th className="px-4 py-3 font-medium">MTTR</th>
-              <th className="px-4 py-3 font-medium">p95</th>
-              <th className="px-4 py-3 font-medium">Budget left</th>
-              <th className="px-4 py-3 font-medium">Export</th>
+              <th className="px-2.5 py-3 font-medium">Monitor</th>
+              <th className="px-2.5 py-3 font-medium">Availability</th>
+              <th className="px-2.5 py-3 font-medium">Checks</th>
+              <th className="px-2.5 py-3 font-medium">Failed</th>
+              <th className="px-2.5 py-3 font-medium">Downtime</th>
+              <th className="px-2.5 py-3 font-medium">Incidents</th>
+              <th className="px-2.5 py-3 font-medium">MTTR</th>
+              <th className="px-2.5 py-3 font-medium">p95</th>
+              <th className="px-2.5 py-3 font-medium">Budget left</th>
+              <th className="px-2.5 py-3 font-medium">Export</th>
             </tr>
           </thead>
           <tbody>
@@ -294,23 +294,23 @@ export function Reports() {
             )}
             {report?.souls.map((s) => (
               <tr key={s.soul_id} className="border-b border-gray-800/60 hover:bg-gray-800/30">
-                <td className="px-4 py-3">
-                  <Link to={`/souls/${s.soul_id}`} className="text-white whitespace-nowrap hover:text-amber-300">{s.soul_name || s.soul_id}</Link>
-                  {s.soul_type && <span className="ml-2 text-xs text-gray-500 uppercase">{s.soul_type}</span>}
+                <td className="px-2.5 py-3">
+                  <Link to={`/souls/${s.soul_id}`} className="inline-block min-w-32 text-white break-words hover:text-amber-300">{s.soul_name || s.soul_id}</Link>
+                  {s.soul_type && <span className="block text-xs text-gray-500 uppercase">{s.soul_type}</span>}
                 </td>
-                <td className={`px-4 py-3 font-medium ${availabilityColor(s.availability_percent, targetShown)}`}>
+                <td className={`px-2.5 py-3 font-medium ${availabilityColor(s.availability_percent, targetShown)}`}>
                   {s.availability_percent === null ? <span title="No checks in this period">no data</span> : percent(s.availability_percent)}
                 </td>
-                <td className="px-4 py-3 text-gray-300">{s.checks.toLocaleString()}</td>
-                <td className="px-4 py-3 text-gray-300">{s.failed.toLocaleString()}</td>
-                <td className="px-4 py-3 text-gray-300">{formatDuration(s.downtime_seconds)}</td>
-                <td className="px-4 py-3 text-gray-300">{s.incidents}</td>
-                <td className="px-4 py-3 text-gray-300">{formatDuration(s.mttr_seconds)}</td>
-                <td className="px-4 py-3 text-gray-300" title={s.latency && !s.latency.exact ? 'Approximate: computed from rollups' : undefined}>
+                <td className="px-2.5 py-3 text-gray-300">{s.checks.toLocaleString()}</td>
+                <td className="px-2.5 py-3 text-gray-300">{s.failed.toLocaleString()}</td>
+                <td className="px-2.5 py-3 text-gray-300">{formatDuration(s.downtime_seconds)}</td>
+                <td className="px-2.5 py-3 text-gray-300">{s.incidents}</td>
+                <td className="px-2.5 py-3 text-gray-300">{formatDuration(s.mttr_seconds)}</td>
+                <td className="px-2.5 py-3 text-gray-300" title={s.latency && !s.latency.exact ? 'Approximate: computed from rollups' : undefined}>
                   {s.latency ? `${Math.round(s.latency.p95_ms)} ms${s.latency.exact ? '' : '*'}` : '—'}
                 </td>
-                <td className="px-4 py-3"><BudgetCell report={s} /></td>
-                <td className="px-4 py-3">
+                <td className="px-2.5 py-3"><BudgetCell report={s} /></td>
+                <td className="px-2.5 py-3">
                   <div className="flex gap-2">
                     {(['csv', 'ndjson'] as const).map((format) => (
                       <button
