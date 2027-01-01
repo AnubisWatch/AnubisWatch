@@ -730,6 +730,7 @@ func BuildServerDependencies(opts ServerOptions) (*ServerDependencies, error) {
 		alertMgr.SetDeliveryRetries(&clusterDeliveries{work: work, store: store}, work.sendsAlertsFor)
 	}
 	alertMgr.SetMonitorLookup(monitorLookup(cfg, store))
+	alertMgr.SetMonitorSource(monitorSource(store))
 
 	// Initialize probe engine
 	probeStore := &probeStorageAdapter{store: store, timeseries: timeSeries}

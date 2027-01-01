@@ -315,7 +315,8 @@ disabling it brings its failures back.
 
 ## Maintenance Windows
 
-No alerts are sent for the chosen services while a window is active. A service
+No alerts are sent for the chosen services while a window is active, and open
+incidents are not escalated until it ends (the same goes for a paused monitor). A service
 that is still down when the window ends alerts at its next check. A recurring
 window repeats daily, weekly or monthly at the time of its first occurrence.
 

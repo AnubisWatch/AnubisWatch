@@ -1044,9 +1044,13 @@ func TestSMTPChecker_Judge_STARTTLSFullFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create listener: %v", err)
 	}
+	// The server logs through t, so it has to finish before the test does.
+	served := make(chan struct{})
+	defer func() { <-served }()
 	defer listener.Close()
 
 	go func() {
+		defer close(served)
 		conn, err := listener.Accept()
 		if err != nil {
 			return

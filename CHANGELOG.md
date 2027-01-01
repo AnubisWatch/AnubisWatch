@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An incident opened before a maintenance window, or before its monitor or journey was
+  paused, went on notifying the next escalation stages. It now waits, and goes on
+  afterwards if it is still open.
+- Prometheus: `anubis_soul_status` and `anubis_soul_status_count` showed a paused monitor
+  at its last result, never showed maintenance (`embalmed`), and lost monitors that run
+  less than once a day.
+- SQLite engine: looking up the last check of a monitor that was never checked took about
+  19 queries instead of 2, which made `/public/status` slow with thousands of monitors.
+
 ## [0.6.15] - 2027-01-01
 
 ### Fixed

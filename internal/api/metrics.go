@@ -250,6 +250,8 @@ func (s *RESTServer) buildSoulMetrics(workspace ...string) string {
 	out += "# HELP anubis_soul_uptime_ratio Uptime ratio of the soul (0.0 to 1.0)\n"
 	out += "# TYPE anubis_soul_uptime_ratio gauge\n"
 
+	now := time.Now()
+	windows := s.activeMaintenanceWindows(now)
 	for _, soul := range souls {
 		workspace := soul.WorkspaceID
 		if workspace == "" {
@@ -259,26 +261,18 @@ func (s *RESTServer) buildSoulMetrics(workspace ...string) string {
 			prometheusLabelValue(soul.Name),
 			prometheusLabelValue(soul.ID),
 			prometheusLabelValue(workspace))
-		// Get recent judgments for latency, uptime, and status
-		judgments, err := s.store.ListJudgmentsNoCtx(soul.ID, time.Now().Add(-24*time.Hour), time.Now(), 1000)
-		if err != nil || len(judgments) == 0 {
-			statusCounts["unknown"]++
-			statusValue := 3 // unknown
-			out += fmt.Sprintf("anubis_soul_status{%s} %d\n", labels, statusValue)
+		current, latest := s.currentStatus(soul, windows, now)
+		statusCounts[string(current)]++
+		out += fmt.Sprintf("anubis_soul_status{%s} %d\n", labels, statusNumeric(current))
+
+		// Latency and uptime cover the last day.
+		if latest == nil || latest.Timestamp.Before(now.Add(-24*time.Hour)) {
 			out += fmt.Sprintf("anubis_soul_uptime_ratio{%s} -1\n", labels)
 			continue
 		}
-
-		latest := judgments[0]
-
-		// Status metric
-		statusValue := statusNumeric(latest.Status)
-		statusCounts[string(latest.Status)]++
-		out += fmt.Sprintf("anubis_soul_status{%s} %d\n", labels, statusValue)
-
-		// Latency metric
 		latencySeconds := float64(latest.Duration) / float64(time.Second)
 		out += fmt.Sprintf("anubis_soul_latency_seconds{%s} %f\n", labels, latencySeconds)
+		judgments, _ := s.store.ListJudgmentsNoCtx(soul.ID, now.Add(-24*time.Hour), now, 1000)
 
 		// Uptime ratio: percentage of alive/degraded judgments in recent history
 		uptimeRatio := computeUptimeRatio(judgments)

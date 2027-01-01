@@ -41,3 +41,18 @@ func monitorLookup(cfg *core.Config, store *storage.CobaltDB) func(workspace, id
 		return false, nil
 	}
 }
+
+// monitorSource returns a monitor, or a journey in the form its alerts use.
+func monitorSource(store *storage.CobaltDB) func(workspace, id string) *core.Soul {
+	return func(workspace, id string) *core.Soul {
+		ctx := context.Background()
+		if soul, err := store.GetSoul(ctx, workspace, id); err == nil {
+			return soul
+		}
+		if journey, err := store.GetJourney(ctx, workspace, id); err == nil {
+			return &core.Soul{ID: journey.ID, Name: journey.Name, WorkspaceID: workspace,
+				Type: core.JourneyMonitorType, Enabled: journey.Enabled}
+		}
+		return nil
+	}
+}
