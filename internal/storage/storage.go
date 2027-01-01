@@ -458,6 +458,14 @@ func (db *CobaltDB) ListJudgments(ctx context.Context, soulID string, start, end
 			if len(judgments) >= limit {
 				return judgments[:limit], nil
 			}
+			// Most souls without a recent check have none at all.
+			if back == time.Hour && len(judgments) == 0 {
+				if none, err := db.neverJudged(ctx, soulID); err != nil {
+					return nil, err
+				} else if none {
+					return judgments, nil
+				}
+			}
 		}
 	}
 
@@ -469,6 +477,22 @@ func (db *CobaltDB) ListJudgments(ctx context.Context, soulID string, start, end
 		judgments = judgments[:limit]
 	}
 	return judgments, nil
+}
+
+// neverJudged reports whether a soul has no judgment, with one short query.
+// The built-in engine answers the scans that this saves from memory, so there
+// it is always false.
+func (db *CobaltDB) neverJudged(ctx context.Context, soulID string) (bool, error) {
+	if db.kv == nil {
+		return false, nil
+	}
+	prefix := fmt.Sprintf("%s/judgments/%s/", core.WorkspaceIDFromContext(ctx), soulID)
+	none := true
+	err := db.kv.scan(prefix, prefixEnd(prefix), true, func(string, []byte) bool {
+		none = false
+		return false
+	})
+	return none && err == nil, err
 }
 
 // scanJudgments reads the judgments after start and before end, newest first.
