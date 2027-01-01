@@ -119,7 +119,7 @@ func TestLiveEvents_AlertIsRedactedAndScoped(t *testing.T) {
 func TestLiveEvents_SoulChangeIsRedactedAndScoped(t *testing.T) {
 	store := newMockStorage()
 	server, clients := newLiveEventServer(t, store)
-	soul := &core.Soul{
+	soul := &core.Soul{Enabled: true,
 		ID:          "soul-1",
 		Name:        "Checkout",
 		WorkspaceID: "ws1",

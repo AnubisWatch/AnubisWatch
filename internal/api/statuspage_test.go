@@ -83,7 +83,7 @@ func TestHandleStatusPage_DoesNotExposeMonitorTarget(t *testing.T) {
 
 func TestHandleStatusPage_WithJudgments(t *testing.T) {
 	store := newMockStorage()
-	store.SaveSoul(nil, &core.Soul{
+	store.SaveSoul(nil, &core.Soul{Enabled: true,
 		ID:   "soul-1",
 		Name: "Test Soul",
 		Type: core.CheckHTTP,
@@ -150,7 +150,7 @@ func TestHandleStatusPage_StorageError(t *testing.T) {
 // TestHandlePublicStatus tests the handlePublicStatus endpoint
 func TestHandlePublicStatus(t *testing.T) {
 	store := newMockStorage()
-	store.SaveSoul(nil, &core.Soul{
+	store.SaveSoul(nil, &core.Soul{Enabled: true,
 		ID:   "soul-1",
 		Name: "Test Soul",
 		Type: core.CheckHTTP,
@@ -232,14 +232,14 @@ func TestHandlePublicStatus_WithOutage(t *testing.T) {
 	store := newMockStorage()
 
 	// Add healthy soul
-	store.SaveSoul(nil, &core.Soul{
+	store.SaveSoul(nil, &core.Soul{Enabled: true,
 		ID:   "soul-1",
 		Name: "Healthy Soul",
 		Type: core.CheckHTTP,
 	})
 
 	// Add failing soul
-	store.SaveSoul(nil, &core.Soul{
+	store.SaveSoul(nil, &core.Soul{Enabled: true,
 		ID:   "soul-2",
 		Name: "Failing Soul",
 		Type: core.CheckHTTP,
@@ -288,7 +288,7 @@ func TestHandlePublicStatus_WithOutage(t *testing.T) {
 // TestHandlePublicStatus_WithDegraded tests public status with degraded souls
 func TestHandlePublicStatus_WithDegraded(t *testing.T) {
 	store := newMockStorage()
-	store.SaveSoul(nil, &core.Soul{
+	store.SaveSoul(nil, &core.Soul{Enabled: true,
 		ID:   "soul-1",
 		Name: "Test Soul",
 		Type: core.CheckHTTP,
@@ -430,17 +430,17 @@ func TestHandleStatusPageHTML_WithVariousStatuses(t *testing.T) {
 	store := newMockStorage()
 
 	// Add multiple souls with different statuses
-	store.SaveSoul(nil, &core.Soul{
+	store.SaveSoul(nil, &core.Soul{Enabled: true,
 		ID:   "soul-1",
 		Name: "Healthy Soul",
 		Type: core.CheckHTTP,
 	})
-	store.SaveSoul(nil, &core.Soul{
+	store.SaveSoul(nil, &core.Soul{Enabled: true,
 		ID:   "soul-2",
 		Name: "Degraded Soul",
 		Type: core.CheckTCP,
 	})
-	store.SaveSoul(nil, &core.Soul{
+	store.SaveSoul(nil, &core.Soul{Enabled: true,
 		ID:   "soul-3",
 		Name: "Failing Soul",
 		Type: core.CheckDNS,
@@ -507,7 +507,7 @@ func TestHandleStatusPageHTML_WithVariousStatuses(t *testing.T) {
 // TestHandleStatusPage_WithDeadSouls tests major_outage status
 func TestHandleStatusPage_WithDeadSouls(t *testing.T) {
 	store := newMockStorage()
-	store.SaveSoul(nil, &core.Soul{
+	store.SaveSoul(nil, &core.Soul{Enabled: true,
 		ID:   "soul-dead",
 		Name: "Dead Soul",
 		Type: core.CheckHTTP,
@@ -550,8 +550,8 @@ func TestHandleStatusPage_WithDeadSouls(t *testing.T) {
 func TestHandleStatusPage_MixedStatuses(t *testing.T) {
 	store := newMockStorage()
 
-	store.SaveSoul(nil, &core.Soul{ID: "soul-ok", Name: "OK Soul", Type: core.CheckHTTP})
-	store.SaveSoul(nil, &core.Soul{ID: "soul-degraded", Name: "Degraded Soul", Type: core.CheckTCP})
+	store.SaveSoul(nil, &core.Soul{Enabled: true, ID: "soul-ok", Name: "OK Soul", Type: core.CheckHTTP})
+	store.SaveSoul(nil, &core.Soul{Enabled: true, ID: "soul-degraded", Name: "Degraded Soul", Type: core.CheckTCP})
 
 	judgmentTime := time.Now().Add(-1 * time.Second)
 	store.SaveJudgment(nil, &core.Judgment{ID: "j-ok", SoulID: "soul-ok", Status: core.SoulAlive, Timestamp: judgmentTime})

@@ -33,7 +33,9 @@ import (
 // Server implements the gRPC AnubisWatchService
 type Server struct {
 	v1.UnimplementedAnubisWatchServiceServer
-	mu        sync.RWMutex
+	// mu serializes writes, which read a record, change it and save it. Reads
+	// and forced checks go without it, so neither waits for a slow write.
+	mu        sync.Mutex
 	grpc      *grpc.Server
 	listener  net.Listener
 	addr      string
@@ -1003,9 +1005,6 @@ func ensureJourneyWorkspace(j interface{}, workspace string) error {
 // --- Soul RPCs ---
 
 func (s *Server) ListSouls(ctx context.Context, req *v1.ListSoulsRequest) (*v1.ListSoulsResponse, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "souls:read")
 	if err != nil {
 		return nil, err
@@ -1068,9 +1067,6 @@ func (s *Server) ListSouls(ctx context.Context, req *v1.ListSoulsRequest) (*v1.L
 }
 
 func (s *Server) GetSoul(ctx context.Context, req *v1.GetSoulRequest) (*v1.Soul, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "souls:read")
 	if err != nil {
 		return nil, err
@@ -1233,9 +1229,6 @@ func writeError(err error, what string) error {
 // --- Judgment RPCs ---
 
 func (s *Server) ListJudgments(ctx context.Context, req *v1.ListJudgmentsRequest) (*v1.ListJudgmentsResponse, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "judgments:read")
 	if err != nil {
 		return nil, err
@@ -1328,9 +1321,6 @@ func (s *Server) GetSoulJudgments(ctx context.Context, req *v1.GetSoulJudgmentsR
 }
 
 func (s *Server) JudgeSoul(ctx context.Context, req *v1.JudgeSoulRequest) (*v1.Judgment, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "souls:*")
 	if err != nil {
 		return nil, err
@@ -1360,9 +1350,6 @@ func (s *Server) JudgeSoul(ctx context.Context, req *v1.JudgeSoulRequest) (*v1.J
 // --- Verdict RPCs ---
 
 func (s *Server) ListVerdicts(ctx context.Context, req *v1.ListVerdictsRequest) (*v1.ListVerdictsResponse, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "souls:read")
 	if err != nil {
 		return nil, err
@@ -1440,9 +1427,6 @@ func (s *Server) ListVerdicts(ctx context.Context, req *v1.ListVerdictsRequest) 
 // --- Channel RPCs ---
 
 func (s *Server) ListChannels(ctx context.Context, req *v1.ListChannelsRequest) (*v1.ListChannelsResponse, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "channels:read")
 	if err != nil {
 		return nil, err
@@ -1484,9 +1468,6 @@ func (s *Server) ListChannels(ctx context.Context, req *v1.ListChannelsRequest) 
 }
 
 func (s *Server) GetChannel(ctx context.Context, req *v1.GetChannelRequest) (*v1.Channel, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "channels:read")
 	if err != nil {
 		return nil, err
@@ -1640,9 +1621,6 @@ func (s *Server) DeleteChannel(ctx context.Context, req *v1.DeleteChannelRequest
 // --- Rule RPCs ---
 
 func (s *Server) ListRules(ctx context.Context, req *v1.ListRulesRequest) (*v1.ListRulesResponse, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "rules:read")
 	if err != nil {
 		return nil, err
@@ -1684,9 +1662,6 @@ func (s *Server) ListRules(ctx context.Context, req *v1.ListRulesRequest) (*v1.L
 }
 
 func (s *Server) GetRule(ctx context.Context, req *v1.GetRuleRequest) (*v1.Rule, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "rules:read")
 	if err != nil {
 		return nil, err
@@ -1839,9 +1814,6 @@ func (s *Server) DeleteRule(ctx context.Context, req *v1.DeleteRuleRequest) (*em
 // --- Journey RPCs ---
 
 func (s *Server) ListJourneys(ctx context.Context, req *v1.ListJourneysRequest) (*v1.ListJourneysResponse, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "souls:read")
 	if err != nil {
 		return nil, err
@@ -1883,9 +1855,6 @@ func (s *Server) ListJourneys(ctx context.Context, req *v1.ListJourneysRequest) 
 }
 
 func (s *Server) GetJourney(ctx context.Context, req *v1.GetJourneyRequest) (*v1.Journey, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	user, err := s.checkPermission(ctx, "souls:read")
 	if err != nil {
 		return nil, err
@@ -2139,7 +2108,6 @@ func (s *Server) StreamJudgments(req *v1.StreamRequest, stream v1.AnubisWatchSer
 			if err := guard.tick(); err != nil {
 				return err
 			}
-			s.mu.RLock()
 			var judgments []*core.Judgment
 			var err error
 			if soulID != "" {
@@ -2160,7 +2128,6 @@ func (s *Server) StreamJudgments(req *v1.StreamRequest, stream v1.AnubisWatchSer
 					}
 				}
 			}
-			s.mu.RUnlock()
 
 			if err != nil {
 				continue
@@ -2223,9 +2190,7 @@ func (s *Server) StreamVerdicts(req *v1.StreamRequest, stream v1.AnubisWatchServ
 			if err := guard.tick(); err != nil {
 				return err
 			}
-			s.mu.RLock()
 			events, err := s.store.ListEvents(soulID, 50)
-			s.mu.RUnlock()
 
 			if err != nil {
 				continue

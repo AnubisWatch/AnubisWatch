@@ -95,7 +95,7 @@ func TestStatsOverview_UnknownDegradedAndEmbalmedAreCounted(t *testing.T) {
 	store := newMockStorage()
 	now := time.Now()
 	add := func(id string, status core.SoulStatus, tags ...string) {
-		store.souls[id] = &core.Soul{ID: id, Name: id, WorkspaceID: "default", Tags: tags}
+		store.souls[id] = &core.Soul{Enabled: true, ID: id, Name: id, WorkspaceID: "default", Tags: tags}
 		if status != "" {
 			store.judgments["j-"+id] = &core.Judgment{ID: "j-" + id, SoulID: id, Status: status, Timestamp: now.Add(-time.Minute)}
 		}
@@ -141,7 +141,7 @@ func TestSoulStatus_DegradedAndEmbalmedPassThrough(t *testing.T) {
 	}
 	var maintained []string
 	for _, tc := range cases {
-		store.souls[tc.id] = &core.Soul{ID: tc.id, Name: tc.id, WorkspaceID: "default"}
+		store.souls[tc.id] = &core.Soul{Enabled: true, ID: tc.id, Name: tc.id, WorkspaceID: "default"}
 		if tc.judgment != "" {
 			store.judgments["j-"+tc.id] = &core.Judgment{ID: "j-" + tc.id, SoulID: tc.id, Status: tc.judgment, Timestamp: now.Add(-time.Minute)}
 		}
