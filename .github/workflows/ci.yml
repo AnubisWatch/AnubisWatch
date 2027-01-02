@@ -91,7 +91,7 @@ jobs:
         # Skipped when CODECOV_TOKEN is not configured. The coverage GATE is
         # the check-go-coverage.sh step above; this is reporting on top of it.
         if: env.CODECOV_TOKEN != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage-filtered.out
@@ -155,7 +155,7 @@ jobs:
         # Skipped when CODECOV_TOKEN is not configured. The coverage GATE is
         # the vitest thresholds in the step above; this is reporting on top.
         if: env.CODECOV_TOKEN != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./web/coverage/coverage-final.json
